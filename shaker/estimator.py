@@ -105,9 +105,10 @@ def bonded_estimator(
         If the estimated force constant exceeds this value, it is capped and the
         original value is written as a comment. Default is 250.
     res_bend_angle : float, optional
-        Angle threshold in degrees above which a restricted bending potential
-        (type 10) is used, but only if the angle (i,j,k) is a sub-sequence of
-        a proper or improper dihedral target (matching i-j-k or j-k-l).
+        Angle threshold in degrees. A restricted bending potential (type 10)
+        is used if any positive histogram value occurs at or above this angle,
+        but only if the angle (i,j,k) is a sub-sequence of a proper or improper
+        dihedral target (matching i-j-k or j-k-l).
         Default is 140.
     start : int, optional
         First frame to analyze. Default is 0.
@@ -350,7 +351,11 @@ def _estimate_bonded_from_dict(
         )
         ijk, comment = _fmt_angle(tgt[0], tgt[1], tgt[2])
 
-        use_res_bend = theta0 > res_bend_angle and _angle_in_dihedral(tgt)
+        angle_bins_deg = np.rad2deg(bins) if ang_units == "rad" else bins
+        has_high_angle_population = np.any(
+            (angle_bins_deg >= res_bend_angle) & (hist > 0)
+        )
+        use_res_bend = has_high_angle_population and _angle_in_dihedral(tgt)
         angle_type = "10" if use_res_bend else " 1"
 
         # defaults for non-res-bend angles
@@ -364,7 +369,7 @@ def _estimate_bonded_from_dict(
             cap_comment = (
                 f"capped from k={ktheta:.1f}" if ktheta * 1.1 > angle_cap else None
             )
-            res_bend_comment = f"angle type set to 10 since θ>{res_bend_angle:.1f} and part of a dihedral, k increased by 10%"
+            res_bend_comment = f"angle type set to 10 since histogram has population at θ≥{res_bend_angle:.1f} and part of a dihedral, k increased by 10%"
             if theta0 > 150.0:
                 k_write = min(ktheta * 1.1 * 1.2, angle_cap)
                 cap_comment = (
@@ -372,7 +377,7 @@ def _estimate_bonded_from_dict(
                     if ktheta * 1.1 * 1.2 > angle_cap
                     else None
                 )
-                res_bend_comment = f"angle type set to 10 since θ>{res_bend_angle:.1f} and part of a dihedral, k increased by 10%+20%"
+                res_bend_comment = f"angle type set to 10 since histogram has population at θ≥{res_bend_angle:.1f} and part of a dihedral, k increased by 10%+20%"
                 near_180_comment = f"WARNING: ref angle capped from {theta0:.2f} to 150.00 — angle too close to 180, consider picking a different dihedral"
                 theta0 = 150.0
 

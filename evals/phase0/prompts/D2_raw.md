@@ -1,0 +1,15 @@
+# Decision: angles for iteration 2
+
+Iteration 2 adds the first angles. Decide, for every candidate angle, whether to add it now.
+
+Rules (apply them to the data yourself):
+- Add only "obvious" angles: AA sd ≤ 15°, unimodal, along connected beads (every candidate here is), and
+  not already reproduced by the iteration-1 run (reproduced = OC ≥ 0.80 and CG mean not off). Also add
+  an angle whose two outer beads form a close non-neighbour pair that the iteration-1 run distorts (pair
+  OC "bad" or CG mean off). No other angles, and no dihedrals, in iteration 2.
+- Never add an angle whose three bead pairs are all constraints in the current topology: it is redundant.
+- When two candidates fix the same geometry (same vertex bead, one shared outer bead, and their other
+  outer beads bonded to each other), add the one further from 180°, not both.
+- A near-linear angle is fine here, as long as no dihedral is planned through it.
+
+Output (the JSON, or the tool arguments): one entry per candidate id: {"id", "include", "reason"}.

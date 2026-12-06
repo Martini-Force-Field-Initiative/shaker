@@ -36,6 +36,10 @@ tutorials/3_VirtualSites/*
 tutorials/AA_references/*
 tutorials/AA_references/BasicParam/*
 tutorials/AA_references/VirtualSites/*
+tutorials/fromidris/
+tutorials/param_examples/
+
+
 
 # Except for the notebook and the structure and trajectory files
 !tutorials/1_BasicParameterization/Basic_parameterization.ipynb
@@ -48,3 +52,4 @@ tutorials/AA_references/VirtualSites/*
 !tutorials/AA_references/BasicParam/initial_itp.itp
 !tutorials/AA_references/VirtualSites/
 !tutorials/AA_references/VirtualSites/cg.pdb
+

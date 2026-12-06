@@ -1,0 +1,2606 @@
+{
+ "molecule": "TPP",
+ "resname": "LIG",
+ "beads": [
+  {
+   "name": "PYR1",
+   "type": "SN2",
+   "charge": 0.0,
+   "n_atoms": 6
+  },
+  {
+   "name": "PYR2",
+   "type": "SN4",
+   "charge": 0.0,
+   "n_atoms": 5
+  },
+  {
+   "name": "PYR3",
+   "type": "SC2",
+   "charge": 0.0,
+   "n_atoms": 6
+  },
+  {
+   "name": "THA1",
+   "type": "SQ3p",
+   "charge": 1.0,
+   "n_atoms": 4
+  },
+  {
+   "name": "THA2",
+   "type": "SC2",
+   "charge": 0.0,
+   "n_atoms": 6
+  },
+  {
+   "name": "C1",
+   "type": "TC2",
+   "charge": 0.0,
+   "n_atoms": 6
+  },
+  {
+   "name": "P1",
+   "type": "Q5n",
+   "charge": -1.0,
+   "n_atoms": 5
+  },
+  {
+   "name": "P2",
+   "type": "D",
+   "charge": -2.0,
+   "n_atoms": 5
+  }
+ ],
+ "survey": {
+  "neighbours": {
+   "PYR1": [
+    "PYR2",
+    "PYR3"
+   ],
+   "PYR2": [
+    "PYR1",
+    "PYR3"
+   ],
+   "PYR3": [
+    "PYR1",
+    "PYR2",
+    "THA1"
+   ],
+   "THA1": [
+    "PYR3",
+    "THA2"
+   ],
+   "THA2": [
+    "THA1",
+    "C1"
+   ],
+   "C1": [
+    "THA2",
+    "P1"
+   ],
+   "P1": [
+    "C1",
+    "P2"
+   ],
+   "P2": [
+    "P1"
+   ]
+  },
+  "rings": [
+   [
+    "PYR1",
+    "PYR2",
+    "PYR3"
+   ]
+  ]
+ },
+ "sasa": {
+  "aa_nm2": 7.094,
+  "mapped_nm2": 7.17,
+  "mapped_pct_of_aa": 101.1
+ },
+ "candidates": {
+  "pairs": [
+   {
+    "id": "P01",
+    "beads": [
+     "PYR1",
+     "PYR2"
+    ],
+    "aa": {
+     "mean": 3.82,
+     "sd": 0.1,
+     "min": 3.5,
+     "max": 4.1,
+     "p01": 3.7,
+     "p99": 3.9,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": true,
+    "link": {
+     "kinds": [
+      "direct"
+     ],
+     "linker_atoms": []
+    },
+    "estimate": {
+     "kind": "constraint",
+     "ref": 0.382,
+     "k": null,
+     "k_estimated": 25550.4,
+     "note": "PYR1-PYR2, turned into constraint because k=25550.4"
+    }
+   },
+   {
+    "id": "P02",
+    "beads": [
+     "PYR1",
+     "PYR3"
+    ],
+    "aa": {
+     "mean": 4.51,
+     "sd": 0.04,
+     "min": 4.3,
+     "max": 4.7,
+     "p01": 4.5,
+     "p99": 4.7,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": true,
+    "link": {
+     "kinds": [
+      "direct"
+     ],
+     "linker_atoms": []
+    },
+    "estimate": {
+     "kind": "constraint",
+     "ref": 0.451,
+     "k": null,
+     "k_estimated": 129005.4,
+     "note": "PYR1-PYR3, turned into constraint because k=129005.4"
+    }
+   },
+   {
+    "id": "P03",
+    "beads": [
+     "PYR1",
+     "THA1"
+    ],
+    "aa": {
+     "mean": 6.54,
+     "sd": 0.3,
+     "min": 5.5,
+     "max": 7.5,
+     "p01": 5.9,
+     "p99": 7.1,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": false,
+    "close_pair": false
+   },
+   {
+    "id": "P04",
+    "beads": [
+     "PYR1",
+     "THA2"
+    ],
+    "aa": {
+     "mean": 6.78,
+     "sd": 0.48,
+     "min": 5.3,
+     "max": 8.3,
+     "p01": 5.7,
+     "p99": 7.9,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": false,
+    "close_pair": false
+   },
+   {
+    "id": "P05",
+    "beads": [
+     "PYR1",
+     "C1"
+    ],
+    "aa": {
+     "mean": 9.06,
+     "sd": 0.53,
+     "min": 7.3,
+     "max": 10.7,
+     "p01": 7.9,
+     "p99": 10.1,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": false,
+    "close_pair": false
+   },
+   {
+    "id": "P06",
+    "beads": [
+     "PYR1",
+     "P1"
+    ],
+    "aa": {
+     "mean": 10.2,
+     "sd": 1.62,
+     "min": 5.5,
+     "max": 13.1,
+     "p01": 6.7,
+     "p99": 12.7,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": false,
+    "close_pair": false
+   },
+   {
+    "id": "P07",
+    "beads": [
+     "PYR1",
+     "P2"
+    ],
+    "aa": {
+     "mean": 11.36,
+     "sd": 2.19,
+     "min": 5.1,
+     "max": 15.5,
+     "p01": 6.5,
+     "p99": 14.7,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": false,
+    "close_pair": false
+   },
+   {
+    "id": "P08",
+    "beads": [
+     "PYR2",
+     "PYR3"
+    ],
+    "aa": {
+     "mean": 2.95,
+     "sd": 0.11,
+     "min": 2.7,
+     "max": 3.3,
+     "p01": 2.7,
+     "p99": 3.1,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": true,
+    "link": {
+     "kinds": [
+      "direct"
+     ],
+     "linker_atoms": []
+    },
+    "estimate": {
+     "kind": "bond",
+     "ref": 0.295,
+     "k": 20803.5,
+     "k_estimated": null,
+     "note": "PYR2-PYR3"
+    }
+   },
+   {
+    "id": "P09",
+    "beads": [
+     "PYR2",
+     "THA1"
+    ],
+    "aa": {
+     "mean": 4.31,
+     "sd": 0.63,
+     "min": 3.5,
+     "max": 5.5,
+     "p01": 3.7,
+     "p99": 5.5,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": false,
+    "close_pair": true
+   },
+   {
+    "id": "P10",
+    "beads": [
+     "PYR2",
+     "THA2"
+    ],
+    "aa": {
+     "mean": 5.09,
+     "sd": 0.66,
+     "min": 3.7,
+     "max": 6.1,
+     "p01": 3.9,
+     "p99": 5.9,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": false,
+    "close_pair": true
+   },
+   {
+    "id": "P11",
+    "beads": [
+     "PYR2",
+     "C1"
+    ],
+    "aa": {
+     "mean": 7.5,
+     "sd": 0.51,
+     "min": 5.3,
+     "max": 8.7,
+     "p01": 6.1,
+     "p99": 8.5,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": false,
+    "close_pair": false
+   },
+   {
+    "id": "P12",
+    "beads": [
+     "PYR2",
+     "P1"
+    ],
+    "aa": {
+     "mean": 8.93,
+     "sd": 1.12,
+     "min": 4.1,
+     "max": 11.5,
+     "p01": 5.7,
+     "p99": 10.9,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": false,
+    "close_pair": false
+   },
+   {
+    "id": "P13",
+    "beads": [
+     "PYR2",
+     "P2"
+    ],
+    "aa": {
+     "mean": 10.24,
+     "sd": 1.59,
+     "min": 3.7,
+     "max": 13.9,
+     "p01": 6.1,
+     "p99": 13.1,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": false,
+    "close_pair": false
+   },
+   {
+    "id": "P14",
+    "beads": [
+     "PYR3",
+     "THA1"
+    ],
+    "aa": {
+     "mean": 3.08,
+     "sd": 0.26,
+     "min": 2.5,
+     "max": 3.7,
+     "p01": 2.7,
+     "p99": 3.5,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": true,
+    "link": {
+     "kinds": [
+      "direct"
+     ],
+     "linker_atoms": []
+    },
+    "estimate": {
+     "kind": "bond",
+     "ref": 0.308,
+     "k": 3622.4,
+     "k_estimated": null,
+     "note": "PYR3-THA1"
+    }
+   },
+   {
+    "id": "P15",
+    "beads": [
+     "PYR3",
+     "THA2"
+    ],
+    "aa": {
+     "mean": 3.27,
+     "sd": 0.29,
+     "min": 2.7,
+     "max": 4.1,
+     "p01": 2.9,
+     "p99": 4.1,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": false,
+    "close_pair": true
+   },
+   {
+    "id": "P16",
+    "beads": [
+     "PYR3",
+     "C1"
+    ],
+    "aa": {
+     "mean": 6.05,
+     "sd": 0.25,
+     "min": 5.3,
+     "max": 6.7,
+     "p01": 5.5,
+     "p99": 6.7,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": false,
+    "close_pair": false
+   },
+   {
+    "id": "P17",
+    "beads": [
+     "PYR3",
+     "P1"
+    ],
+    "aa": {
+     "mean": 7.6,
+     "sd": 0.82,
+     "min": 5.1,
+     "max": 9.7,
+     "p01": 6.1,
+     "p99": 9.3,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": false,
+    "close_pair": false
+   },
+   {
+    "id": "P18",
+    "beads": [
+     "PYR3",
+     "P2"
+    ],
+    "aa": {
+     "mean": 9.06,
+     "sd": 1.29,
+     "min": 4.7,
+     "max": 12.1,
+     "p01": 6.1,
+     "p99": 11.5,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": false,
+    "close_pair": false
+   },
+   {
+    "id": "P19",
+    "beads": [
+     "THA1",
+     "THA2"
+    ],
+    "aa": {
+     "mean": 3.21,
+     "sd": 0.1,
+     "min": 3.1,
+     "max": 3.3,
+     "p01": 3.1,
+     "p99": 3.3,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": true,
+    "link": {
+     "kinds": [
+      "direct"
+     ],
+     "linker_atoms": []
+    },
+    "estimate": {
+     "kind": "constraint",
+     "ref": 0.321,
+     "k": null,
+     "k_estimated": 25236.5,
+     "note": "THA1-THA2, turned into constraint because k=25236.5"
+    }
+   },
+   {
+    "id": "P20",
+    "beads": [
+     "THA1",
+     "C1"
+    ],
+    "aa": {
+     "mean": 4.21,
+     "sd": 0.13,
+     "min": 3.7,
+     "max": 4.5,
+     "p01": 3.9,
+     "p99": 4.5,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": false,
+    "close_pair": true
+   },
+   {
+    "id": "P21",
+    "beads": [
+     "THA1",
+     "P1"
+    ],
+    "aa": {
+     "mean": 6.18,
+     "sd": 0.49,
+     "min": 4.7,
+     "max": 7.3,
+     "p01": 5.1,
+     "p99": 7.1,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": false,
+    "close_pair": false
+   },
+   {
+    "id": "P22",
+    "beads": [
+     "THA1",
+     "P2"
+    ],
+    "aa": {
+     "mean": 7.69,
+     "sd": 1.05,
+     "min": 4.1,
+     "max": 9.9,
+     "p01": 4.9,
+     "p99": 9.5,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": false,
+    "close_pair": false
+   },
+   {
+    "id": "P23",
+    "beads": [
+     "THA2",
+     "C1"
+    ],
+    "aa": {
+     "mean": 3.35,
+     "sd": 0.18,
+     "min": 2.7,
+     "max": 3.7,
+     "p01": 2.9,
+     "p99": 3.7,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": true,
+    "link": {
+     "kinds": [
+      "direct"
+     ],
+     "linker_atoms": []
+    },
+    "estimate": {
+     "kind": "bond",
+     "ref": 0.335,
+     "k": 7397.6,
+     "k_estimated": null,
+     "note": "THA2-C1"
+    }
+   },
+   {
+    "id": "P24",
+    "beads": [
+     "THA2",
+     "P1"
+    ],
+    "aa": {
+     "mean": 5.16,
+     "sd": 0.75,
+     "min": 3.5,
+     "max": 6.7,
+     "p01": 3.9,
+     "p99": 6.5,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": false,
+    "close_pair": true
+   },
+   {
+    "id": "P25",
+    "beads": [
+     "THA2",
+     "P2"
+    ],
+    "aa": {
+     "mean": 6.95,
+     "sd": 0.94,
+     "min": 3.9,
+     "max": 9.1,
+     "p01": 4.7,
+     "p99": 8.7,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": false,
+    "close_pair": false
+   },
+   {
+    "id": "P26",
+    "beads": [
+     "C1",
+     "P1"
+    ],
+    "aa": {
+     "mean": 3.21,
+     "sd": 0.12,
+     "min": 2.7,
+     "max": 3.5,
+     "p01": 2.9,
+     "p99": 3.3,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": true,
+    "link": {
+     "kinds": [
+      "direct"
+     ],
+     "linker_atoms": []
+    },
+    "estimate": {
+     "kind": "bond",
+     "ref": 0.321,
+     "k": 17510.9,
+     "k_estimated": null,
+     "note": "C1-P1"
+    }
+   },
+   {
+    "id": "P27",
+    "beads": [
+     "C1",
+     "P2"
+    ],
+    "aa": {
+     "mean": 5.1,
+     "sd": 0.29,
+     "min": 4.1,
+     "max": 6.1,
+     "p01": 4.3,
+     "p99": 5.9,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": false,
+    "close_pair": true
+   },
+   {
+    "id": "P28",
+    "beads": [
+     "P1",
+     "P2"
+    ],
+    "aa": {
+     "mean": 2.68,
+     "sd": 0.06,
+     "min": 2.5,
+     "max": 2.7,
+     "p01": 2.5,
+     "p99": 2.7,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": true,
+    "link": {
+     "kinds": [
+      "direct",
+      "shared_atom"
+     ],
+     "linker_atoms": [
+      "O4"
+     ]
+    },
+    "estimate": {
+     "kind": "constraint",
+     "ref": 0.268,
+     "k": null,
+     "k_estimated": 61374.5,
+     "note": "P1-P2, turned into constraint because k=61374.5"
+    }
+   }
+  ],
+  "angles": [
+   {
+    "id": "A01",
+    "beads": [
+     "PYR1",
+     "PYR2",
+     "PYR3"
+    ],
+    "aa": {
+     "mean": 82.65,
+     "sd": 1.71,
+     "min": 77.0,
+     "max": 89.0,
+     "p01": 79.0,
+     "p99": 87.0,
+     "hints": [],
+     "tags": [
+      "stiff_enough"
+     ],
+     "reaches_140": false
+    },
+    "outer_pair_is_neighbour": true,
+    "estimate": {
+     "ref": 82.65,
+     "k": 250.0,
+     "capped_from": 2796.9,
+     "note": "capped from k=2796.9, PYR1-PYR2-PYR3"
+    }
+   },
+   {
+    "id": "A02",
+    "beads": [
+     "PYR1",
+     "PYR3",
+     "PYR2"
+    ],
+    "aa": {
+     "mean": 56.97,
+     "sd": 1.54,
+     "min": 53.0,
+     "max": 63.0,
+     "p01": 53.0,
+     "p99": 61.0,
+     "hints": [],
+     "tags": [
+      "stiff_enough"
+     ],
+     "reaches_140": false
+    },
+    "outer_pair_is_neighbour": true,
+    "estimate": {
+     "ref": 56.97,
+     "k": 250.0,
+     "capped_from": 3448.5,
+     "note": "capped from k=3448.5, PYR1-PYR3-PYR2"
+    }
+   },
+   {
+    "id": "A03",
+    "beads": [
+     "PYR1",
+     "PYR3",
+     "THA1"
+    ],
+    "aa": {
+     "mean": 118.9,
+     "sd": 11.81,
+     "min": 91.0,
+     "max": 155.0,
+     "p01": 101.0,
+     "p99": 149.0,
+     "hints": [],
+     "tags": [
+      "stiff_enough"
+     ],
+     "reaches_140": true
+    },
+    "outer_pair_is_neighbour": false,
+    "estimate": {
+     "ref": 118.9,
+     "k": 58.7,
+     "capped_from": null,
+     "note": "PYR1-PYR3-THA1"
+    }
+   },
+   {
+    "id": "A04",
+    "beads": [
+     "PYR2",
+     "PYR1",
+     "PYR3"
+    ],
+    "aa": {
+     "mean": 40.38,
+     "sd": 1.47,
+     "min": 35.0,
+     "max": 45.0,
+     "p01": 37.0,
+     "p99": 43.0,
+     "hints": [],
+     "tags": [
+      "stiff_enough"
+     ],
+     "reaches_140": false
+    },
+    "outer_pair_is_neighbour": true,
+    "estimate": {
+     "ref": 40.38,
+     "k": 250.0,
+     "capped_from": 3792.6,
+     "note": "capped from k=3792.6, PYR2-PYR1-PYR3"
+    }
+   },
+   {
+    "id": "A05",
+    "beads": [
+     "PYR2",
+     "PYR3",
+     "THA1"
+    ],
+    "aa": {
+     "mean": 96.65,
+     "sd": 29.54,
+     "min": 65.0,
+     "max": 169.0,
+     "p01": 67.0,
+     "p99": 161.0,
+     "hints": [],
+     "tags": [],
+     "reaches_140": true
+    },
+    "outer_pair_is_neighbour": false,
+    "estimate": {
+     "ref": 96.65,
+     "k": 9.4,
+     "capped_from": null,
+     "note": "PYR2-PYR3-THA1"
+    }
+   },
+   {
+    "id": "A06",
+    "beads": [
+     "PYR3",
+     "THA1",
+     "THA2"
+    ],
+    "aa": {
+     "mean": 62.94,
+     "sd": 8.05,
+     "min": 51.0,
+     "max": 85.0,
+     "p01": 53.0,
+     "p99": 81.0,
+     "hints": [],
+     "tags": [
+      "stiff_enough"
+     ],
+     "reaches_140": false
+    },
+    "outer_pair_is_neighbour": false,
+    "estimate": {
+     "ref": 62.94,
+     "k": 126.3,
+     "capped_from": null,
+     "note": "PYR3-THA1-THA2"
+    }
+   },
+   {
+    "id": "A07",
+    "beads": [
+     "THA1",
+     "THA2",
+     "C1"
+    ],
+    "aa": {
+     "mean": 79.8,
+     "sd": 3.8,
+     "min": 69.0,
+     "max": 93.0,
+     "p01": 73.0,
+     "p99": 89.0,
+     "hints": [],
+     "tags": [
+      "stiff_enough"
+     ],
+     "reaches_140": false
+    },
+    "outer_pair_is_neighbour": false,
+    "estimate": {
+     "ref": 79.8,
+     "k": 250.0,
+     "capped_from": 567.5,
+     "note": "capped from k=567.5, THA1-THA2-C1"
+    }
+   },
+   {
+    "id": "A08",
+    "beads": [
+     "THA2",
+     "C1",
+     "P1"
+    ],
+    "aa": {
+     "mean": 108.35,
+     "sd": 26.34,
+     "min": 67.0,
+     "max": 179.0,
+     "p01": 73.0,
+     "p99": 165.0,
+     "hints": [],
+     "tags": [],
+     "reaches_140": true
+    },
+    "outer_pair_is_neighbour": false,
+    "estimate": {
+     "ref": 108.35,
+     "k": 11.8,
+     "capped_from": null,
+     "note": "THA2-C1-P1"
+    }
+   },
+   {
+    "id": "A09",
+    "beads": [
+     "C1",
+     "P1",
+     "P2"
+    ],
+    "aa": {
+     "mean": 122.7,
+     "sd": 13.0,
+     "min": 95.0,
+     "max": 169.0,
+     "p01": 101.0,
+     "p99": 161.0,
+     "hints": [],
+     "tags": [
+      "stiff_enough"
+     ],
+     "reaches_140": true
+    },
+    "outer_pair_is_neighbour": false,
+    "estimate": {
+     "ref": 122.7,
+     "k": 48.4,
+     "capped_from": null,
+     "note": "C1-P1-P2"
+    }
+   }
+  ],
+  "dihedrals": [
+   {
+    "id": "D01",
+    "beads": [
+     "PYR1",
+     "PYR2",
+     "PYR3",
+     "THA1"
+    ],
+    "aa": {
+     "mean": -177.44,
+     "sd": 53.51,
+     "min": -179.0,
+     "max": 179.0,
+     "p01": -163.0,
+     "p99": 165.0,
+     "hints": [
+      "multimodal"
+     ],
+     "tags": [
+      "borderline"
+     ]
+    }
+   },
+   {
+    "id": "D02",
+    "beads": [
+     "PYR1",
+     "PYR3",
+     "THA1",
+     "THA2"
+    ],
+    "aa": {
+     "mean": 172.99,
+     "sd": 70.88,
+     "min": -179.0,
+     "max": 179.0,
+     "p01": -151.0,
+     "p99": 149.0,
+     "hints": [
+      "multimodal"
+     ],
+     "tags": [
+      "flat"
+     ]
+    }
+   },
+   {
+    "id": "D03",
+    "beads": [
+     "PYR2",
+     "PYR1",
+     "PYR3",
+     "THA1"
+    ],
+    "aa": {
+     "mean": 8.44,
+     "sd": 88.84,
+     "min": -179.0,
+     "max": 179.0,
+     "p01": -171.0,
+     "p99": 169.0,
+     "hints": [
+      "multimodal"
+     ],
+     "tags": [
+      "flat"
+     ]
+    }
+   },
+   {
+    "id": "D04",
+    "beads": [
+     "PYR2",
+     "PYR3",
+     "THA1",
+     "THA2"
+    ],
+    "aa": {
+     "mean": 178.85,
+     "sd": 86.21,
+     "min": -179.0,
+     "max": 179.0,
+     "p01": -179.0,
+     "p99": 179.0,
+     "hints": [
+      "multimodal"
+     ],
+     "tags": [
+      "flat"
+     ]
+    }
+   },
+   {
+    "id": "D05",
+    "beads": [
+     "PYR3",
+     "THA1",
+     "THA2",
+     "C1"
+    ],
+    "aa": {
+     "mean": -179.55,
+     "sd": 19.38,
+     "min": -179.0,
+     "max": 179.0,
+     "p01": -179.0,
+     "p99": 179.0,
+     "hints": [
+      "planar"
+     ],
+     "tags": [
+      "sharp",
+      "stiff_enough"
+     ]
+    }
+   },
+   {
+    "id": "D06",
+    "beads": [
+     "THA1",
+     "THA2",
+     "C1",
+     "P1"
+    ],
+    "aa": {
+     "mean": -176.05,
+     "sd": 74.3,
+     "min": -179.0,
+     "max": 179.0,
+     "p01": -167.0,
+     "p99": 167.0,
+     "hints": [
+      "multimodal"
+     ],
+     "tags": [
+      "flat"
+     ]
+    }
+   },
+   {
+    "id": "D07",
+    "beads": [
+     "THA2",
+     "C1",
+     "P1",
+     "P2"
+    ],
+    "aa": {
+     "mean": 178.83,
+     "sd": 89.63,
+     "min": -179.0,
+     "max": 179.0,
+     "p01": -177.0,
+     "p99": 177.0,
+     "hints": [
+      "multimodal"
+     ],
+     "tags": [
+      "flat"
+     ]
+    }
+   }
+  ]
+ },
+ "iteration1": {
+  "run_dir": "/local/pcardona/shaker_agent_work/pe/TPP/runs/bonds_only",
+  "frames": 10001,
+  "topology": [
+   {
+    "kind": "bond",
+    "beads": [
+     "PYR3",
+     "THA1"
+    ],
+    "funct": 1,
+    "values": [
+     0.308,
+     3622.4
+    ],
+    "note": "PYR3-THA1",
+    "ref": 0.308,
+    "k": 3622.4,
+    "capped_from": null
+   },
+   {
+    "kind": "bond",
+    "beads": [
+     "PYR2",
+     "PYR3"
+    ],
+    "funct": 1,
+    "values": [
+     0.295,
+     20803.5
+    ],
+    "note": "PYR2-PYR3",
+    "ref": 0.295,
+    "k": 20803.5,
+    "capped_from": null
+   },
+   {
+    "kind": "bond",
+    "beads": [
+     "THA2",
+     "C1"
+    ],
+    "funct": 1,
+    "values": [
+     0.335,
+     7397.6
+    ],
+    "note": "THA2-C1",
+    "ref": 0.335,
+    "k": 7397.6,
+    "capped_from": null
+   },
+   {
+    "kind": "bond",
+    "beads": [
+     "C1",
+     "P1"
+    ],
+    "funct": 1,
+    "values": [
+     0.321,
+     17510.9
+    ],
+    "note": "C1-P1",
+    "ref": 0.321,
+    "k": 17510.9,
+    "capped_from": null
+   },
+   {
+    "kind": "constraint",
+    "beads": [
+     "PYR1",
+     "PYR2"
+    ],
+    "funct": 1,
+    "values": [
+     0.382
+    ],
+    "note": "PYR1-PYR2, turned into constraint because k=25550.4",
+    "ref": 0.382,
+    "k_estimated": 25550.4,
+    "capped_from": null
+   },
+   {
+    "kind": "constraint",
+    "beads": [
+     "PYR1",
+     "PYR3"
+    ],
+    "funct": 1,
+    "values": [
+     0.451
+    ],
+    "note": "PYR1-PYR3, turned into constraint because k=129005.4",
+    "ref": 0.451,
+    "k_estimated": 129005.4,
+    "capped_from": null
+   },
+   {
+    "kind": "constraint",
+    "beads": [
+     "THA1",
+     "THA2"
+    ],
+    "funct": 1,
+    "values": [
+     0.321
+    ],
+    "note": "THA1-THA2, turned into constraint because k=25236.5",
+    "ref": 0.321,
+    "k_estimated": 25236.5,
+    "capped_from": null
+   },
+   {
+    "kind": "constraint",
+    "beads": [
+     "P1",
+     "P2"
+    ],
+    "funct": 1,
+    "values": [
+     0.268
+    ],
+    "note": "P1-P2, turned into constraint because k=61374.5",
+    "ref": 0.268,
+    "k_estimated": 61374.5,
+    "capped_from": null
+   }
+  ],
+  "comparison": {
+   "PYR1-PYR2": {
+    "mean": 3.84,
+    "sd": 0.092,
+    "delta": 0.018,
+    "oc": 0.909,
+    "w": 0.018,
+    "mean_off": false,
+    "status": "good"
+   },
+   "PYR1-PYR3": {
+    "mean": 4.502,
+    "sd": 0.022,
+    "delta": -0.004,
+    "oc": 0.963,
+    "w": 0.007,
+    "mean_off": false,
+    "status": "good"
+   },
+   "PYR1-THA1": {
+    "mean": 6.023,
+    "sd": 1.044,
+    "delta": -0.515,
+    "oc": 0.375,
+    "w": 0.742,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "PYR1-THA2": {
+    "mean": 7.379,
+    "sd": 1.69,
+    "delta": 0.595,
+    "oc": 0.343,
+    "w": 1.211,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "PYR1-C1": {
+    "mean": 8.76,
+    "sd": 2.162,
+    "delta": -0.305,
+    "oc": 0.385,
+    "w": 1.336,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "PYR1-P1": {
+    "mean": 10.064,
+    "sd": 2.528,
+    "delta": -0.133,
+    "oc": 0.676,
+    "w": 0.747,
+    "mean_off": false,
+    "status": "warn"
+   },
+   "PYR1-P2": {
+    "mean": 11.188,
+    "sd": 2.962,
+    "delta": -0.171,
+    "oc": 0.774,
+    "w": 0.687,
+    "mean_off": false,
+    "status": "warn"
+   },
+   "PYR2-PYR3": {
+    "mean": 2.933,
+    "sd": 0.133,
+    "delta": -0.014,
+    "oc": 0.914,
+    "w": 0.019,
+    "mean_off": false,
+    "status": "good"
+   },
+   "PYR2-THA1": {
+    "mean": 5.109,
+    "sd": 0.493,
+    "delta": 0.803,
+    "oc": 0.37,
+    "w": 0.803,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "PYR2-THA2": {
+    "mean": 6.756,
+    "sd": 1.111,
+    "delta": 1.669,
+    "oc": 0.237,
+    "w": 1.669,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "PYR2-C1": {
+    "mean": 8.251,
+    "sd": 1.666,
+    "delta": 0.751,
+    "oc": 0.37,
+    "w": 1.187,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "PYR2-P1": {
+    "mean": 9.603,
+    "sd": 2.105,
+    "delta": 0.673,
+    "oc": 0.673,
+    "w": 0.964,
+    "mean_off": false,
+    "status": "warn"
+   },
+   "PYR2-P2": {
+    "mean": 10.757,
+    "sd": 2.612,
+    "delta": 0.521,
+    "oc": 0.713,
+    "w": 0.85,
+    "mean_off": false,
+    "status": "warn"
+   },
+   "PYR3-THA1": {
+    "mean": 2.994,
+    "sd": 0.275,
+    "delta": -0.082,
+    "oc": 0.779,
+    "w": 0.088,
+    "mean_off": false,
+    "status": "warn"
+   },
+   "PYR3-THA2": {
+    "mean": 5.104,
+    "sd": 0.613,
+    "delta": 1.833,
+    "oc": 0.03,
+    "w": 1.833,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "PYR3-C1": {
+    "mean": 6.828,
+    "sd": 1.11,
+    "delta": 0.779,
+    "oc": 0.265,
+    "w": 1.024,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "PYR3-P1": {
+    "mean": 8.38,
+    "sd": 1.538,
+    "delta": 0.783,
+    "oc": 0.656,
+    "w": 0.857,
+    "mean_off": false,
+    "status": "warn"
+   },
+   "PYR3-P2": {
+    "mean": 9.673,
+    "sd": 2.155,
+    "delta": 0.617,
+    "oc": 0.665,
+    "w": 0.828,
+    "mean_off": false,
+    "status": "warn"
+   },
+   "THA1-THA2": {
+    "mean": 3.223,
+    "sd": 0.097,
+    "delta": 0.013,
+    "oc": 0.937,
+    "w": 0.013,
+    "mean_off": false,
+    "status": "good"
+   },
+   "THA1-C1": {
+    "mean": 5.115,
+    "sd": 0.688,
+    "delta": 0.909,
+    "oc": 0.173,
+    "w": 0.909,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "THA1-P1": {
+    "mean": 6.871,
+    "sd": 1.487,
+    "delta": 0.691,
+    "oc": 0.278,
+    "w": 1.096,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "THA1-P2": {
+    "mean": 8.376,
+    "sd": 2.138,
+    "delta": 0.688,
+    "oc": 0.437,
+    "w": 1.151,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "THA2-C1": {
+    "mean": 3.354,
+    "sd": 0.194,
+    "delta": 0.006,
+    "oc": 0.93,
+    "w": 0.018,
+    "mean_off": false,
+    "status": "good"
+   },
+   "THA2-P1": {
+    "mean": 5.917,
+    "sd": 0.423,
+    "delta": 0.757,
+    "oc": 0.49,
+    "w": 0.757,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "THA2-P2": {
+    "mean": 7.838,
+    "sd": 0.792,
+    "delta": 0.891,
+    "oc": 0.587,
+    "w": 0.891,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "C1-P1": {
+    "mean": 3.22,
+    "sd": 0.139,
+    "delta": 0.013,
+    "oc": 0.896,
+    "w": 0.022,
+    "mean_off": false,
+    "status": "good"
+   },
+   "C1-P2": {
+    "mean": 5.491,
+    "sd": 0.307,
+    "delta": 0.386,
+    "oc": 0.44,
+    "w": 0.386,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "P1-P2": {
+    "mean": 2.696,
+    "sd": 0.028,
+    "delta": 0.019,
+    "oc": 0.905,
+    "w": 0.019,
+    "mean_off": false,
+    "status": "good"
+   },
+   "PYR1-PYR2-PYR3": {
+    "mean": 82.717,
+    "sd": 1.824,
+    "delta": 0.071,
+    "oc": 0.966,
+    "w": 0.107,
+    "mean_off": false,
+    "status": "good"
+   },
+   "PYR1-PYR3-PYR2": {
+    "mean": 57.137,
+    "sd": 1.013,
+    "delta": 0.169,
+    "oc": 0.772,
+    "w": 0.525,
+    "mean_off": false,
+    "status": "warn"
+   },
+   "PYR1-PYR3-THA1": {
+    "mean": 110.341,
+    "sd": 30.515,
+    "delta": -8.563,
+    "oc": 0.429,
+    "w": 18.281,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "PYR2-PYR1-PYR3": {
+    "mean": 40.149,
+    "sd": 1.892,
+    "delta": -0.227,
+    "oc": 0.872,
+    "w": 0.447,
+    "mean_off": false,
+    "status": "good"
+   },
+   "PYR2-PYR3-THA1": {
+    "mean": 122.427,
+    "sd": 20.263,
+    "delta": 25.774,
+    "oc": 0.383,
+    "w": 25.774,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "PYR3-THA1-THA2": {
+    "mean": 114.061,
+    "sd": 22.389,
+    "delta": 51.116,
+    "oc": 0.043,
+    "w": 51.116,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "THA1-THA2-C1": {
+    "mean": 105.35,
+    "sd": 22.521,
+    "delta": 25.549,
+    "oc": 0.271,
+    "w": 25.55,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "THA2-C1-P1": {
+    "mean": 131.834,
+    "sd": 18.846,
+    "delta": 23.48,
+    "oc": 0.485,
+    "w": 23.48,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "C1-P1-P2": {
+    "mean": 140.148,
+    "sd": 16.762,
+    "delta": 17.448,
+    "oc": 0.437,
+    "w": 17.448,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "PYR1-PYR2-PYR3-THA1": {
+    "mean": -173.646,
+    "sd": 100.619,
+    "delta": 3.791,
+    "oc": 0.365,
+    "w": 40.637,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "PYR1-PYR3-THA1-THA2": {
+    "mean": 6.69,
+    "sd": 102.357,
+    "delta": -166.296,
+    "oc": 0.431,
+    "w": 34.52,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "PYR2-PYR1-PYR3-THA1": {
+    "mean": 179.444,
+    "sd": 70.467,
+    "delta": 171.006,
+    "oc": 0.454,
+    "w": 42.006,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "PYR2-PYR3-THA1-THA2": {
+    "mean": -7.542,
+    "sd": 101.746,
+    "delta": 173.609,
+    "oc": 0.642,
+    "w": 29.268,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "PYR3-THA1-THA2-C1": {
+    "mean": 178.016,
+    "sd": 90.751,
+    "delta": -2.433,
+    "oc": 0.289,
+    "w": 60.233,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "THA1-THA2-C1-P1": {
+    "mean": 3.19,
+    "sd": 88.083,
+    "delta": 179.242,
+    "oc": 0.497,
+    "w": 43.598,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "THA2-C1-P1-P2": {
+    "mean": 2.421,
+    "sd": 96.133,
+    "delta": -176.413,
+    "oc": 0.764,
+    "w": 24.016,
+    "mean_off": true,
+    "status": "warn"
+   }
+  },
+  "overlap": {
+   "mean_oc": 0.578,
+   "per_bead": {
+    "PYR1": 0.632,
+    "PYR2": 0.598,
+    "PYR3": 0.61,
+    "THA1": 0.478,
+    "THA2": 0.508,
+    "C1": 0.494,
+    "P1": 0.653,
+    "P2": 0.646
+   },
+   "worst_pairs": [
+    {
+     "pair": "PYR3-THA2",
+     "oc": 0.03
+    },
+    {
+     "pair": "THA1-C1",
+     "oc": 0.173
+    },
+    {
+     "pair": "PYR2-THA2",
+     "oc": 0.237
+    },
+    {
+     "pair": "PYR3-C1",
+     "oc": 0.265
+    },
+    {
+     "pair": "THA1-P1",
+     "oc": 0.278
+    }
+   ]
+  },
+  "run_status": [
+   "runSim \u00b7 done   2026-12-01 15:44:35   \u2192 iter_0_20261201_154435",
+   "  min    1649 steps   Fmax 9.0 (target 10)   \u2713",
+   "  rel    10.0/10.0 ns   11148 ns/day   0:01:18   \u2713",
+   "  prod   200.0/200.0 ns   21780 ns/day   0:13:13   \u2713"
+  ],
+  "stages_completed": true,
+  "crash_files": [],
+  "sasa": {
+   "nm2": 7.465,
+   "pct_of_aa": 105.2
+  }
+ },
+ "later": {
+  "run_dir": "/local/pcardona/shaker_agent_work/pe/TPP_v2/runs/cpu_r1",
+  "frames": 10001,
+  "topology": [
+   {
+    "kind": "bond",
+    "beads": [
+     "PYR3",
+     "THA1"
+    ],
+    "funct": 1,
+    "values": [
+     0.308,
+     3622.4
+    ],
+    "note": "PYR3-THA1",
+    "ref": 0.308,
+    "k": 3622.4,
+    "capped_from": null
+   },
+   {
+    "kind": "bond",
+    "beads": [
+     "PYR2",
+     "PYR3"
+    ],
+    "funct": 1,
+    "values": [
+     0.295,
+     20803.5
+    ],
+    "note": "PYR2-PYR3",
+    "ref": 0.295,
+    "k": 20803.5,
+    "capped_from": null
+   },
+   {
+    "kind": "bond",
+    "beads": [
+     "THA2",
+     "C1"
+    ],
+    "funct": 1,
+    "values": [
+     0.335,
+     7397.6
+    ],
+    "note": "THA2-C1",
+    "ref": 0.335,
+    "k": 7397.6,
+    "capped_from": null
+   },
+   {
+    "kind": "bond",
+    "beads": [
+     "C1",
+     "P1"
+    ],
+    "funct": 1,
+    "values": [
+     0.321,
+     17510.9
+    ],
+    "note": "C1-P1",
+    "ref": 0.321,
+    "k": 17510.9,
+    "capped_from": null
+   },
+   {
+    "kind": "constraint",
+    "beads": [
+     "PYR1",
+     "PYR2"
+    ],
+    "funct": 1,
+    "values": [
+     0.382
+    ],
+    "note": "PYR1-PYR2, turned into constraint because k=25550.4",
+    "ref": 0.382,
+    "k_estimated": 25550.4,
+    "capped_from": null
+   },
+   {
+    "kind": "constraint",
+    "beads": [
+     "PYR1",
+     "PYR3"
+    ],
+    "funct": 1,
+    "values": [
+     0.451
+    ],
+    "note": "PYR1-PYR3, turned into constraint because k=129005.4",
+    "ref": 0.451,
+    "k_estimated": 129005.4,
+    "capped_from": null
+   },
+   {
+    "kind": "constraint",
+    "beads": [
+     "THA1",
+     "THA2"
+    ],
+    "funct": 1,
+    "values": [
+     0.321
+    ],
+    "note": "THA1-THA2, turned into constraint because k=25236.5",
+    "ref": 0.321,
+    "k_estimated": 25236.5,
+    "capped_from": null
+   },
+   {
+    "kind": "constraint",
+    "beads": [
+     "P1",
+     "P2"
+    ],
+    "funct": 1,
+    "values": [
+     0.268
+    ],
+    "note": "P1-P2, turned into constraint because k=61374.5",
+    "ref": 0.268,
+    "k_estimated": 61374.5,
+    "capped_from": null
+   },
+   {
+    "kind": "angle",
+    "beads": [
+     "PYR1",
+     "PYR3",
+     "THA1"
+    ],
+    "funct": 1,
+    "values": [
+     118.9,
+     58.7
+    ],
+    "note": "PYR1-PYR3-THA1",
+    "ref": 118.9,
+    "k": 58.7,
+    "capped_from": null
+   },
+   {
+    "kind": "angle",
+    "beads": [
+     "PYR2",
+     "PYR3",
+     "THA1"
+    ],
+    "funct": 10,
+    "values": [
+     96.65,
+     10.3
+    ],
+    "note": "angle type set to 10 since histogram has population at \u03b8\u2265140.0 and part of a dihedral, k increased by 10%, PYR2-PYR3-THA1",
+    "ref": 96.65,
+    "k": 10.3,
+    "capped_from": null
+   },
+   {
+    "kind": "angle",
+    "beads": [
+     "PYR3",
+     "THA1",
+     "THA2"
+    ],
+    "funct": 1,
+    "values": [
+     62.94,
+     126.3
+    ],
+    "note": "PYR3-THA1-THA2",
+    "ref": 62.94,
+    "k": 126.3,
+    "capped_from": null
+   },
+   {
+    "kind": "angle",
+    "beads": [
+     "THA1",
+     "THA2",
+     "C1"
+    ],
+    "funct": 1,
+    "values": [
+     79.8,
+     250.0
+    ],
+    "note": "capped from k=567.5, THA1-THA2-C1",
+    "ref": 79.8,
+    "k": 250.0,
+    "capped_from": 567.5
+   },
+   {
+    "kind": "angle",
+    "beads": [
+     "THA2",
+     "C1",
+     "P1"
+    ],
+    "funct": 10,
+    "values": [
+     108.35,
+     13.0
+    ],
+    "note": "angle type set to 10 since histogram has population at \u03b8\u2265140.0 and part of a dihedral, k increased by 10%, THA2-C1-P1",
+    "ref": 108.35,
+    "k": 13.0,
+    "capped_from": null
+   },
+   {
+    "kind": "angle",
+    "beads": [
+     "C1",
+     "P1",
+     "P2"
+    ],
+    "funct": 10,
+    "values": [
+     122.7,
+     53.3
+    ],
+    "note": "angle type set to 10 since histogram has population at \u03b8\u2265140.0 and part of a dihedral, k increased by 10%, C1-P1-P2",
+    "ref": 122.7,
+    "k": 53.3,
+    "capped_from": null
+   },
+   {
+    "kind": "dihedral",
+    "beads": [
+     "THA1",
+     "THA2",
+     "C1",
+     "P1"
+    ],
+    "funct": 9,
+    "values": [
+     -0.87,
+     2.562,
+     1.0
+    ],
+    "note": "THA1-THA2-C1-P1",
+    "capped_from": null
+   },
+   {
+    "kind": "dihedral",
+    "beads": [
+     "THA1",
+     "THA2",
+     "C1",
+     "P1"
+    ],
+    "funct": 9,
+    "values": [
+     -3.13,
+     2.776,
+     2.0
+    ],
+    "note": "",
+    "capped_from": null
+   },
+   {
+    "kind": "dihedral",
+    "beads": [
+     "THA1",
+     "THA2",
+     "C1",
+     "P1"
+    ],
+    "funct": 9,
+    "values": [
+     -173.49,
+     1.126,
+     3.0
+    ],
+    "note": "",
+    "capped_from": null
+   },
+   {
+    "kind": "dihedral",
+    "beads": [
+     "THA1",
+     "THA2",
+     "C1",
+     "P1"
+    ],
+    "funct": 9,
+    "values": [
+     6.81,
+     0.844,
+     4.0
+    ],
+    "note": "",
+    "capped_from": null
+   },
+   {
+    "kind": "dihedral",
+    "beads": [
+     "THA1",
+     "THA2",
+     "C1",
+     "P1"
+    ],
+    "funct": 9,
+    "values": [
+     164.7,
+     0.229,
+     5.0
+    ],
+    "note": "",
+    "capped_from": null
+   },
+   {
+    "kind": "dihedral",
+    "beads": [
+     "THA2",
+     "C1",
+     "P1",
+     "P2"
+    ],
+    "funct": 9,
+    "values": [
+     -0.3,
+     1.141,
+     1.0
+    ],
+    "note": "THA2-C1-P1-P2",
+    "capped_from": null
+   },
+   {
+    "kind": "dihedral",
+    "beads": [
+     "THA2",
+     "C1",
+     "P1",
+     "P2"
+    ],
+    "funct": 9,
+    "values": [
+     0.8,
+     0.243,
+     2.0
+    ],
+    "note": "",
+    "capped_from": null
+   },
+   {
+    "kind": "dihedral",
+    "beads": [
+     "THA2",
+     "C1",
+     "P1",
+     "P2"
+    ],
+    "funct": 9,
+    "values": [
+     150.98,
+     0.253,
+     3.0
+    ],
+    "note": "",
+    "capped_from": null
+   },
+   {
+    "kind": "dihedral",
+    "beads": [
+     "THA2",
+     "C1",
+     "P1",
+     "P2"
+    ],
+    "funct": 9,
+    "values": [
+     -173.86,
+     0.322,
+     4.0
+    ],
+    "note": "",
+    "capped_from": null
+   },
+   {
+    "kind": "dihedral",
+    "beads": [
+     "THA2",
+     "C1",
+     "P1",
+     "P2"
+    ],
+    "funct": 9,
+    "values": [
+     -140.13,
+     0.085,
+     5.0
+    ],
+    "note": "",
+    "capped_from": null
+   },
+   {
+    "kind": "dihedral",
+    "beads": [
+     "PYR2",
+     "PYR3",
+     "THA1",
+     "THA2"
+    ],
+    "funct": 2,
+    "values": [
+     -173.11,
+     1.1033
+    ],
+    "note": "PYR2-PYR3-THA1-THA2",
+    "capped_from": null
+   },
+   {
+    "kind": "dihedral",
+    "beads": [
+     "PYR3",
+     "THA1",
+     "THA2",
+     "C1"
+    ],
+    "funct": 2,
+    "values": [
+     -179.55,
+     21.7942
+    ],
+    "note": "PYR3-THA1-THA2-C1",
+    "capped_from": null
+   }
+  ],
+  "comparison": {
+   "PYR1-PYR2": {
+    "mean": 3.84,
+    "sd": 0.092,
+    "delta": 0.018,
+    "oc": 0.909,
+    "w": 0.019,
+    "mean_off": false,
+    "status": "good"
+   },
+   "PYR1-PYR3": {
+    "mean": 4.502,
+    "sd": 0.022,
+    "delta": -0.004,
+    "oc": 0.963,
+    "w": 0.007,
+    "mean_off": false,
+    "status": "good"
+   },
+   "PYR1-THA1": {
+    "mean": 6.727,
+    "sd": 0.447,
+    "delta": 0.188,
+    "oc": 0.722,
+    "w": 0.209,
+    "mean_off": false,
+    "status": "warn"
+   },
+   "PYR1-THA2": {
+    "mean": 7.093,
+    "sd": 1.39,
+    "delta": 0.309,
+    "oc": 0.341,
+    "w": 0.936,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "PYR1-C1": {
+    "mean": 9.732,
+    "sd": 1.224,
+    "delta": 0.667,
+    "oc": 0.406,
+    "w": 0.879,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "PYR1-P1": {
+    "mean": 11.176,
+    "sd": 1.408,
+    "delta": 0.979,
+    "oc": 0.711,
+    "w": 0.98,
+    "mean_off": false,
+    "status": "warn"
+   },
+   "PYR1-P2": {
+    "mean": 12.11,
+    "sd": 2.021,
+    "delta": 0.751,
+    "oc": 0.784,
+    "w": 0.753,
+    "mean_off": false,
+    "status": "warn"
+   },
+   "PYR2-PYR3": {
+    "mean": 2.939,
+    "sd": 0.133,
+    "delta": -0.008,
+    "oc": 0.92,
+    "w": 0.018,
+    "mean_off": false,
+    "status": "good"
+   },
+   "PYR2-THA1": {
+    "mean": 4.897,
+    "sd": 0.441,
+    "delta": 0.591,
+    "oc": 0.354,
+    "w": 0.591,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "PYR2-THA2": {
+    "mean": 5.915,
+    "sd": 0.879,
+    "delta": 0.827,
+    "oc": 0.442,
+    "w": 0.827,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "PYR2-C1": {
+    "mean": 8.363,
+    "sd": 0.792,
+    "delta": 0.862,
+    "oc": 0.438,
+    "w": 0.863,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "PYR2-P1": {
+    "mean": 9.732,
+    "sd": 1.19,
+    "delta": 0.802,
+    "oc": 0.773,
+    "w": 0.802,
+    "mean_off": false,
+    "status": "warn"
+   },
+   "PYR2-P2": {
+    "mean": 10.638,
+    "sd": 1.98,
+    "delta": 0.402,
+    "oc": 0.781,
+    "w": 0.438,
+    "mean_off": false,
+    "status": "warn"
+   },
+   "PYR3-THA1": {
+    "mean": 3.286,
+    "sd": 0.257,
+    "delta": 0.209,
+    "oc": 0.746,
+    "w": 0.209,
+    "mean_off": false,
+    "status": "warn"
+   },
+   "PYR3-THA2": {
+    "mean": 4.131,
+    "sd": 0.194,
+    "delta": 0.86,
+    "oc": 0.133,
+    "w": 0.86,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "PYR3-C1": {
+    "mean": 6.843,
+    "sd": 0.283,
+    "delta": 0.793,
+    "oc": 0.142,
+    "w": 0.793,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "PYR3-P1": {
+    "mean": 8.435,
+    "sd": 0.822,
+    "delta": 0.837,
+    "oc": 0.59,
+    "w": 0.837,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "PYR3-P2": {
+    "mean": 9.52,
+    "sd": 1.636,
+    "delta": 0.463,
+    "oc": 0.692,
+    "w": 0.522,
+    "mean_off": false,
+    "status": "warn"
+   },
+   "THA1-THA2": {
+    "mean": 3.221,
+    "sd": 0.098,
+    "delta": 0.01,
+    "oc": 0.949,
+    "w": 0.01,
+    "mean_off": false,
+    "status": "good"
+   },
+   "THA1-C1": {
+    "mean": 4.375,
+    "sd": 0.209,
+    "delta": 0.169,
+    "oc": 0.588,
+    "w": 0.169,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "THA1-P1": {
+    "mean": 5.791,
+    "sd": 1.003,
+    "delta": -0.389,
+    "oc": 0.406,
+    "w": 0.601,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "THA1-P2": {
+    "mean": 6.953,
+    "sd": 1.739,
+    "delta": -0.736,
+    "oc": 0.597,
+    "w": 0.919,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "THA2-C1": {
+    "mean": 3.414,
+    "sd": 0.185,
+    "delta": 0.066,
+    "oc": 0.881,
+    "w": 0.066,
+    "mean_off": false,
+    "status": "good"
+   },
+   "THA2-P1": {
+    "mean": 5.695,
+    "sd": 0.319,
+    "delta": 0.534,
+    "oc": 0.439,
+    "w": 0.583,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "THA2-P2": {
+    "mean": 7.359,
+    "sd": 0.711,
+    "delta": 0.412,
+    "oc": 0.807,
+    "w": 0.412,
+    "mean_off": false,
+    "status": "good"
+   },
+   "C1-P1": {
+    "mean": 3.231,
+    "sd": 0.138,
+    "delta": 0.023,
+    "oc": 0.912,
+    "w": 0.023,
+    "mean_off": false,
+    "status": "good"
+   },
+   "C1-P2": {
+    "mean": 5.257,
+    "sd": 0.224,
+    "delta": 0.152,
+    "oc": 0.602,
+    "w": 0.178,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "P1-P2": {
+    "mean": 2.696,
+    "sd": 0.029,
+    "delta": 0.019,
+    "oc": 0.906,
+    "w": 0.019,
+    "mean_off": false,
+    "status": "good"
+   },
+   "PYR1-PYR2-PYR3": {
+    "mean": 82.657,
+    "sd": 1.812,
+    "delta": 0.011,
+    "oc": 0.976,
+    "w": 0.084,
+    "mean_off": false,
+    "status": "good"
+   },
+   "PYR1-PYR3-PYR2": {
+    "mean": 57.097,
+    "sd": 1.001,
+    "delta": 0.129,
+    "oc": 0.764,
+    "w": 0.542,
+    "mean_off": false,
+    "status": "warn"
+   },
+   "PYR1-PYR3-THA1": {
+    "mean": 119.391,
+    "sd": 11.799,
+    "delta": 0.488,
+    "oc": 0.741,
+    "w": 2.926,
+    "mean_off": false,
+    "status": "warn"
+   },
+   "PYR2-PYR1-PYR3": {
+    "mean": 40.248,
+    "sd": 1.895,
+    "delta": -0.128,
+    "oc": 0.884,
+    "w": 0.409,
+    "mean_off": false,
+    "status": "good"
+   },
+   "PYR2-PYR3-THA1": {
+    "mean": 104.868,
+    "sd": 14.049,
+    "delta": 8.215,
+    "oc": 0.29,
+    "w": 18.529,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "PYR3-THA1-THA2": {
+    "mean": 79.063,
+    "sd": 4.93,
+    "delta": 16.118,
+    "oc": 0.234,
+    "w": 16.118,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "THA1-THA2-C1": {
+    "mean": 82.642,
+    "sd": 4.515,
+    "delta": 2.842,
+    "oc": 0.706,
+    "w": 2.843,
+    "mean_off": false,
+    "status": "warn"
+   },
+   "THA2-C1-P1": {
+    "mean": 118.829,
+    "sd": 10.617,
+    "delta": 10.475,
+    "oc": 0.368,
+    "w": 17.83,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "C1-P1-P2": {
+    "mean": 125.982,
+    "sd": 8.432,
+    "delta": 3.282,
+    "oc": 0.584,
+    "w": 6.579,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "PYR1-PYR2-PYR3-THA1": {
+    "mean": 175.421,
+    "sd": 65.761,
+    "delta": -7.143,
+    "oc": 0.697,
+    "w": 13.662,
+    "mean_off": false,
+    "status": "warn"
+   },
+   "PYR1-PYR3-THA1-THA2": {
+    "mean": -166.031,
+    "sd": 95.088,
+    "delta": 20.982,
+    "oc": 0.464,
+    "w": 30.033,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "PYR2-PYR1-PYR3-THA1": {
+    "mean": -43.245,
+    "sd": 98.567,
+    "delta": -51.683,
+    "oc": 0.45,
+    "w": 22.05,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "PYR2-PYR3-THA1-THA2": {
+    "mean": -172.939,
+    "sd": 76.181,
+    "delta": 8.212,
+    "oc": 0.662,
+    "w": 19.736,
+    "mean_off": false,
+    "status": "warn"
+   },
+   "PYR3-THA1-THA2-C1": {
+    "mean": -179.809,
+    "sd": 19.994,
+    "delta": -0.257,
+    "oc": 0.906,
+    "w": 1.334,
+    "mean_off": false,
+    "status": "good"
+   },
+   "THA1-THA2-C1-P1": {
+    "mean": 1.063,
+    "sd": 85.25,
+    "delta": 177.114,
+    "oc": 0.543,
+    "w": 38.604,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "THA2-C1-P1-P2": {
+    "mean": -20.584,
+    "sd": 102.875,
+    "delta": 160.582,
+    "oc": 0.831,
+    "w": 15.754,
+    "mean_off": true,
+    "status": "good"
+   }
+  },
+  "overlap": {
+   "mean_oc": 0.641,
+   "per_bead": {
+    "PYR1": 0.691,
+    "PYR2": 0.66,
+    "PYR3": 0.598,
+    "THA1": 0.623,
+    "THA2": 0.57,
+    "C1": 0.567,
+    "P1": 0.677,
+    "P2": 0.738
+   },
+   "worst_pairs": [
+    {
+     "pair": "PYR3-THA2",
+     "oc": 0.133
+    },
+    {
+     "pair": "PYR3-C1",
+     "oc": 0.142
+    },
+    {
+     "pair": "PYR1-THA2",
+     "oc": 0.341
+    },
+    {
+     "pair": "PYR2-THA1",
+     "oc": 0.354
+    },
+    {
+     "pair": "PYR1-C1",
+     "oc": 0.406
+    }
+   ]
+  },
+  "run_status": [
+   "runSim \u00b7 done   2026-12-03 16:44:29   \u2192 iter_0_20261203_164429",
+   "  min    2031 steps   Fmax 9.5 (target 10)   \u2713",
+   "  rel    10.0/10.0 ns   10955 ns/day   0:01:19   \u2713",
+   "  prod   200.0/200.0 ns   21397 ns/day   0:13:28   \u2713"
+  ],
+  "stages_completed": true,
+  "crash_files": [],
+  "sasa": {
+   "nm2": 7.388,
+   "pct_of_aa": 104.1
+  }
+ },
+ "aa_frames": 5001
+}

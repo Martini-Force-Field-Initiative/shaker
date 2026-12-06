@@ -1,0 +1,508 @@
+# Shaker agent: plan review, required changes and roadmap
+
+Companion to `shaker-agent-implementation-plan.md`. Written 2026-11-23 against
+branch `claude-agentic` @ `a16f733` (the `agentic_automation` branch holds an
+earlier `shaker/agent/` foundation, commit `efa4910`, which will not be used:
+M7). Last updated 2026-12-04.
+
+## 0. Maintainer decisions (2026-12-03/04)
+
+| # | decision | consequence for this plan |
+|---|---|---|
+| M1 | **SASA:** ideally within 5 % of AA (✓), at most 10 % (⚠). 10 % is acceptable only when no further bonded change improves SASA while following the other rules. If the *mapped* model is already beyond 10 %, tell the user a better mapping is needed. | Mapping gate before bonded work (6b, G1); SASA ⚠ needs a checkable justification (6b, C2). SASA is judged vs AA, not vs the mapped model (supersedes the earlier proposal in 3 and 4b). Skill updated. |
+| M2 | **Virtual sites / rigid units stay in a later phase.** | Phase 7 as before. v1 detects fused rigid units and stops with `needs_review`. Evaluation molecules must have no virtual sites. |
+| M3 | **Tolerated quality: mean OC of the overlap matrix (all bead pairs) ≥ 0.50.** | New stop criterion C4 (floor, not target). Skill updated. |
+| M4 | **The 3 references (1MNA, GPC, TPP) are tests and comparisons, not targets.** Don't bias rules to fit them. Mismatches with the references on the k > 25 000 rule, or on conventions the skill doesn't state, are fine. | Evaluation scores the skill's own acceptance criteria, not term-by-term similarity (7b). Over-fitting guard with a held-out molecule. |
+| M5 | **When the skill rules and the references disagree, the skill wins.** | The angle cap (250), constraint threshold and type-10 rule stay as written. 4b findings about disagreements become documentation, not policy changes. Stated in `martini_rules.md`. |
+| M6 | **Stage-gated design.** | Section 6 architecture is the plan. Free-agent mode stays a Phase 7 option. |
+| M7 | **Start fresh; don't use the `agentic_automation` (`efa4910`) code.** | New `shaker/agent/` package on `claude-agentic`. The lessons listed in 3 ("Lessons from `efa4910`") become requirements, not code to port. |
+| M8 | **Held-out molecules chosen by the plan author; the rule classification (5.2) is reviewed by the maintainer.** | Hold-out set fixed in 7b (SPER, CIT, GSH). Rule classification in `plans/rule-classification.md`, reviewed by the maintainer 2026-12-04; the policy engine (Phase 2) is built from it. |
+| M9 | **No minimum-user-hardware target for now.** Any model that runs on this machine (1× H200, 141 GB) is in scope. | Section 9 drops the "typical user" rationale; candidates are judged only on Phase 0 results here. |
+| M10 | **Final stability replicates: 3 during development/testing, 1 in production.** | Two run profiles (6b): `dev` (3 replicates) and `production` (1). The report states the profile and that a single run doesn't prove stability. |
+| M11 | **The user may force bonded work on a mapping beyond 10 %.** | G1 is a stop with an override (`force_mapping=True`), recorded in the report and the outcome caveats. Skill already says so. |
+| M12 | **Models kept for all further tests (2026-12-05): qwen4:35b-a3b-bf16, gpt-oss:120b, claude-opus-5-5.** Final choice after a full parameterisation. | Phases 3–5 run all three (json mode). Qwen4 runs on the user Ollama 0.40.21 server (`127.0.0.1:11435`); Opus through headless Claude Code on the subscription (`claude-code/claude-opus-5-5`, `--allow-cloud`). Phase 0 ranking is not the decision. |
+
+## 1. Summary of recommendations
+
+1. **Keep** the plan's safety core: deterministic tools, no shell/Python for the
+   model, explicit cloud consent, honest outcome states, isolated project dirs.
+2. **Change the control model.** The harness should run a *stage-gated state
+   machine* (map → SASA → survey → iteration 1 → … → stop). Ask the model for
+   bounded decisions only at defined decision points. Avoid a free-roaming
+   agent that has to follow the 190-line SKILL.md over 50+ tool calls. Free
+   agent mode can come later as an option for strong cloud models.
+3. **Move every checkable rule and every calculation into code.** These
+   include the k→constraint conversion, the 4-constraints/bead limit, stage
+   gating, "no dihedral without its angles", type-10 switching, offset
+   shifts, k·(σ_CG/σ_AA)² and unit conversion. The model chooses *what* to
+   do. Code computes *how much*.
+4. **Make Shaker return structured data.** Much of what the skill relies on
+   is currently only printed or drawn: bead rings, per-term comparison,
+   SASA marks, stage results, estimator caps and distribution shape. A
+   text-only model needs these as JSON-serializable return values, never
+   as parsed stdout or figures.
+5. **Build a decision-level evaluation harness first (Phase 0).** Use frozen
+   fixtures and expert gold answers. Without it, model choice and prompt
+   changes are guesswork. The probes below showed failures that a "does a
+   tool call round-trip" test would never catch.
+6. **Add a rules-only baseline decider** that applies the skill mechanically.
+   It tests the whole pipeline without an LLM. It also answers the key
+   question: what does the LLM add over the rules?
+7. **Defer** MLflow, MCP, generated notebooks, cost budgets, approval
+   callbacks until after a first end-to-end flexible
+   molecule works. Keep only the hooks for them.
+
+## 2. Evidence from live probes (gpt-oss:120b, Ollama 0.40.11, LiteLLM-core 1.110.2, H200)
+
+Scripts: `/local/pcardona/shaker_agent_work/` `probe.py` (A), `probe2.py` (B), `probe3.py` (C),
+`probe4.py` (D). A-C and D2 use fake data on a 4-bead toy molecule. Small
+samples: these show failure modes, not rates.
+
+| probe | setup | result |
+|---|---|---|
+| A: tool calls, no argument validation | 3 tools, nested arrays | 0/4 usable: 3 ended in `KeyError: 'beads'` in the scorer, 1 in an HTTP 500 from Ollama's tool-call parser. Only the 500's raw text was captured there (`pair`, `r0`). |
+| B: A + jsonschema validation + error feedback | same | 5/5 correct, each after exactly one rejected call; ~8 s per episode. The rejected calls used `pair` (and usually `r0`) instead of `beads`/`r0_nm`. Å→nm was right every time. |
+| C: one `json_schema` decision | 5 candidates, one to be rejected | Parsed 6/6, expected set 0/6. B5 was rejected in 4/6, chosen in 2/6; one reply listed the same IDs as chosen and rejected. **Prompt confound:** the rule text discouraged pairs linked through an unmapped atom, and constraints vs "bonds" was ambiguous. |
+| D1: schema vs. prompt conflict | prompt asks for other keys | schema followed 5/5 |
+| D2: C with a per-candidate schema | still ambiguous: B5 is linked only through an unmapped atom | same answer 6/6 (B5 skipped), the literal reading of the rule; 1/6 replied with a **list instead of the required object** |
+| D3: real survey (withdrawn reference molecule), 13 pairs, bond/constraint/skip | explicit `k > 25000` rule | 5/6 valid, all 5 follow the rule exactly; 1/6 a list instead of an object. The kinds differed from that molecule's reference, which the rule cannot produce. |
+
+Takeaways:
+- `response_format` json_schema through LiteLLM/Ollama/gpt-oss is **not a
+  guarantee**: 2/17 replies in D broke the schema. Validate and re-ask in
+  both interaction modes.
+- The model applies explicit rules literally. Rule wording and completeness
+  matter more than its "judgment", which these probes did **not** measure.
+- Contradictory answers are possible with two free lists: use one
+  decision per candidate, plus semantic validation.
+- Code should still compute link provenance and defaults (S1).
+
+## 3. Comments on the existing plan, section by section
+
+| plan item | keep / change | why |
+|---|---|---|
+| Headless API + CLI (1) | keep | Correct. Report = markdown + JSON first; notebook generation later. |
+| LiteLLM SDK, optional extra (2) | keep | Already in `pyproject` (`agent` extra, `litellm-core>=1.110.2`). Pin an upper bound tightly: LiteLLM's Ollama param translation (`reasoning_effort`→`think`, `response_format`→`format`, `num_ctx`) changes between minor versions. |
+| Unattended + budgets (3) | simplify | Iterations, wall time, model calls, tokens: yes. **Cost budget: drop for v1.** It is unknowable for local models, and LiteLLM pricing tables are estimates. Approval callback: v2. |
+| Cloud consent (4) | keep | Write it fresh (M7): gate cloud providers, `:cloud` Ollama tags and any non-loopback `api_base`. |
+| Tools, not execution (5) | change emphasis | "Model selects actions and proposes parameter changes": restrict this to *stage-scoped* choices referencing **IDs** of candidates the harness generated. The model never types bead names or numbers that code could compute. |
+| Skill as guidance (6) | change | Split into (a) policy-as-code, (b) short per-stage prompts with only the rules relevant to that decision, (c) worked examples from the tutorial. See section 5. |
+| Rigid/fused later (7) | keep | Detection + `needs_review` stop is the right v1. |
+| MCP/MLflow later (8) | keep | Fine. |
+| Tools list (Tools 1–9) | restructure | Becomes harness stages + a few model-facing actions (section 6). Survey/measure/estimate/simulate/compare are **automatic** steps, not model choices. |
+| Topology editing with round-trip preservation | change | Make a **structured topology model** (dataclasses with per-term provenance: iteration, reason, source) the source of truth and *render* the itp from it. A round-trip itp parser for arbitrary hand-edited files is a large, fragile job you don't need for v1. |
+| Implementation sequence step 8 (evaluate at the end) | move to step 1 | See Phase 0. |
+| Scientific stop criteria | revise | Encode the skill's criteria as policy code (6b): mapping gate, SASA ✓/⚠ vs AA with a checkable ⚠ justification (M1), unimodal terms ✓/⚠ and not `mean-off`, mean OC ≥ 0.50 (M3), plateau. Per-term noise must be reported (P11); `mean-off` needs an exemption for broad multimodal torsions (4b). |
+
+**Lessons from `efa4910`** (its code is not reused, M7; these become
+requirements for the new client): (1) consent gate for cloud models,
+including `:cloud` Ollama tags and any non-loopback `api_base`; (2) retry
+Ollama 5xx parser errors; (3) validation errors list the *expected* field
+names; (4) a reply without a tool call at a structured decision point is
+re-asked, not raised; (5) usage accounting and `prompt_eval_count` checks
+(P3).
+
+## 4. Shaker changes needed for text-only models
+
+Principle: every number or classification the skill asks the agent to
+*read* must be available as a return value. Nothing should require stdout
+parsing or looking at a figure. Notebook behaviour stays unchanged: the
+printing/plotting functions call the new structured functions.
+
+| # | current | change | priority |
+|---|---|---|---|
+| S1 | `bead_neighbours` returns `{bead: [neighbours]}`. Rings only printed; **link provenance lost** (direct bond vs via unmapped atom X vs shared atom). | New `survey_beads(...)` → neighbours, per-pair link type and linker atoms, rings (`_bead_rings`), angle paths (3), dihedral paths (4), skip-bead triplets, and a default "hangs-from" bond set. Optionally RDKit-derived per-bead chemistry (aromatic, ring membership, element counts). `bead_neighbours` becomes a wrapper. | P0 |
+| S2 | Per-term CG-vs-AA comparison (`_bonded_summary`, `_term_hints`) only reachable inside `plot_bonded_distributions`, which returns `fig`. | Public `compare_bonded(ref, cg, prev=None)` → list of dicts (mean, sd, Δ, OC, W, status, mean_off, hints, better/worse vs prev). Plot calls it. | P0 |
+| S3 | Distribution *shape* judged by viewing a PNG (SKILL.md rule 3). | `describe_distribution(bins, hist)` → n_peaks, peak positions + weights, p1/p50/p99, skew, near-linear/flat/planar flags. Also an optional compact 16–24-bin quantized profile string for the model. This replaces vision. | P0 |
+| S4 | `bonded_estimator` returns **itp text**. k values, "capped from k=…", type-10 switches only in comments. | Refactor `_estimate_bonded_from_dict` to return term records (kind, indices, names, r0/θ0, k, func type, capped_from, notes). Then format text from them. | P0 |
+| S5 | `runSim` depends on cwd, **deletes `m.* r.* p.* pbc.* step* crash*` in cwd**, reports via print + `runSim.status` text. `prepare_setup_water`, `plot_sasa_dir(root="./SASA")` also cwd-based. | Add `run_dir=` (pass `cwd=` to subprocesses instead of `os.chdir`). Return a `RunResult` (per stage: finished, steps, Fmax (informational), LINCS warnings, stopped_early, ns/day; crash files; iter_dir; itp hash). `_stage_report` already builds most of it. Add an `mdrun_opts` profile (threads, `-nb`, pinning offset) for replicates (P10). | P0 |
+| S6 | `record_iteration` stores only ✓/⚠/✗ **counts**, mean OC, SASA %. Returns a path. | Also store per-term summary (from S2) and overlap per-bead/worst pairs. Return the metrics dict. Add `iteration_history(run_dir)` returning data. Stop criteria need per-term data. | P0 |
+| S7 | `plot_sasa_dir` returns items but requires plotting; marks only printed. | `sasa_summary(root, reference="AA")` → name, mean, sd, %, mark. | P1 |
+| S8 | `assess_overlap_matrix` always builds a figure; worst beads/pairs only in report text. | `plot=False` path; return per-bead means and worst pairs in `oc`. | P1 |
+| S9 | Global `set_options`, matplotlib figures created even when `show=False`. | Agent runs with Agg backend, closes figures, sets options in a context manager and restores them afterwards. | P1 |
+| S10 | Mixed units (Å in measurements, nm in itp) and ✓⚠✗ glyphs. | Model-facing JSON: unit suffix in every field name (`mean_A`, `r0_nm`), statuses as words (`good/warn/bad`). Keep glyphs for humans. | P1 |
+| S11 | MDAnalysis Universe reloaded per call; MDAnalysis bond guessing on first residue. | Cache universes per project; record the guessed bond list in the project for reproducibility. | P2 |
+
+**Is `plot_bonded_distributions(verbose=True)` enough?** From the code and the
+AA data (the run-based evidence previously here used deleted `CG_WAT`
+iterations and is withdrawn; new runs are summarised in 4b):
+- The content is close to what D3 needs, but it is a print side effect of a
+  plotting function. `_bonded_summary` already holds it as dicts (S2).
+- **Peak detection is unreliable both ways.** Default `_n_peaks` (5-bin
+  smoothing, prominence 0.2) misses real minor states. Without smoothing at
+  prominence 0.1 it reports 6-86 "peaks" for noisy dihedrals (1MNA, GPC, TPP).
+  Use a physical-unit kernel or a statistical multimodality test, calibrated
+  on labelled terms (S3).
+- The report has no topology: no "parameterized vs emergent", no current
+  r0/k/funct. Prev-run changes are status flips only, without uncertainty.
+- Nothing is printed for a single dataset (AA-only survey).
+
+S1–S6 are small, self-contained refactors with existing tests to extend
+(`tests/test_mapper.py`, `test_plot.py`, `test_estimator.py`,
+`test_system_builders.py`). They also help notebook users.
+
+## 4b. Reference set: `tutorials/param_examples` (2026-12-01)
+
+187 Martini 3 metabolite topologies (`itps/`) with `.map` mappings and 1 µs AA
+trajectories (5001 frames). The BasicParam molecule is no longer a reference;
+its earlier results are withdrawn. **115 of 187 topologies use virtual sites**;
+those stay out of scope until Phase 7 (M2), which leaves 72 candidates for
+evaluation and hold-out. Eight folders lack an AA or map file under the
+expected names (mostly amino acids).
+
+Per M4/M5, the findings below where the references and the skill rules
+disagree are documentation only. They don't change the rules, and the agent
+isn't scored on reproducing the reference itps.
+
+Tested (no virtual sites, chosen to differ): **1MNA** (aromatic ring + amide, 5
+beads, all constraints; the tutorial molecule), **GPC** (flexible charged chain,
+5 beads, bonds, type-10 angles), **TPP** (ring + charged chain, 8 beads,
+bonds/constraints, impropers and propers). For each: the reference itp, a fresh
+`bonded_estimator` on the reference's term list, and fresh bonds-only. Shipped
+MDPs, 200 ns, one run each. Data and scripts: `/local/pcardona/shaker_agent_work/pe`.
+
+| molecule | variant | mean OC | ✓/⚠/✗ | skill stop check (unimodal ✗ or mean-off) | SASA % AA / % mapped |
+|---|---|---|---|---|---|
+| 1MNA | reference | **0.883** | 8/2/0 | pass | 94.5 ⚠ / 100.0 |
+| | estimate | 0.837 | 6/0/4 | 4 angle/dihedral terms | 94.6 / 100.1 |
+| | bonds-only | 0.654 | 5/0/5 | 5 terms | 93.9 / 99.4 |
+| GPC | reference | **0.859** | 7/2/0 | pass | 94.6 ⚠ / 99.5 |
+| | estimate | 0.828 | 4/5/0 | pass | 93.9 / 98.8 |
+| | bonds-only | 0.767 | 4/4/1 | 1 angle | 95.9 / 100.9 |
+| TPP | reference | 0.573 | 8/4/6 | 5 terms, incl. PYR3-THA1 +0.47 Å | 103.7 / 102.6 |
+| | estimate | **failed in 5 of 7 runs of 200 ns** (blow-ups at 11-86 ns; the user's run and 1 of mine completed) | | | |
+| | bonds-only | 0.578 | 7/2/9 | 7 terms | 105.2 / 104.1 |
+
+Block sd of mean OC (5 x 40 ns): 0.0015-0.005.
+
+Findings:
+- **Connectivity is never the hard part here.** In all three, `bead_neighbours`
+  returns exactly the reference's bonded pairs. The judgement lies in kinds,
+  angles, dihedrals and stiffness.
+- **The k > 25000 constraint rule disagrees with the references** in 2 of 3:
+  GPC's reference uses only bonds (the estimator constrains NC3-C1), and TPP's
+  constrains pairs the estimator makes bonds.
+- **Boltzmann inversion is too soft for 1MNA.** The reference beats the estimate
+  by using angle k = 400/300, above the skill's 250 cap, and an improper with
+  k = 24.8 vs the estimate's 2.96. Even at k = 400, the CG AMD1-CO1-ARO1 sd is
+  4.7° vs 2.7° in AA. The cap rule blocks the fix the reference applies.
+- **References use conventions the skill doesn't describe:** type-10 angles
+  throughout (GPC, TPP), type-2 "impropers" with tiny k as chain torsions (GPC),
+  `#ifdef FLEXIBLE` bond/constraint pairs, explicit masses. The policy must
+  allow them, or the evaluation must accept deviations.
+- **The TPP estimate is unstable, and one completed run does not show otherwise.**
+  Same itp: the user's GPU run and 1 of my 5 reruns completed. My other runs
+  failed at about 11, 28, 43 and 52 ns ("Bond length not finite", segfaults)
+  plus one GPU hang at 86 ns, on CPU and GPU alike (2026-12-02). Not localised:
+  frames are 20 ps apart. Candidates: weak type-1 angles (PYR2-PYR3-THA1 k 9.4
+  reaches 150-167°, with an improper across it; THA2-C1-P1 k 11.8 with a proper
+  across it; the AA reaches 170° and 180°), and distortion of PYR3-THA1-THA2 /
+  THA1-THA2-C1 to 108-133° (AA max 85/92°). The reference uses type-10 angles
+  throughout and had no failures in 2 runs. Policy: the estimator should use
+  type 10 by angle *range*, not θ0 > 140°; and 'stable' needs more than one
+  completed run, or the agent will accept unstable topologies by luck.
+  **Fixed (2026-12-03):** with the estimator's type-10 rule changed to "any AA
+  population at θ >= 140°" (user's change), PYR2-PYR3-THA1, THA2-C1-P1 and
+  C1-P1-P2 become type 10, and 7 of 7 runs completed 200 ns (5 CPU, 2 GPU
+  defaults), with no LINCS warnings.
+- **The TPP reference does not reproduce this AA** (6 ✗; no better than
+  bonds-only). The map conversion was checked (atom names, shared O4). Probably
+  built against other data or for other targets. Under M4 it is a comparison
+  point only, never a gold answer.
+- **A stale itp invalidated a manual TPP run (2026-12-03).** The notebook
+  writer cell skips writing when `initial_CG.itp` exists, so the user's run
+  simulated the Dec 2 old-rule itp although the cell above printed the new
+  type-10 footer. It failed the old way (PYR2-PYR3-THA1 at 176.8°,
+  THA2-C1-P1 at 175.0°, then a GPU-side hang at 39 ns). The harness must render
+  the itp from the topology model every iteration and store its hash with the
+  run (Phase 2/3); never skip on "file exists".
+- **SASA vs AA is limited by the mapping:** the mapped models are 94.4 % (1MNA)
+  and 95.0 % (GPC) of AA, while the references are ~100 % of mapped. Under M1,
+  SASA is still judged vs AA: 1MNA's mapped model is ⚠ (passes the mapping
+  gate), so its final model can only end at ⚠ via the C2 justification path.
+  That makes 1MNA the natural test for C2. GPC sits on the 5 % boundary
+  (noise matters, P11). TPP is ✓.
+- **Under M3, all three references clear the 0.50 floor** (0.883, 0.859, 0.573),
+  and so do the bonds-only runs (0.654, 0.767, 0.578). The floor rejects
+  broken models; it doesn't separate good ones. Stages still matter because of
+  the per-term criterion C3.
+- `mean-off` is misleading for broad multimodal dihedrals. GPC C1-P1-ALC1-ALC2
+  is flagged (circular means -9° vs -177°, sd ~97°) although OC is 0.81.
+- grompp warns about the unused `-DFLEXIBLE` define for every itp without an
+  `#ifdef`, which `maxwarn=1` absorbs. A second real warning would then fail
+  the run, and a first unexpected one would be hidden.
+- In the tutorial notebook, cell [18] still holds BasicParam targets (it was not
+  re-run), and `render_ensemble` selects BasicParam bead names.
+- `runSim`'s ✓ on a stage means the stage completed, not that minimisation
+  reached the force target (by design). The harness can store Fmax for the
+  report but must not gate on it.
+
+## 5. Skill changes
+
+1. **Split by audience.** `SKILL.md` stays as the Claude Code + Jupyter skill
+   (it works there). Agent-mode prompts move to `shaker/agent/prompts/`, one
+   file per decision point. Drop notebook mechanics: Jupyter MCP, cell
+   timeouts, scratch PNGs, "end cells with `_ =`".
+2. **Classify every rule in `martini_rules.md`**, with a domain expert, as:
+   - *invariant* → policy code (e.g. ≤4 constraints/bead, no angle inside a
+     constraint triangle, no dihedral without its angles or the 1-3
+     substitute, no angles in iteration 1, no skip-bead terms before
+     iteration 3, k_θ cap, no tabulated potentials);
+   - *calculation* → code (offset shift, k scaling, constraint conversion,
+     type-10 switch, "close non-neighbour pair < 5.5 Å" detection);
+   - *pre-classification* → code tags candidates (obvious angle: sd ≲ 15°
+     and unimodal; near-linear; flat; planar; multimodal; already reproduced
+     by CG within ✓). The prompt then says "choose among `obvious` angles";
+   - *judgment* → stays in the prompt (chemically meaningful bonds, diagnosis
+     of a mismatch, which of several valid fixes, when to give up on a term).
+3. **Rewrite vague quantifiers as code-computed tags.** "≲", "reasonably
+   stiff" and "roughly right" are where small models diverge.
+4. **Add 2–3 worked examples per decision point** (input digest → correct
+   decision + reasons). For 5B-active-parameter models, few-shot examples are
+   worth more than rules. Take them from molecules **outside** the test set
+   (7b): examples from 1MNA/GPC/TPP would leak the answers into the
+   evaluation. Each example's "correct decision" is the skill-rule answer
+   (M5), not the reference itp's choice.
+4b. **Done 2026-12-03 in the skill:** mapping gate (✗ beyond 10 % → stop and
+   tell the user), SASA ⚠ only after no rule-compliant bonded change helps,
+   mean OC ≥ 0.50 floor, "rules win over existing topologies". The type-10
+   wording in SKILL.md step 3 was aligned with the estimator's new rule.
+5. **Fill `references/README.md`** with open-access versions; the harness
+   should never send PDFs to the model.
+
+## 6. Proposed architecture (v1)
+
+```text
+CLI / Python API
+  └─ Project (dir, state.json versioned, journal.jsonl, inputs hashed, lock)
+      └─ Orchestrator: deterministic state machine
+          ├─ automatic steps → Shaker structured APIs (S1–S8), GROMACS
+          ├─ Policy engine (invariants, calculators, stop criteria)
+          ├─ Topology model → render itp per iteration (provenance per term)
+          └─ Decider interface
+               ├─ RulesDecider     (mechanical baseline, no LLM)
+               ├─ LLMDecider       (LiteLLM: tool calls or json_schema)
+               └─ ReplayDecider    (recorded decisions → deterministic tests)
+```
+
+Decision points (each one model call or a short tool episode, all IDs
+pre-generated):
+
+| decision point | input digest | model output (schema) |
+|---|---|---|
+| D1 confirm bonds | survey (S1) + AA stats + default bond set | per-candidate include/exclude + reason |
+| D2 choose angles (iter 2) | tagged angle candidates with AA and CG stats | per-candidate include/exclude |
+| D3 diagnose + fix (iter ≥3) | `compare_bonded` flagged terms, close pairs, SASA, overlap worst pairs, history | list of `{action: add_term \| shift_ref \| scale_k \| set_type10 \| add_1_3_bond \| add_exclusion, target_id, reason}`. Code computes values and policy checks. |
+| D4 stop / continue | stop-criteria evaluation (computed), open issues | `continue` with a hypothesis, or `stop` with a per-issue explanation. Code decides the outcome label; the model only writes caveats. |
+
+Each digest stays at about 2–6k tokens. The conversation is rebuilt from
+`state.json` each decision, so there is no long-history dependency and
+context exhaustion doesn't happen. The probe used ~1.7k prompt tokens per
+call.
+
+## 6b. Gates, stop criteria and outcome labels (policy code)
+
+All computed by the policy engine from stored data; the model never asserts
+them (P5). "Missing data" makes a criterion `unknown`, never `pass`.
+
+**Gates (stop before spending simulation time):**
+
+| gate | when | check | on failure |
+|---|---|---|---|
+| G1 mapping SASA | after mapping + `run_SASA` | mapped-CG SASA vs AA: ≤ 5 % ok, ≤ 10 % ok with a report note, > 10 % fail (M1) | outcome `needs_mapping`; message to the user that a better mapping should be provided. Continue only with an explicit user override flag, recorded in the report. |
+| G2 scope | after the survey (S1) | fused rigid unit detected (rings sharing an edge/vertex with all pair sd ≲ 0.1 Å) | outcome `needs_review: rigid unit` (M2) |
+| G3 inputs | start | AA trajectory whole (no PBC jumps in mapped bead distances), mapping atoms all present | `needs_review` with the reason |
+
+**Per-iteration criteria** (evaluated on the production profile only, P15):
+
+| id | criterion | pass | notes |
+|---|---|---|---|
+| C1 | stability | every stage finished (`runSim` ✓ means the stage completed; reaching the minimisation force target is not required), no LINCS warnings, no crash files | one clean run is necessary, not sufficient; see "replicates" below |
+| C2 | SASA vs AA | ≤ 5 % pass; ≤ 10 % `pass_justified` only if the justification test holds; > 10 % fail | **Justification test (M1):** at least 2 iterations after C1, C3 and C4 first held changed the bonded model, every change passed policy, and none improved SASA by more than its s.e.; D4 lists those changes. Bond-length scaling for SASA is forbidden by policy, so it can't be one of them. |
+| C3 | unimodal terms | each unimodal term ✓/⚠ (OC ≥ 0.65) and not `mean-off` | multimodal terms handled per the rules are exempt; listed in the report |
+| C4 | global shape | mean OC of the overlap matrix ≥ 0.50 (M3) | floor; values within 1 s.e. of 0.50 flagged |
+| C5 | plateau | mean OC improved by < 0.01 vs the previous iteration | never overrides an open C3 failure (skill step 6) |
+
+**Replicates (M10):** before the final outcome, rerun the final itp N times on
+separate CPU cores (P10); C1 must hold in all of them.
+- `dev` profile (development, testing, evaluation): N = 3.
+- `production` profile (end users): N = 1. The old TPP estimate passed C1 in
+  2 of 7 runs, so one run would accept a model like it about 30 % of the time.
+  The report says so. This is why the type-10 rule and the other stability
+  invariants must be in policy code, and why evaluation uses `dev`.
+
+**G1 override (M11):** `force_mapping=True` lets bonded work continue on a
+mapping beyond 10 %. The outcome is then at best `accepted_with_caveats`, with
+the mapped SASA in the caveats.
+
+**Outcome labels:**
+- `accepted`: C1–C5 pass with SASA ✓;
+- `accepted_with_caveats`: as above but SASA `pass_justified`, or multimodal
+  exemptions, or marks within noise of a threshold; caveats listed;
+- `not_acceptable`: iteration or time limit reached with a criterion failing;
+  states which one and what was tried;
+- `needs_mapping` (G1), `needs_review` (G2/G3, or oscillation detected, P6);
+- `failed`: technical failure (GROMACS, model endpoint) after retries.
+
+## 7. Roadmap
+
+| phase | content | exit criterion |
+|---|---|---|
+| **0. Eval harness & interaction choice** (≈1 wk) | Freeze 1MNA/GPC/TPP fixtures (survey, AA/CG measurements, one CG comparison) as JSON. Write 8–12 decision scenarios with acceptance sets derived from the skill rules (D1–D4, incl. traps: shared-atom spurious pairs, near-linear angle + dihedral, multimodal term, capped angle, mapped SASA > 10 % (G1), SASA ⚠ with/without a valid justification (C2)). Runner: model × prompt × interaction mode (tool calls vs json_schema) × N=10 seeds → accuracy, validity, retries, latency. Run gpt-oss:120b + 2–3 alternatives (section 9). | Chosen interaction mode and baseline model with measured accuracy per decision point. |
+| **1. Shaker structured APIs** | S1–S6 (then S7–S9), no behaviour change for notebooks; tests. | `uv run pytest` green; notebooks reproduce tutorial output. |
+| **2. Topology model + policy engine** | Dataclasses, itp renderer, invariants, calculators, gates G1–G3 and criteria C1–C5 (6b) with explicit "missing data → unknown". Pure Python, no LLM/GROMACS. | High unit-test coverage, incl. one test per gate/criterion and per outcome label; renders a known itp equivalently. |
+| **3. Orchestrator + RulesDecider** | Project dir, state, journal, resume-from-verified-state, run_dir-isolated `runSim`, itp re-rendered and hashed each iteration (4b), smoke vs production profiles, final replicates. | 1MNA, GPC and TPP end-to-end with RulesDecider, scored per 7b. |
+| **4. LLMDecider** | New LiteLLM client and decision loop (M7, lessons in 3); retries on Ollama 5xx; semantic validation; budgets; consent; `num_ctx` + truncation detection; journal of prompts/outputs. | Test set end-to-end with gpt-oss:120b; outcome ≥ RulesDecider per 7b; no fabricated metrics. |
+| **5. Scientific evaluation** | Held-out molecules (7b), replicate runs to measure metric noise (P11), human baselines where available. | Documented outcome table vs RulesDecider and, as context, vs reference itps. |
+| **6. CLI, report, docs, packaging** | `shaker-agent run/status/resume/report`; markdown report; docs on privacy, hardware, models. | Wheel installs with and without `[agent]`; CI with Replay/Fake deciders. |
+| **7. Extensions** | Rigid units/virtual sites (M2: deferred; 115/187 references need them), multimodal handling, free-agent mode for strong cloud models, MCP server, optional MLflow tracing, notebook report. | Per feature. |
+
+## 7a. Phase 0 status (2026-12-04)
+
+Harness built in `evals/phase0/` (see its README): fixtures for 1MNA/GPC/TPP from real 200 ns runs, 20
+scenarios (D1 ×3, D2 ×6, D3 ×6, D4 ×5; D2/D3 in "tagged" and "raw" prompt variants), json and tool
+modes, schema + semantic validation with re-ask, rule-derived acceptance. Models installed in the system
+Ollama (0.40.18): gpt-oss:120b, qwen3.5:122b (122B-A10B), qwen3:30b-a3b. GLM-4.5-Air could not be pulled
+(Q4 is a sharded GGUF, unsupported by Ollama's registry pull; needs a manual merge + `ollama create`).
+Full run (3 models × 2 modes × 20 × N=10) done 2026-12-04; analysis in
+`evals/phase0/results/2026-12-04_full_run.md`. **Phase 0 outputs:** interaction mode = json schema with
+validation (tool mode as fallback; accuracy difference within noise, json 100 % first-try valid);
+baseline model = gpt-oss:120b (98 % accepted on tagged D2/D3, median 5–6 s per decision; qwen3:30b-a3b
+equally accurate at ~3× the latency, qwen3.5:122b less accurate and slowest). Code-side tags are worth
+20–40 points of accuracy versus raw statistics, far more than the choice of model. Remaining tagged
+failures are mostly actions the policy would reject; the harness should feed policy rejections back as a
+re-ask, as the pipeline will.
+Added 2026-12-05: **nemotron-3.5-super** (Nemotron 3.5 Super VL, 123.6B-A12B): json mode 99 % accepted
+(198/200), 100 % even on raw prompts where the others reach 65–77 %; equal to the others on tagged
+prompts. Costs: median 21 s per decision, D3 ~67 s, ~7k output tokens; reasoning overflowed `num_ctx`
+16384 in 23 calls (recovered by re-ask). Tool mode unreliable with Ollama's Nemotron parser. Decision:
+gpt-oss:120b default (speed), nemotron-3.5-super the high-accuracy option. Nemotron 3 Ultra (550B-A55B)
+doesn't fit the H200.
+Added 2026-12-05: **qwen3.8:27b-q8_0** (json only): 99.5 % accepted (199/200), 60/60 tagged, 59/60 raw;
+statistically equal to nemotron, better than the other three (p ≤ 2e-4). Valid on the first try in 199/200,
+~2k output tokens (a third of nemotron's), median 26 s, D3 ~68 s. Phase 0 is now saturated at the top: it
+cannot separate the two best models; harder scenarios (hold-out molecules, Phase 1+ data) are needed.
+Added 2026-12-05: **qwen4:35b-a3b-bf16** (user Ollama 0.40.21 server) 194/200, median 7 s, D3 37 s; tied with
+the top two, faster on easy decisions. **claude-opus-5-5** (headless Claude Code on the subscription) 184/200,
+median 7 s; all 16 failures are one item: it drops the TPP angle A02 in the bond + two-constraint triangle as
+redundant, overriding the code tag (R18 allows it). Open question: extend R18, or make the D2 set binding in
+the prompt.
+Decision 2026-12-05 (M12): keep qwen4:35b-a3b-bf16, gpt-oss:120b and claude-opus-5-5 for all further tests; choose
+after a full parameterisation. (Measured GPU memory at `num_ctx` 16384: gpt-oss 61 GiB, Qwen4 bf16 69 GiB.)
+
+Early observations from smoke runs (n = 1 per cell, not rates):
+- gpt-oss:120b: all answers valid; tagged prompts accepted in every D1/D2/D3/D4 case, raw prompts failed
+  most D3 cases (shift_ref on terms not mean-off, shifting a multimodal term, re-adding an existing
+  angle). First sign that code-computed tags and allowed-action lists carry much of the accuracy.
+- A harness bug inflated tool-mode retries (the system prompt asked for plain JSON); fixed before the
+  full run.
+- No reference molecule without virtual sites has unmapped-atom links, so that D1 trap isn't tested.
+
+## 7b. Evaluation protocol and over-fitting guard
+
+**Sets** (all without virtual sites, M2):
+- *Test set:* 1MNA (rigid aromatic + amide, constraints), GPC (flexible
+  charged chain), TPP (ring + charged chain, impropers and propers). Used
+  during development, in Phase 0 fixtures and in Phases 3–4.
+- *Hold-out set (fixed 2026-12-04, M8):* **SPER** (5 beads, long linear
+  flexible charged chain), **CIT** (5 beads, branched, Y-shaped), **GSH**
+  (6 beads, branched tripeptide, many dihedrals in its reference). Chosen from
+  bead/term counts and chemistry only; their AA data, mapped distributions and
+  reference parameters have not been inspected and must not be until Phase 5
+  or a rule-change check (below). Nobody tunes rules or prompts on them.
+- *Few-shot source:* a third, separate set for prompt examples (5.4).
+
+**Score = the skill's own criteria, not similarity to the reference itp (M4):**
+the outcome label (6b), C1 in all replicates, SASA % vs AA, C3 counts, mean
+OC, iterations used, model calls and wall time. The reference itp's metrics
+(4b table) are reported as context only. No metric rewards matching the
+reference's term list, constraint choices or k values. Deviations from the
+references on the k > 25 000 rule or on unstated conventions are expected and
+not penalised.
+
+**Expected results under the current rules** (to catch harness bugs, not
+targets): TPP should pass C1 with the new type-10 rule; 1MNA can end at best
+`accepted_with_caveats` (mapped SASA already 5.6 % off, angle cap below the
+reference's k); GPC sits near the 5 % SASA boundary, so its label may depend
+on noise.
+
+**Over-fitting guard for rule and prompt changes:**
+1. A rule change needs a general justification (physics, stability, Martini
+   literature, a failure mode seen on more than one molecule). "Moves 1MNA
+   closer to its reference" is not one.
+2. Every rule or prompt change is rerun on the whole test set: no outcome may
+   get worse (within noise, P11).
+3. Before Phase 5, and after any rule change that affects stage choices, run
+   the hold-out set once. A change that helps the test set but hurts the
+   hold-out is reverted.
+4. Log each change with its justification and before/after table in
+   `plans/rule-changes.md`.
+
+## 8. Likely pitfalls
+
+**Model interaction**
+- P1 *Schema drift* (observed): renamed fields, copied result keys. → jsonschema validation, error messages listing expected keys, identical key names in results and arguments, IDs instead of free strings.
+- P2 *Ollama server-side tool-call parse failures* (observed HTTP 500). → bounded retry; fall back to json_schema mode for that decision.
+- P3 *Silent context truncation*: Ollama truncates the prompt if it exceeds `num_ctx`, without an error. → always set `num_ctx`; compare returned `prompt_eval_count` with the expected token count; keep digests small.
+- P4 *Semantically invalid but well-formed output* (observed: same ID in both lists), and *json_schema replies that break the schema* (2/17). → schemas that make contradictions impossible + semantic validator + bounded re-ask.
+- P5 *Narrated success*: the model says "SASA is within 5 %" without data. → reports and outcome labels are produced only from computed data; model text goes to clearly labelled "rationale" fields.
+- P6 *Oscillation / looping*: shifting r0 back and forth, re-adding a removed term. → journal-based detection (same target modified with opposite sign twice), surfaced to D3 and counted in stop criteria.
+- P7 *gpt-oss/harmony specifics*: reasoning cannot be fully disabled; `reasoning_effort` must go through LiteLLM's translation; previous-turn reasoning handling is template-dependent. → pin Ollama/LiteLLM versions in the eval record; test `low/medium/high` effort in Phase 0 (high may be worth it at D3, given ~5 s per call).
+- P8 *Nondeterminism*: identical prompts give different decisions. → seed where supported, N-sample evaluation, record everything; optional self-consistency (majority of 3) at D1/D2, which are cheap.
+
+**Shaker / execution**
+- P9 *cwd and global state*: `runSim` deletes files by glob in cwd; `plot_sasa_dir` and `prepare_setup_water` are cwd-relative; `set_options` is global. → S5/S9, one project per process.
+- P10 *Resource contention* (measured 2026-11-25, GROMACS 2023.5, H200, 639 particles): one run on the GPU 20.8k ns/day with `runSim`'s default `-nt 8`, 26.3k with `-nt 1`; CPU-only 22-24k with 1-6 threads, except 19.8k at 2 and 14.9k at 8 (single short benchmarks, noisy). Six concurrent runs: 1.28k each on the shared GPU (also with Ollama unloaded), 16-19k each on CPU with `-nt 4` and separate cores. 65 % of the default run is GPU launch overhead. → never share the GPU between small runs; run replicates on separate CPU cores; make `-nt`/pinning a harness profile. Ollama's effect on a running simulation was not measured.
+
+**Science**
+- P11 *Metric noise vs thresholds*: block sd of mean OC at 200 ns is 0.0015-0.005 (s.e. of a whole run ~0.001-0.002), so the 0.01 plateau test is usable. Single terms: block sd mostly 0.005-0.02, up to 0.03 for broad torsions. At 10 ns it is not usable. → per-term uncertainties in `compare_bonded`; flag marks within 1 s.e. of a threshold.
+- P12 *Many valid answers*: matching the human itp term by term is the wrong metric. → evaluate on emergent observables and stability; gold answers in Phase 0 are acceptance sets, not single answers.
+- P13 *Over-parameterization*: models like adding terms; redundant angles/dihedrals cause instability. → policy forbids redundancy (same-DOF and constraint-network checks); the D3 prompt asks for one logical group per iteration, as guidance rather than a hard limit (R06 is judgement, `rule-classification.md`), and the journal flags iterations that changed more.
+- P14 *Out-of-scope inputs*: bad mapping (SASA ✗ at mapping stage), rigid fused units, strongly multimodal molecules, PBC-broken trajectories (`measure_bonded_terms` has no PBC handling). → detect early, stop with `needs_review` and a specific reason.
+- P15 *Smoke runs passing as validation*: → run profile recorded in metrics; stop criteria require the production profile.
+
+**Packaging**
+- P16 `litellm-core` vs `litellm` both providing the `litellm` namespace; heavy transitive deps; `uv sync` with/without `--extra agent` changes the env (observed: `uv run --extra agent` reinstalled a package). → document; CI matrix for both installs.
+
+## 9. Model choice
+
+Target hardware here: 1× H200 (141 GB). gpt-oss:120b (MXFP4, 65 GB, ~5B
+active, 128k context, Apache-2.0, native tool and reasoning training) is a
+sensible **baseline**. It was fast (~1.5–2 s per call), ordered actions
+correctly and fixed its own schema errors. Public multi-turn tool benchmarks
+place it below the best open models, e.g. τ²-bench ≈ 66 % vs ≈ 77 % for
+GLM-4.6 (see sources). The probes above do not test that difference. GLM-4.6 has been retired it is suggested to consider other alternatives.
+
+Candidates to run through the Phase 0 harness (verify current Ollama tags and
+quantizations before pulling; downloads are large and affect shared disk/GPU):
+
+| model | why | fits 141 GB? |
+|---|---|---|
+| **Qwen3.5-122B-A10B** (or Qwen3-235B-A22B at ≤Q3) | Qwen3 line is the most consistently recommended open family for function calling; 2× gpt-oss active params | yes at Q4 (~75 GB); 235B only at aggressive quant |
+| **GLM-4.5-Air** (106B-A12B) | GLM family leads open τ²-bench results; Air is the size that fits | yes at Q4 (~70 GB) |
+| **Qwen3-30B-A3B / Qwen3-Coder-30B-A3B** | fast; shows whether the decision-point design works with a smaller model | yes, easily |
+| gpt-oss:20b, Gemma-4-26B-A4B | small reference points (optional) | yes |
+| GLM-4.6 / Qwen3-Coder-480B / DeepSeek / Kimi K2 | strongest open models, but don't fit at sane quantization on one H200; reachable via cloud endpoints (then the consent gate applies) | no |
+
+Recommendation: keep gpt-oss:120b as the default target, but treat model
+choice as an empirical Phase 0 output. The interaction design (decision
+points, IDs, code-side calculation, validation) is likely to matter more than
+the model; the probes already show a 0/4 → 5/5 swing from validation alone.
+None of these models knows the Martini 3 bonded rules reliably. The rules
+must come from prompts and policy code regardless of model.
+
+## 10. Open questions for the maintainers
+
+All earlier questions are answered: M1–M5 (2026-12-03) and M6–M11
+(2026-12-04). None open. New questions will be added here as phases raise
+them.
+
+## Sources
+
+- [gpt-oss-120b & gpt-oss-20b model card (arXiv 2508.10925)](https://arxiv.org/pdf/2508.10925)
+- [τ²-bench leaderboard (modelgrep)](https://modelgrep.com/benchmarks/tau2-bench)
+- [τ²-bench rankings (tokencost)](https://tokencost.app/rankings/tau2)
+- [GLM-4.6 vs gpt-oss-120b (SiliconFlow)](https://www.siliconflow.com/models/compare/glm-4-6-vs-gpt-oss-120b)
+- [Open-weight function calling and tool use 2026 (presenc.ai)](https://presenc.ai/research/open-weight-function-calling-tool-use-2026)
+- [Local Agent Bench: 21 open-weight models on tool calling](https://mikeveerman.be/blog/github-2026-02-06-tool-calling-benchmark/)
+- [Ollama tool-calling models (localaimaster)](https://localaimaster.com/blog/best-ollama-models-tool-calling)

@@ -1,0 +1,147 @@
+# Rule classification for the Shaker agent (draft for review)
+
+Reviewed 2026-12-04: review questions answered (see end); rows reviewed by the maintainer (only change: R06 I → J). The policy engine is built from this version. Source rules: `agentic_automation/martini_rules.md` and `agentic_automation/SKILL.md`.
+The **src** column says where each rule comes from: `rules` = `martini_rules.md`,
+`skill N` = `SKILL.md` workflow step N, `skill` = `SKILL.md` outside the steps.
+Row IDs: R = from `martini_rules.md` sections, S = SKILL.md-specific, X = rigid units. Roadmap context: `shaker-agent-roadmap.md`
+sections 5.2, 6 and 6b. Decisions M1–M11 apply (skill wins over reference
+topologies; no virtual sites in v1).
+
+## How to review
+
+Each rule gets one or more classes:
+
+| class | meaning | where it lives |
+|---|---|---|
+| **I** invariant | a hard check; the policy engine rejects any topology or action that breaks it, whatever the model says | policy code |
+| **C** calculation | a number code computes; the model never types it | estimator / calculators |
+| **T** tag | code labels candidates (e.g. `obvious`, `near_linear`, `flat`); the model chooses among tagged candidates | survey / comparison code |
+| **J** judgement | stays in the decision prompt; the model decides and writes a reason | per-decision prompt |
+| **G** gate / stop criterion | already specified in roadmap 6b (G1–G3, C1–C5) | policy code |
+| **X** out of scope v1 | virtual sites / rigid units (M2); v1 only detects | Phase 7 |
+| **N** notebook only | applies to the Claude Code + Jupyter skill, not agent mode | SKILL.md only |
+
+Thresholds in the "how in code" column come from the rule text or from the
+review answers at the end.
+
+## Topology basics
+
+| id | rule (short) | src | class | how in code | notes |
+|---|---|---|---|---|---|
+| R01 | `nrexcl = 1` | rules | I | renderer always writes 1; no action can change it | |
+| R02 | Explicit `[ exclusions ]` are a last resort: none in iterations 1–2, later only when a bond/constraint/angle can't fix the pair; justify each | rules, skill 5 | I + J | I: no exclusion before iteration 3; an exclusion for pair i-k needs journal evidence that an angle spanning it **and** a 1-3 bond/constraint were tried and the pair stayed ✗ or `mean-off`. J: the reason text | No count cap; evidence per exclusion only (Q13) |
+| R03 | Exclusions within a rigid unit go in from iteration 1 | rules | X | v1 never builds rigid units (G2 stops) | |
+| R04 | Bead order and itp indices follow the mapping dict | rules | C | topology model indexes from the mapping; renderer writes it | |
+| R05 | Terms in stages: iteration 1 bonds/constraints only; iteration 2 obvious angles; iteration 3+ other angles and dihedrals, only where the CG run shows need | rules, skill 3 | I | stage gate on the action set per iteration: iteration 1 = bonds/constraints; 2 = angles tagged `obvious`; 3+ = all kinds | Exception for rigid units is X |
+| R06 | One logical change (group) per iteration where possible | rules, skill 3, skill 5 | J | the D3 prompt asks for one *logical group* per iteration (terms acting on the same bead or on beads within one bond of each other, or one kind of fix applied together, e.g. type 10 on several angles of one chain) and for a reason when the model proposes more. Code doesn't reject; the journal records how many groups each iteration changed | Q5; changed I → J in review |
+
+## Bonds and constraints
+
+| id | rule (short) | src | class | how in code | notes |
+|---|---|---|---|---|---|
+| R07 | r0 and k by Boltzmann inversion from the mapped AA distribution (k = kT/σ²) | rules | C | `bonded_estimator` term records (S4) | r0 can be ~0.03 Å off for sharp distributions; the comparison catches it |
+| R08 | Constraint when k > 25 000 kJ mol⁻¹ nm⁻² | rules, skill 3 | C | estimator converts; model can't override | M4/M5: disagreement with references is accepted |
+| R09 | Don't over-constrain; prefer harmonic bonds for non-ring connections unless extremely sharp | rules | C | covered by R08: "extremely sharp" means k > 25 000; no separate test | Q2; rule text reworded |
+| R10 | Never a constraint network that fixes the same geometry twice | rules | I | rigidity count: in any subset of n ≥ 3 beads, constraints ≤ 3n − 6; rejects e.g. all triangles plus cross pairs | accepted |
+| R11 | At most 4 constraints per bead | rules, skill 3 | I | count per bead | |
+| R12 | Avoid very obtuse constraint triangles | rules | T | tag a constraint triangle with an interior angle > 150° (AA mean); no rejection | Q7 |
+| R13 | Don't scale bond lengths to improve SASA | rules, skill 6 | I | no action changes r0 except `shift_ref`, and `shift_ref` only moves r0 by the measured CG−AA offset of that term | |
+
+## Angles
+
+| id | rule (short) | src | class | how in code | notes |
+|---|---|---|---|---|---|
+| R14 | Type 1 harmonic for θ0 up to ~140° | rules | C | default function type | |
+| R15 | Near-linear angle on its own: type 1 up to the cap is fine; prefer it over a 1-3 bond | rules | T + J | tag `near_linear`; J chooses angle vs bond, with the preference stated in the prompt | |
+| R16 | Angle inside a (proper or improper) dihedral that can approach 180° gets type 10, or pick another quadruplet | rules, skill 3 | C + I | C: estimator sets type 10 when the AA distribution has any population at ≥ 140° and the angle is in a listed dihedral (current code). I: reject any dihedral whose angle is type 1 with AA population ≥ 140° | Q1, Q4: 140° with any population |
+| R17 | Cap k_θ at 250 kJ mol⁻¹ rad⁻² | rules | C + I | estimator caps; policy also caps after `scale_k` and rejects > 250 from any source | Holds even where AA data or a reference wants more (M5, Q3) |
+| R18 | No angle inside a constraint triangle | rules | I | reject angle i-j-k if i-j, j-k, i-k are all constraints; bond or mixed triangles allowed | Q8 |
+| R19 | 1-3 bond/constraint for a close non-neighbour pair only if it closes a ring triangle, or no angle can hold it (angle added and pair still ✗/`mean-off` next run, or angle k capped) | rules, skill 5 | I | precondition from journal: ring triangle from S1 survey, or earlier angle on that pair with ✗/`mean-off` result or `capped_from` set | |
+| R20 | Skip-bead angles and second angles on an already targeted region: iteration 3+ only | rules, skill 3 | I + J | I: stage. J: the model decides whether such an angle is needed and which one, with a reason | |
+| R21 | When two angles fix the same geometry, take the one further from 180° | skill 3 | T + J | code lists angles sharing a DOF (vertex and one outer bead shared, other outer beads bonded) with their means | Q6 |
+
+## Dihedrals
+
+| id | rule (short) | src | class | how in code | notes |
+|---|---|---|---|---|---|
+| R22 | No dihedral (proper or improper) without both its angles, or a 1-3 bond/constraint replacing an angle (i-k for i-j-k, j-l for j-k-l). Nothing else counts | rules, skill 3 | I | check at action time and on the rendered topology | |
+| R23 | Impropers (type 2) keep substituents in a ring plane / rings planar; estimator handles ±180° wrap | rules | C + J | C: values. J: the model decides whether an improper is needed (e.g. a substituent leaving the ring plane in the CG run), with a reason | |
+| R24 | Proper dihedrals only with clear minima (circular sd below ~40–60°); flat torsions get no term | rules, skill 3 | T + I | T: `flat` if circular sd > 60°, `sharp` if < 40°, `borderline` between. I: reject a proper on `flat`; `borderline` only from iteration 4 with a reason | Q9 |
+| R25 | Never a proper dihedral across an angle that can approach 180°: use type 10 or type 11, or another quadruplet | rules | I | same check as R16; v1 offers type 10 or another quadruplet, no type 11 | Q10 |
+| R26 | Out-of-plane preference often comes from two angles alone; check before adding a dihedral | rules | J | prompt; code supplies the CG distribution of the unparameterized dihedral | |
+| R27 | Rotation between rigid parts: try quadruplets from both ends; pick the sharpest whose two angles stay < 140°; don't reject a DOF because its obvious quadruplet crosses a near-linear angle | rules | T + J | T: code enumerates alternative quadruplets for the same central bond with circular sd and max AA angle | |
+
+## Terms off the bonded frame
+
+| id | rule (short) | src | class | how in code | notes |
+|---|---|---|---|---|---|
+| R28 | Skip-bead angles/dihedrals: iteration 3+ only | rules | I | stage gate | |
+| R29 | Skip-bead angle when chain angles for the same geometry are broad, multimodal or near-linear and the skip-bead one is sharp and unimodal; use it instead of the chain angles | rules | T + J | T: code pairs each skip-bead candidate with the chain angles it could replace and their tags | |
+| R30 | A skip-bead term and a chain term on the same DOF: pick one | rules | I | reject when a skip-bead angle and the chain angles whose beads it spans are both present (Q6) | |
+| R31 | Skip-bead dihedrals rarely, mainly for the relative plane of rigid parts; its own angles < 140° | rules | I + J | I: its angles exist (R22) and have no AA population ≥ 140°. J: the model decides whether a skip-bead dihedral is needed at all (only when no chain quadruplet sets the relative plane of two rigid parts cleanly) and which one, with a reason | |
+
+## Multimodal distributions
+
+| id | rule (short) | src | class | how in code | notes |
+|---|---|---|---|---|---|
+| R32 | Multimodal angle/distance: (1) leave free if CG already shows the peaks, (2) unimodal alternative coordinate, (3) close peaks: one harmonic on mean/sd, (4) far peaks: weak mean/sd term, report low overlap. Never before iteration 3 | rules, skill 3 | T + I + J | T: `multimodal` (needs a calibrated detector, roadmap S3/4); code lists alternative coordinates. I: no multimodal term before iteration 3. J: which option | Detector reliability is an open technical risk (roadmap 4) |
+| R33 | Multimodal terms with a mean/sd term are exempt from C3 | skill 6 | C | stop-criteria evaluator | |
+| R34 | No tabulated potentials | rules | I | renderer has no tabulated type | |
+
+## Refinement
+
+| id | rule (short) | src | class | how in code | notes |
+|---|---|---|---|---|---|
+| R35 | Mean offset: shift reference by the observed offset, opposite direction; keep k | rules, skill 5 | C | `shift_ref` action; code computes | |
+| R36 | Width mismatch: k_new = k_old · (σ_CG/σ_AA)² | rules, skill 5 | C | `scale_k` action; code computes, then R17 cap and R08 conversion apply | |
+| R37 | Everything too compact: look for close 1-3 pairs first; angle, then bond/constraint, exclusions last | rules, skill 5 | T + J | T: close pairs (< 5.5 Å, not bonded and not spanned by an angle) listed first in D3 digest | |
+| R38 | Fix order: missing term > offset > width > type 10 | skill 5 | J | stated in D3 prompt; code computes the amounts | |
+| R39 | Always check emergent observables, not only fitted terms | rules, skill 5 | C | comparison targets always include all candidate angles/dihedrals, end-to-end distances, close pairs | |
+
+## Survey, choice and stopping (SKILL.md)
+
+| id | rule (short) | src | class | how in code | notes |
+|---|---|---|---|---|---|
+| S01 | Mapping and bead types are the user's; don't change them | skill | I | no action can edit the mapping | |
+| S02 | Mapped SASA vs AA: ✓ ≤ 5 %, ⚠ ≤ 10 %, ✗ beyond → stop and tell the user; continue only on explicit request | skill 2 | G | G1 with `force_mapping` override (M11) | |
+| S03 | Candidate bonds are `bead_neighbours` pairs; pick the pairs that reflect the chemistry (usually each bead to the one it hangs from); beads joined through one unmapped atom need not all be bonded | skill 3 | T + J | T: link provenance per pair (direct / via unmapped atom / shared atom) and a default "hangs-from" set (roadmap S1). J: D1 confirms or edits | |
+| S04 | Non-neighbour pairs closer than ~5.5 Å feel full LJ; comparison targets from iteration 1 | skill 3, skill 4 | T + C | tag `close_pair` at < 5.5 Å for all bead sizes; always in comparison targets | Q11 |
+| S05 | Survey tags: near-linear (mean > 150° or reaching 170°), flat (dihedral sd > 60°), planar (near 0/180° with sd < 20°), unimodal | skill 3 | T | computed from AA distributions; the 150°/170° `near_linear` tag is for standalone angles only; any angle in a dihedral uses the 140° rule (R16) | Q1 |
+| S06 | Terms the CG run already reproduces need no term | skill 3 | T + warn | T: `reproduced` = CG OC ≥ 0.80 and not `mean-off`. Adding a term to a `reproduced` DOF gives a policy warning, not a rejection | accepted |
+| S07 | Iteration 2 "obvious" angles: stiff (sd ≲ 15°), unimodal, along connected beads, missed by the CG run | skill 3 | T + J | T: `obvious` = sd ≤ 15°, unimodal, chain path, not `reproduced`. J: D2 picks among `obvious` | |
+| S15 | Iteration 2 also: a close non-neighbour pair that the bonds-only run distorts gets the angle spanning it | skill 3 | T + J | T: `spans_distorted_close_pair` = the angle's outer beads are a `close_pair` (S04) that is ✗ or `mean-off` in the iteration-1 run; such an angle joins the iteration-2 set even if not stiff, never inside a constraint triangle (R18). J: D2 includes it | **Not yet reviewed** (added 2026-12-06; missed in the first pass, listed after S07 because it belongs to the same step). Conflicts with R21 on 1MNA: A03 spans the distorted pair P07, but R21 keeps A02 instead (Phase 0 accepts A03 either way; see `evals/phase0/README.md`) |
+| S08 | Iteration 3+ candidates: terms ✗/⚠ or `mean-off` while "reasonably stiff" in AA | skill 3 | T + J | T: `stiff_enough` = angle sd ≤ 25°, dihedral circular sd ≤ 40° | Q12 |
+| S09 | Near-linear angle fine in iteration 2 if no dihedral is planned through it | skill 3 | J (+ I later) | the R16 invariant catches it when a dihedral is added later | |
+| S10 | Stop: C1 stability, C2 SASA ✓ or justified ⚠, C3 unimodal ✓/⚠ and not `mean-off`, C4 mean OC ≥ 0.50, C5 plateau < 0.01; max 10 iterations | skill 6 | G | roadmap 6b; iteration budget as I | |
+| S11 | Before calling a unimodal ✗/`mean-off` term unfixable, measure up to 3 alternative coordinates (skip-bead first) and record why each was rejected | skill 6 | I + C + J | C: code enumerates and measures alternatives. I: D4 can't mark a term unfixable unless all (up to 3) were measured and journaled. J: the rejection reasons | |
+| S12 | Plateau never overrides an open unimodal ✗/`mean-off` term | skill 6 | G | in the C5 evaluator | |
+| S13 | Itp written once from the footer, then edited by hand | skill 3, skill 5 | N | agent re-renders the itp from the topology model every iteration (roadmap 4b) | |
+| S14 | Operating rules 1–6 (Jupyter MCP, output size, SVG/PNG, long cells, cell order, scratch cells) | skill | N | | |
+
+## Rigid and fused systems (v1: detection only)
+
+| id | rule (short) | src | class | how in code | notes |
+|---|---|---|---|---|---|
+| X01 | Fused unit = 3-bead rings sharing an edge or vertex with every pair sd ≲ 0.1 Å (none > 0.15 Å) | rules | T → G2 | detector feeds G2 (`needs_review: rigid unit`) | Detection thresholds reused in Phase 7 |
+| X02 | Hinge frame + `virtual_sitesn`, or 3-bead triangle + `virtual_sites3`; mass on frame; exclusions in the unit | rules | X | Phase 7 | |
+| X03 | Large rigid cores: one triangle + `virtual_sites3`, triangle choice criteria | rules | X | Phase 7 | |
+
+## Review answers (2026-12-04)
+
+| q | topic | answer |
+|---|---|---|
+| Q1 | near-linear thresholds | 140° (any population) whenever a dihedral runs through the angle; 150°/170° only for the standalone `near_linear` tag |
+| Q2 | constraints vs "prefer bonds" | k > 25 000 is the only test; the "prefer bonds" line is reworded |
+| Q3 | "data wins" vs invariants | invariants are hard; AA data only overrides tag/judgement guidance, with a report note |
+| Q4 | type-10 population | keep "any population at ≥ 140°" |
+| Q5 | logical group | same bead or beads within one bond, or one kind of fix applied together. Guidance to the model (R06 is J), not a hard check |
+| Q6 | same DOF | two angles share a DOF when they share the vertex and one outer bead and their other outer beads are bonded; a skip-bead angle shares a DOF with the chain angles whose beads it spans |
+| Q7 | obtuse constraint triangle | > 150°, tag only |
+| Q8 | angles in triangles | forbidden only in constraint triangles |
+| Q9 | proper-dihedral sharpness | reject > 60°; allow < 40°; 40–60° only from iteration 4 with a reason |
+| Q10 | type 11 | not in v1; type 10 only |
+| Q11 | close-pair cutoff | one 5.5 Å cutoff for all bead sizes |
+| Q12 | "reasonably stiff" | angle sd ≤ 25°, dihedral circular sd ≤ 40° |
+| Q13 | exclusions per iteration | no cap; evidence per exclusion |
+| — | `reproduced` tag | CG OC ≥ 0.80 and not `mean-off`; warning only |
+| — | constraint rigidity count | ≤ 3n − 6 per subset of n ≥ 3 beads, hard check |

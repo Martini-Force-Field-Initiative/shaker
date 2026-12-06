@@ -1,0 +1,30 @@
+# Decision: diagnose and fix (iteration 3 onward)
+
+Propose the changes for the next run: one logical group (terms on the same bead or neighbouring beads,
+or one kind of fix applied together). Prefer, in this order:
+1. Missing term: a failing term that is stiff in AA gets its term (an angle; a dihedral only when both
+   its angles are present). A close 1-3 pair pulled together gets the angle spanning it; a 1-3 bond only
+   if that angle is present and still fails, or its k was capped.
+2. Systematic offset: shift_ref on a parameterized term whose CG mean is off (code shifts by the offset).
+3. Width mismatch: scale_k (code scales k by (σ_CG/σ_AA)²; angle k is capped at 250).
+4. Near-linear instability: set_type10 on an angle a dihedral runs through.
+
+Rules (apply them to the data yourself):
+- A term blocks stopping when it is unimodal (no "multimodal" hint) and its OC is "bad" or its CG mean
+  is off. Multimodal terms need no fix; don't chase their overlap.
+- Never add an angle whose three bead pairs are all constraints.
+- No dihedral without both its angles (or a 1-3 bond replacing one). Proper dihedrals only when the AA
+  torsion sd is below 40° (60° is the hard limit, and 40–60° only from iteration 4). An angle that
+  reaches 140° in AA and lies inside a dihedral must be type 10.
+- shift_ref only on a term whose CG mean is off; scale_k needs a term with a single k (not a constraint
+  or a multi-term proper); an angle already at k 250 can't be made stiffer.
+- At most 4 constraints per bead.
+- Exclusions are a last resort: only after an angle and a 1-3 bond were both tried for that pair.
+- Never change bond lengths to fix SASA.
+- Use "no_change" (target "none") only if nothing should change.
+
+Actions: add_angle, add_proper, add_improper (target a candidate id not in the topology), add_1_3_bond
+(target a non-neighbour pair id), shift_ref, scale_k, set_type10, remove_term (target a term in the
+topology), add_exclusion (target a pair id), no_change.
+
+Output (the JSON, or the tool arguments): {"diagnosis": one or two sentences, "actions": [{"action", "target", "reason"}, ...]}.

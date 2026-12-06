@@ -1,7 +1,15 @@
 # Martini 3 bonded-parameter rules (small molecules)
 
 These are working rules for choosing and refining bonded terms. Sources are in brackets; see the list
-at the bottom. When a rule conflicts with the AA data, the data wins, but write the deviation down.
+at the bottom. When a guideline conflicts with the AA data, the data wins, but write the deviation
+down. This never applies to hard limits: the angle k cap, the constraint conversion threshold, at most
+4 constraints per bead, the staging of terms, "no dihedral without its angles", type 10 for angles in
+a dihedral, and no bond-length scaling for SASA always hold.
+
+Existing or published Martini topologies of similar molecules may not follow these rules (for
+example, harmonic bonds stiffer than the constraint threshold, angle k above the cap, or terms chosen
+by criteria not written here). **When such a topology and these rules disagree, follow these rules.**
+Use existing topologies to see how others built a molecule, not as a reason to break a rule.
 
 ## Topology basics
 - Martini uses `nrexcl = 1`: **only directly bonded pairs are excluded**. 1-3 and 1-4 pairs still feel
@@ -26,9 +34,9 @@ at the bottom. When a rule conflicts with the AA data, the data wins, but write 
   rather than trusting the estimate.
 - Use constraints for very stiff distances (k above ~25 000 kJ mol⁻¹ nm⁻²), typically aromatic ring
   triangles. Constraint triangles are fine with the default LINCS settings. Avoid very obtuse triangles.
-- Don't over-constrain. Prefer harmonic bonds for non-ring connections unless the distribution is
-  extremely sharp, and never build a constraint network that fixes the same geometry twice
-  (it becomes rigid or singular).
+- Don't over-constrain. A pair becomes a constraint only by the k threshold above, ring or not; all
+  other pairs stay harmonic bonds. Never build a constraint network that fixes the same geometry
+  twice (it becomes rigid or singular).
 - Maximum number of constraints coming out of a bead is 4. The 5th will lead to a crash.
 - Avoid scaling bond lengths to improve SASA. Goal is to match bonded distribution.
 
@@ -140,12 +148,14 @@ Do not use tabulated potentials.
   unparameterized dihedrals, SASA), not just the terms you fitted.
 
 ## Validation targets
-- SASA within ±5 % of AA (computed with Martini bead radii). [Alessandri 2022] Within 10 % is acceptable
-  only if 5 % can't be reached without hurting the bonded match.
+- SASA ideally within ±5 % of AA (computed with Martini bead radii) [Alessandri 2022], at most 10 %.
+  Within 10 % is acceptable only when no further bonded change improves SASA while following the
+  other rules. If the **mapped** model (before any bonded term) is already beyond 10 %, the mapping
+  needs revising; bonded terms can't fix it.
 - A stable 200 ns run at dt = 20 fs with no LINCS warnings.
-- Overlap coefficient ≥ 0.65 for unimodal terms (Shaker's ⚠ or better; ✓ is ≥ 0.80). Mean
-  intra-molecular distance overlap as high as the model allows (≈0.75+ is good for a flexible
-  molecule).
+- Overlap coefficient ≥ 0.65 for unimodal terms (Shaker's ⚠ or better; ✓ is ≥ 0.80).
+- Mean intra-molecular distance overlap (overlap matrix, all bead pairs) ≥ 0.50 is the normally
+  tolerated minimum. Higher is better.
 
 ## Sources
 - Souza P.C.T. et al., "Martini 3: a general purpose force field for coarse-grained molecular

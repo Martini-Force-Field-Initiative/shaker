@@ -1,0 +1,1300 @@
+{
+ "molecule": "1MNA",
+ "resname": "LIG",
+ "beads": [
+  {
+   "name": "AMD1",
+   "type": "TN4",
+   "charge": 0.0,
+   "n_atoms": 6
+  },
+  {
+   "name": "CO1",
+   "type": "TN5a",
+   "charge": 0.0,
+   "n_atoms": 2
+  },
+  {
+   "name": "ARO1",
+   "type": "TC5",
+   "charge": 0.0,
+   "n_atoms": 5
+  },
+  {
+   "name": "ARO2",
+   "type": "TC5",
+   "charge": 0.0,
+   "n_atoms": 5
+  },
+  {
+   "name": "ARO3",
+   "type": "TN6a",
+   "charge": 0.0,
+   "n_atoms": 6
+  }
+ ],
+ "survey": {
+  "neighbours": {
+   "AMD1": [
+    "CO1"
+   ],
+   "CO1": [
+    "AMD1",
+    "ARO1"
+   ],
+   "ARO1": [
+    "CO1",
+    "ARO2",
+    "ARO3"
+   ],
+   "ARO2": [
+    "ARO1",
+    "ARO3"
+   ],
+   "ARO3": [
+    "ARO1",
+    "ARO2"
+   ]
+  },
+  "rings": [
+   [
+    "ARO1",
+    "ARO2",
+    "ARO3"
+   ]
+  ]
+ },
+ "sasa": {
+  "aa_nm2": 3.817,
+  "mapped_nm2": 3.605,
+  "mapped_pct_of_aa": 94.4
+ },
+ "candidates": {
+  "pairs": [
+   {
+    "id": "P01",
+    "beads": [
+     "AMD1",
+     "CO1"
+    ],
+    "aa": {
+     "mean": 2.37,
+     "sd": 0.1,
+     "min": 2.1,
+     "max": 2.7,
+     "p01": 2.3,
+     "p99": 2.5,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": true,
+    "link": {
+     "kinds": [
+      "direct"
+     ],
+     "linker_atoms": []
+    },
+    "estimate": {
+     "kind": "constraint",
+     "ref": 0.237,
+     "k": null,
+     "k_estimated": 26643.2,
+     "note": "AMD1-CO1, turned into constraint because k=26643.2"
+    }
+   },
+   {
+    "id": "P02",
+    "beads": [
+     "AMD1",
+     "ARO1"
+    ],
+    "aa": {
+     "mean": 3.77,
+     "sd": 0.1,
+     "min": 3.5,
+     "max": 3.9,
+     "p01": 3.7,
+     "p99": 3.9,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": false,
+    "close_pair": true
+   },
+   {
+    "id": "P03",
+    "beads": [
+     "AMD1",
+     "ARO2"
+    ],
+    "aa": {
+     "mean": 5.48,
+     "sd": 0.17,
+     "min": 4.9,
+     "max": 5.9,
+     "p01": 4.9,
+     "p99": 5.7,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": false,
+    "close_pair": true
+   },
+   {
+    "id": "P04",
+    "beads": [
+     "AMD1",
+     "ARO3"
+    ],
+    "aa": {
+     "mean": 5.29,
+     "sd": 0.18,
+     "min": 4.9,
+     "max": 5.9,
+     "p01": 5.1,
+     "p99": 5.9,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": false,
+    "close_pair": true
+   },
+   {
+    "id": "P05",
+    "beads": [
+     "CO1",
+     "ARO1"
+    ],
+    "aa": {
+     "mean": 2.22,
+     "sd": 0.1,
+     "min": 2.1,
+     "max": 2.3,
+     "p01": 2.1,
+     "p99": 2.3,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": true,
+    "link": {
+     "kinds": [
+      "direct"
+     ],
+     "linker_atoms": []
+    },
+    "estimate": {
+     "kind": "constraint",
+     "ref": 0.222,
+     "k": null,
+     "k_estimated": 26519.0,
+     "note": "CO1-ARO1, turned into constraint because k=26519.0"
+    }
+   },
+   {
+    "id": "P06",
+    "beads": [
+     "CO1",
+     "ARO2"
+    ],
+    "aa": {
+     "mean": 3.72,
+     "sd": 0.11,
+     "min": 3.5,
+     "max": 4.1,
+     "p01": 3.5,
+     "p99": 4.1,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": false,
+    "close_pair": true
+   },
+   {
+    "id": "P07",
+    "beads": [
+     "CO1",
+     "ARO3"
+    ],
+    "aa": {
+     "mean": 4.09,
+     "sd": 0.11,
+     "min": 3.7,
+     "max": 4.3,
+     "p01": 3.7,
+     "p99": 4.3,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": false,
+    "close_pair": true
+   },
+   {
+    "id": "P08",
+    "beads": [
+     "ARO1",
+     "ARO2"
+    ],
+    "aa": {
+     "mean": 1.88,
+     "sd": 0.06,
+     "min": 1.7,
+     "max": 1.9,
+     "p01": 1.7,
+     "p99": 1.9,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": true,
+    "link": {
+     "kinds": [
+      "direct",
+      "shared_atom"
+     ],
+     "linker_atoms": [
+      "C4",
+      "H5"
+     ]
+    },
+    "estimate": {
+     "kind": "constraint",
+     "ref": 0.188,
+     "k": null,
+     "k_estimated": 67973.9,
+     "note": "ARO1-ARO2, turned into constraint because k=67973.9"
+    }
+   },
+   {
+    "id": "P09",
+    "beads": [
+     "ARO1",
+     "ARO3"
+    ],
+    "aa": {
+     "mean": 1.95,
+     "sd": 0.09,
+     "min": 1.9,
+     "max": 2.1,
+     "p01": 1.9,
+     "p99": 2.1,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": true,
+    "link": {
+     "kinds": [
+      "direct",
+      "shared_atom"
+     ],
+     "linker_atoms": [
+      "C7",
+      "H8"
+     ]
+    },
+    "estimate": {
+     "kind": "constraint",
+     "ref": 0.195,
+     "k": null,
+     "k_estimated": 31627.2,
+     "note": "ARO1-ARO3, turned into constraint because k=31627.2"
+    }
+   },
+   {
+    "id": "P10",
+    "beads": [
+     "ARO2",
+     "ARO3"
+    ],
+    "aa": {
+     "mean": 2.09,
+     "sd": 0.03,
+     "min": 1.9,
+     "max": 2.1,
+     "p01": 1.9,
+     "p99": 2.1,
+     "hints": [],
+     "tags": []
+    },
+    "neighbours": true,
+    "link": {
+     "kinds": [
+      "direct",
+      "shared_atom"
+     ],
+     "linker_atoms": [
+      "C5",
+      "H6"
+     ]
+    },
+    "estimate": {
+     "kind": "constraint",
+     "ref": 0.209,
+     "k": null,
+     "k_estimated": 253900.8,
+     "note": "ARO2-ARO3, turned into constraint because k=253900.8"
+    }
+   }
+  ],
+  "angles": [
+   {
+    "id": "A01",
+    "beads": [
+     "AMD1",
+     "CO1",
+     "ARO1"
+    ],
+    "aa": {
+     "mean": 110.64,
+     "sd": 2.7,
+     "min": 101.0,
+     "max": 121.0,
+     "p01": 105.0,
+     "p99": 117.0,
+     "hints": [],
+     "tags": [
+      "stiff_enough"
+     ],
+     "reaches_140": false
+    },
+    "outer_pair_is_neighbour": false,
+    "estimate": {
+     "ref": 110.64,
+     "k": 250.0,
+     "capped_from": 1122.8,
+     "note": "capped from k=1122.8, AMD1-CO1-ARO1"
+    }
+   },
+   {
+    "id": "A02",
+    "beads": [
+     "CO1",
+     "ARO1",
+     "ARO2"
+    ],
+    "aa": {
+     "mean": 134.36,
+     "sd": 9.27,
+     "min": 121.0,
+     "max": 167.0,
+     "p01": 125.0,
+     "p99": 163.0,
+     "hints": [],
+     "tags": [
+      "stiff_enough"
+     ],
+     "reaches_140": true
+    },
+    "outer_pair_is_neighbour": false,
+    "estimate": {
+     "ref": 134.36,
+     "k": 95.2,
+     "capped_from": null,
+     "note": "CO1-ARO1-ARO2"
+    }
+   },
+   {
+    "id": "A03",
+    "beads": [
+     "CO1",
+     "ARO1",
+     "ARO3"
+    ],
+    "aa": {
+     "mean": 157.86,
+     "sd": 9.67,
+     "min": 123.0,
+     "max": 171.0,
+     "p01": 129.0,
+     "p99": 167.0,
+     "hints": [
+      "near-linear"
+     ],
+     "tags": [
+      "stiff_enough"
+     ],
+     "reaches_140": true
+    },
+    "outer_pair_is_neighbour": false,
+    "estimate": {
+     "ref": 157.86,
+     "k": 87.6,
+     "capped_from": null,
+     "note": "CO1-ARO1-ARO3"
+    }
+   },
+   {
+    "id": "A04",
+    "beads": [
+     "ARO1",
+     "ARO2",
+     "ARO3"
+    ],
+    "aa": {
+     "mean": 61.56,
+     "sd": 1.06,
+     "min": 57.0,
+     "max": 65.0,
+     "p01": 59.0,
+     "p99": 63.0,
+     "hints": [],
+     "tags": [
+      "stiff_enough"
+     ],
+     "reaches_140": false
+    },
+    "outer_pair_is_neighbour": true,
+    "estimate": {
+     "ref": 61.56,
+     "k": 250.0,
+     "capped_from": 7220.6,
+     "note": "capped from k=7220.6, ARO1-ARO2-ARO3"
+    }
+   },
+   {
+    "id": "A05",
+    "beads": [
+     "ARO1",
+     "ARO3",
+     "ARO2"
+    ],
+    "aa": {
+     "mean": 53.87,
+     "sd": 1.04,
+     "min": 51.0,
+     "max": 57.0,
+     "p01": 53.0,
+     "p99": 55.0,
+     "hints": [],
+     "tags": [
+      "stiff_enough"
+     ],
+     "reaches_140": false
+    },
+    "outer_pair_is_neighbour": true,
+    "estimate": {
+     "ref": 53.87,
+     "k": 250.0,
+     "capped_from": 7539.6,
+     "note": "capped from k=7539.6, ARO1-ARO3-ARO2"
+    }
+   },
+   {
+    "id": "A06",
+    "beads": [
+     "ARO2",
+     "ARO1",
+     "ARO3"
+    ],
+    "aa": {
+     "mean": 64.58,
+     "sd": 1.06,
+     "min": 61.0,
+     "max": 67.0,
+     "p01": 63.0,
+     "p99": 67.0,
+     "hints": [],
+     "tags": [
+      "stiff_enough"
+     ],
+     "reaches_140": false
+    },
+    "outer_pair_is_neighbour": true,
+    "estimate": {
+     "ref": 64.58,
+     "k": 250.0,
+     "capped_from": 7346.2,
+     "note": "capped from k=7346.2, ARO2-ARO1-ARO3"
+    }
+   }
+  ],
+  "dihedrals": [
+   {
+    "id": "D01",
+    "beads": [
+     "AMD1",
+     "CO1",
+     "ARO1",
+     "ARO2"
+    ],
+    "aa": {
+     "mean": -179.0,
+     "sd": 52.43,
+     "min": -179.0,
+     "max": 179.0,
+     "p01": -179.0,
+     "p99": 179.0,
+     "hints": [],
+     "tags": [
+      "borderline"
+     ]
+    }
+   },
+   {
+    "id": "D02",
+    "beads": [
+     "AMD1",
+     "CO1",
+     "ARO1",
+     "ARO3"
+    ],
+    "aa": {
+     "mean": 0.88,
+     "sd": 66.05,
+     "min": -179.0,
+     "max": 179.0,
+     "p01": -175.0,
+     "p99": 177.0,
+     "hints": [
+      "multimodal"
+     ],
+     "tags": [
+      "flat"
+     ]
+    }
+   },
+   {
+    "id": "D03",
+    "beads": [
+     "CO1",
+     "ARO1",
+     "ARO2",
+     "ARO3"
+    ],
+    "aa": {
+     "mean": -179.73,
+     "sd": 15.64,
+     "min": -179.0,
+     "max": 179.0,
+     "p01": -179.0,
+     "p99": 179.0,
+     "hints": [
+      "planar"
+     ],
+     "tags": [
+      "sharp",
+      "stiff_enough"
+     ]
+    }
+   },
+   {
+    "id": "D04",
+    "beads": [
+     "CO1",
+     "ARO1",
+     "ARO3",
+     "ARO2"
+    ],
+    "aa": {
+     "mean": 179.78,
+     "sd": 27.58,
+     "min": -179.0,
+     "max": 179.0,
+     "p01": -179.0,
+     "p99": 179.0,
+     "hints": [],
+     "tags": [
+      "sharp",
+      "stiff_enough"
+     ]
+    }
+   }
+  ]
+ },
+ "iteration1": {
+  "run_dir": "/local/pcardona/shaker_agent_work/pe/1MNA/runs/bonds_only",
+  "frames": 10001,
+  "topology": [
+   {
+    "kind": "constraint",
+    "beads": [
+     "AMD1",
+     "CO1"
+    ],
+    "funct": 1,
+    "values": [
+     0.237
+    ],
+    "note": "AMD1-CO1, turned into constraint because k=26643.2",
+    "ref": 0.237,
+    "k_estimated": 26643.2,
+    "capped_from": null
+   },
+   {
+    "kind": "constraint",
+    "beads": [
+     "CO1",
+     "ARO1"
+    ],
+    "funct": 1,
+    "values": [
+     0.222
+    ],
+    "note": "CO1-ARO1, turned into constraint because k=26519.0",
+    "ref": 0.222,
+    "k_estimated": 26519.0,
+    "capped_from": null
+   },
+   {
+    "kind": "constraint",
+    "beads": [
+     "ARO1",
+     "ARO2"
+    ],
+    "funct": 1,
+    "values": [
+     0.188
+    ],
+    "note": "ARO1-ARO2, turned into constraint because k=67973.9",
+    "ref": 0.188,
+    "k_estimated": 67973.9,
+    "capped_from": null
+   },
+   {
+    "kind": "constraint",
+    "beads": [
+     "ARO3",
+     "ARO1"
+    ],
+    "funct": 1,
+    "values": [
+     0.195
+    ],
+    "note": "ARO3-ARO1, turned into constraint because k=31627.2",
+    "ref": 0.195,
+    "k_estimated": 31627.2,
+    "capped_from": null
+   },
+   {
+    "kind": "constraint",
+    "beads": [
+     "ARO2",
+     "ARO3"
+    ],
+    "funct": 1,
+    "values": [
+     0.209
+    ],
+    "note": "ARO2-ARO3, turned into constraint because k=253900.8",
+    "ref": 0.209,
+    "k_estimated": 253900.8,
+    "capped_from": null
+   }
+  ],
+  "comparison": {
+   "AMD1-CO1": {
+    "mean": 2.353,
+    "sd": 0.088,
+    "delta": -0.021,
+    "oc": 0.894,
+    "w": 0.021,
+    "mean_off": false,
+    "status": "good"
+   },
+   "AMD1-ARO1": {
+    "mean": 3.957,
+    "sd": 0.375,
+    "delta": 0.184,
+    "oc": 0.328,
+    "w": 0.298,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "AMD1-ARO2": {
+    "mean": 5.245,
+    "sd": 0.643,
+    "delta": -0.239,
+    "oc": 0.419,
+    "w": 0.425,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "AMD1-ARO3": {
+    "mean": 5.283,
+    "sd": 0.661,
+    "delta": -0.011,
+    "oc": 0.37,
+    "w": 0.413,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "CO1-ARO1": {
+    "mean": 2.244,
+    "sd": 0.09,
+    "delta": 0.02,
+    "oc": 0.901,
+    "w": 0.02,
+    "mean_off": false,
+    "status": "good"
+   },
+   "CO1-ARO2": {
+    "mean": 3.749,
+    "sd": 0.253,
+    "delta": 0.029,
+    "oc": 0.461,
+    "w": 0.159,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "CO1-ARO3": {
+    "mean": 3.813,
+    "sd": 0.245,
+    "delta": -0.281,
+    "oc": 0.402,
+    "w": 0.281,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "ARO1-ARO2": {
+    "mean": 1.896,
+    "sd": 0.03,
+    "delta": 0.016,
+    "oc": 0.92,
+    "w": 0.016,
+    "mean_off": false,
+    "status": "good"
+   },
+   "ARO1-ARO3": {
+    "mean": 1.927,
+    "sd": 0.068,
+    "delta": -0.027,
+    "oc": 0.864,
+    "w": 0.027,
+    "mean_off": false,
+    "status": "good"
+   },
+   "ARO2-ARO3": {
+    "mean": 2.099,
+    "sd": 0.02,
+    "delta": 0.004,
+    "oc": 0.983,
+    "w": 0.004,
+    "mean_off": false,
+    "status": "good"
+   },
+   "AMD1-CO1-ARO1": {
+    "mean": 122.194,
+    "sd": 20.669,
+    "delta": 11.558,
+    "oc": 0.245,
+    "w": 16.438,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "CO1-ARO1-ARO2": {
+    "mean": 135.151,
+    "sd": 18.378,
+    "delta": 0.795,
+    "oc": 0.349,
+    "w": 10.512,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "CO1-ARO1-ARO3": {
+    "mean": 135.406,
+    "sd": 18.086,
+    "delta": -22.454,
+    "oc": 0.3,
+    "w": 22.946,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "ARO1-ARO2-ARO3": {
+    "mean": 58.558,
+    "sd": 1.547,
+    "delta": -3.004,
+    "oc": 0.201,
+    "w": 3.004,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "ARO1-ARO3-ARO2": {
+    "mean": 55.317,
+    "sd": 1.508,
+    "delta": 1.445,
+    "oc": 0.62,
+    "w": 1.445,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "ARO2-ARO1-ARO3": {
+    "mean": 66.122,
+    "sd": 1.643,
+    "delta": 1.545,
+    "oc": 0.529,
+    "w": 1.545,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "AMD1-CO1-ARO1-ARO2": {
+    "mean": -4.804,
+    "sd": 103.603,
+    "delta": 174.191,
+    "oc": 0.36,
+    "w": 60.674,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "AMD1-CO1-ARO1-ARO3": {
+    "mean": 1.24,
+    "sd": 101.436,
+    "delta": 0.358,
+    "oc": 0.553,
+    "w": 40.469,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "CO1-ARO1-ARO2-ARO3": {
+    "mean": -179.77,
+    "sd": 54.079,
+    "delta": -0.043,
+    "oc": 0.381,
+    "w": 33.59,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "CO1-ARO1-ARO3-ARO2": {
+    "mean": 179.716,
+    "sd": 55.045,
+    "delta": -0.062,
+    "oc": 0.613,
+    "w": 23.426,
+    "mean_off": false,
+    "status": "bad"
+   }
+  },
+  "overlap": {
+   "mean_oc": 0.654,
+   "per_bead": {
+    "AMD1": 0.503,
+    "CO1": 0.665,
+    "ARO1": 0.753,
+    "ARO2": 0.696,
+    "ARO3": 0.655
+   },
+   "worst_pairs": [
+    {
+     "pair": "AMD1-ARO1",
+     "oc": 0.328
+    },
+    {
+     "pair": "AMD1-ARO3",
+     "oc": 0.37
+    },
+    {
+     "pair": "CO1-ARO3",
+     "oc": 0.402
+    },
+    {
+     "pair": "AMD1-ARO2",
+     "oc": 0.419
+    },
+    {
+     "pair": "CO1-ARO2",
+     "oc": 0.461
+    }
+   ]
+  },
+  "run_status": [
+   "runSim \u00b7 done   2026-12-01 15:46:10   \u2192 iter_0_20261201_154610",
+   "  min    1101 steps   Fmax 8.7 (target 10)   \u2713",
+   "  rel    10.0/10.0 ns   9444 ns/day   0:01:31   \u2713",
+   "  prod   200.0/200.0 ns   19778 ns/day   0:14:34   \u2713"
+  ],
+  "stages_completed": true,
+  "crash_files": [],
+  "sasa": {
+   "nm2": 3.585,
+   "pct_of_aa": 93.9
+  }
+ },
+ "later": {
+  "run_dir": "/local/pcardona/shaker_agent_work/pe/1MNA/runs/est_full",
+  "frames": 10001,
+  "topology": [
+   {
+    "kind": "constraint",
+    "beads": [
+     "AMD1",
+     "CO1"
+    ],
+    "funct": 1,
+    "values": [
+     0.237
+    ],
+    "note": "AMD1-CO1, turned into constraint because k=26643.2",
+    "ref": 0.237,
+    "k_estimated": 26643.2,
+    "capped_from": null
+   },
+   {
+    "kind": "constraint",
+    "beads": [
+     "CO1",
+     "ARO1"
+    ],
+    "funct": 1,
+    "values": [
+     0.222
+    ],
+    "note": "CO1-ARO1, turned into constraint because k=26519.0",
+    "ref": 0.222,
+    "k_estimated": 26519.0,
+    "capped_from": null
+   },
+   {
+    "kind": "constraint",
+    "beads": [
+     "ARO1",
+     "ARO2"
+    ],
+    "funct": 1,
+    "values": [
+     0.188
+    ],
+    "note": "ARO1-ARO2, turned into constraint because k=67973.9",
+    "ref": 0.188,
+    "k_estimated": 67973.9,
+    "capped_from": null
+   },
+   {
+    "kind": "constraint",
+    "beads": [
+     "ARO3",
+     "ARO1"
+    ],
+    "funct": 1,
+    "values": [
+     0.195
+    ],
+    "note": "ARO3-ARO1, turned into constraint because k=31627.2",
+    "ref": 0.195,
+    "k_estimated": 31627.2,
+    "capped_from": null
+   },
+   {
+    "kind": "constraint",
+    "beads": [
+     "ARO2",
+     "ARO3"
+    ],
+    "funct": 1,
+    "values": [
+     0.209
+    ],
+    "note": "ARO2-ARO3, turned into constraint because k=253900.8",
+    "ref": 0.209,
+    "k_estimated": 253900.8,
+    "capped_from": null
+   },
+   {
+    "kind": "angle",
+    "beads": [
+     "AMD1",
+     "CO1",
+     "ARO1"
+    ],
+    "funct": 1,
+    "values": [
+     110.64,
+     250.0
+    ],
+    "note": "capped from k=1122.8, AMD1-CO1-ARO1",
+    "ref": 110.64,
+    "k": 250.0,
+    "capped_from": 1122.8
+   },
+   {
+    "kind": "angle",
+    "beads": [
+     "CO1",
+     "ARO1",
+     "ARO2"
+    ],
+    "funct": 1,
+    "values": [
+     134.36,
+     95.2
+    ],
+    "note": "CO1-ARO1-ARO2",
+    "ref": 134.36,
+    "k": 95.2,
+    "capped_from": null
+   },
+   {
+    "kind": "angle",
+    "beads": [
+     "CO1",
+     "ARO1",
+     "ARO3"
+    ],
+    "funct": 1,
+    "values": [
+     157.86,
+     87.6
+    ],
+    "note": "CO1-ARO1-ARO3",
+    "ref": 157.86,
+    "k": 87.6,
+    "capped_from": null
+   },
+   {
+    "kind": "dihedral",
+    "beads": [
+     "AMD1",
+     "CO1",
+     "ARO1",
+     "ARO2"
+    ],
+    "funct": 2,
+    "values": [
+     179.42,
+     2.9589
+    ],
+    "note": "AMD1-CO1-ARO1-ARO2",
+    "capped_from": null
+   },
+   {
+    "kind": "dihedral",
+    "beads": [
+     "CO1",
+     "ARO1",
+     "ARO2",
+     "ARO3"
+    ],
+    "funct": 2,
+    "values": [
+     -179.71,
+     33.4676
+    ],
+    "note": "CO1-ARO1-ARO2-ARO3",
+    "capped_from": null
+   }
+  ],
+  "comparison": {
+   "AMD1-CO1": {
+    "mean": 2.351,
+    "sd": 0.087,
+    "delta": -0.023,
+    "oc": 0.886,
+    "w": 0.023,
+    "mean_off": false,
+    "status": "good"
+   },
+   "AMD1-ARO1": {
+    "mean": 3.775,
+    "sd": 0.147,
+    "delta": 0.002,
+    "oc": 0.83,
+    "w": 0.043,
+    "mean_off": false,
+    "status": "good"
+   },
+   "AMD1-ARO2": {
+    "mean": 5.423,
+    "sd": 0.278,
+    "delta": -0.061,
+    "oc": 0.722,
+    "w": 0.097,
+    "mean_off": false,
+    "status": "warn"
+   },
+   "AMD1-ARO3": {
+    "mean": 5.216,
+    "sd": 0.267,
+    "delta": -0.077,
+    "oc": 0.666,
+    "w": 0.116,
+    "mean_off": false,
+    "status": "warn"
+   },
+   "CO1-ARO1": {
+    "mean": 2.242,
+    "sd": 0.091,
+    "delta": 0.018,
+    "oc": 0.91,
+    "w": 0.018,
+    "mean_off": false,
+    "status": "good"
+   },
+   "CO1-ARO2": {
+    "mean": 3.757,
+    "sd": 0.126,
+    "delta": 0.038,
+    "oc": 0.722,
+    "w": 0.056,
+    "mean_off": false,
+    "status": "warn"
+   },
+   "CO1-ARO3": {
+    "mean": 4.085,
+    "sd": 0.067,
+    "delta": -0.01,
+    "oc": 0.87,
+    "w": 0.03,
+    "mean_off": false,
+    "status": "good"
+   },
+   "ARO1-ARO2": {
+    "mean": 1.896,
+    "sd": 0.029,
+    "delta": 0.016,
+    "oc": 0.919,
+    "w": 0.016,
+    "mean_off": false,
+    "status": "good"
+   },
+   "ARO1-ARO3": {
+    "mean": 1.927,
+    "sd": 0.068,
+    "delta": -0.027,
+    "oc": 0.865,
+    "w": 0.027,
+    "mean_off": false,
+    "status": "good"
+   },
+   "ARO2-ARO3": {
+    "mean": 2.099,
+    "sd": 0.02,
+    "delta": 0.004,
+    "oc": 0.983,
+    "w": 0.004,
+    "mean_off": false,
+    "status": "good"
+   },
+   "AMD1-CO1-ARO1": {
+    "mean": 110.664,
+    "sd": 5.886,
+    "delta": 0.027,
+    "oc": 0.644,
+    "w": 2.57,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "CO1-ARO1-ARO2": {
+    "mean": 132.895,
+    "sd": 7.468,
+    "delta": -1.461,
+    "oc": 0.527,
+    "w": 4.239,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "CO1-ARO1-ARO3": {
+    "mean": 157.074,
+    "sd": 6.727,
+    "delta": -0.786,
+    "oc": 0.563,
+    "w": 4.219,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "ARO1-ARO2-ARO3": {
+    "mean": 58.552,
+    "sd": 1.548,
+    "delta": -3.01,
+    "oc": 0.204,
+    "w": 3.01,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "ARO1-ARO3-ARO2": {
+    "mean": 55.328,
+    "sd": 1.519,
+    "delta": 1.456,
+    "oc": 0.622,
+    "w": 1.456,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "ARO2-ARO1-ARO3": {
+    "mean": 66.134,
+    "sd": 1.655,
+    "delta": 1.557,
+    "oc": 0.522,
+    "w": 1.557,
+    "mean_off": true,
+    "status": "bad"
+   },
+   "AMD1-CO1-ARO1-ARO2": {
+    "mean": 179.567,
+    "sd": 52.763,
+    "delta": -1.438,
+    "oc": 0.547,
+    "w": 21.74,
+    "mean_off": false,
+    "status": "bad"
+   },
+   "AMD1-CO1-ARO1-ARO3": {
+    "mean": 0.043,
+    "sd": 65.23,
+    "delta": -0.839,
+    "oc": 0.739,
+    "w": 14.679,
+    "mean_off": false,
+    "status": "warn"
+   },
+   "CO1-ARO1-ARO2-ARO3": {
+    "mean": -179.764,
+    "sd": 14.967,
+    "delta": -0.037,
+    "oc": 0.919,
+    "w": 1.209,
+    "mean_off": false,
+    "status": "good"
+   },
+   "CO1-ARO1-ARO3-ARO2": {
+    "mean": 179.61,
+    "sd": 32.321,
+    "delta": -0.168,
+    "oc": 0.917,
+    "w": 3.007,
+    "mean_off": false,
+    "status": "good"
+   }
+  },
+  "overlap": {
+   "mean_oc": 0.837,
+   "per_bead": {
+    "AMD1": 0.776,
+    "CO1": 0.847,
+    "ARO1": 0.881,
+    "ARO2": 0.836,
+    "ARO3": 0.846
+   },
+   "worst_pairs": [
+    {
+     "pair": "AMD1-ARO3",
+     "oc": 0.666
+    },
+    {
+     "pair": "CO1-ARO2",
+     "oc": 0.722
+    },
+    {
+     "pair": "AMD1-ARO2",
+     "oc": 0.722
+    },
+    {
+     "pair": "AMD1-ARO1",
+     "oc": 0.83
+    },
+    {
+     "pair": "ARO1-ARO3",
+     "oc": 0.865
+    }
+   ]
+  },
+  "run_status": [
+   "runSim \u00b7 done   2026-12-01 15:47:57   \u2192 iter_0_20261201_154757",
+   "  min    2016 steps   Fmax 9.0 (target 10)   \u2713",
+   "  rel    10.0/10.0 ns   8694 ns/day   0:01:39   \u2713",
+   "  prod   200.0/200.0 ns   17755 ns/day   0:16:13   \u2713"
+  ],
+  "stages_completed": true,
+  "crash_files": [],
+  "sasa": {
+   "nm2": 3.609,
+   "pct_of_aa": 94.6
+  }
+ },
+ "aa_frames": 5001
+}

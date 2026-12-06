@@ -56,8 +56,15 @@ deliberate. Don't write checks for them. Run the 2D render cell for the human (i
 
 ### 2. SASA of the mapped model
 Run the SASA cell. `plot_sasa_dir` prints each entry vs AA with a mark: ✓ within 5 %, ⚠ within
-10 %, ✗ beyond. The mapped CG SASA should be ✓; if not, the mapping or bead sizes are off. Tell the
-user, since that is outside the bonded scope.
+10 %, ✗ beyond. This checks the mapping itself, before any bonded term exists:
+- **✓ (within 5 %)**: proceed.
+- **⚠ (5–10 %)**: proceed, and mention it in the report. Bonded terms can't add much SASA back, so
+  the simulated model will likely land near this value too.
+- **✗ (beyond 10 %)**: **stop and tell the user** before any bonded work. The mapping or bead sizes
+  don't capture the molecule's shape, and a better mapping should be provided instead; bonded
+  parameters can't fix it. Continue only if the user explicitly asks you to.
+
+The mapping is the user's (see above): report the problem, don't change the mapping yourself.
 
 ### 3. Survey and choose the bonds
 Run `shaker.bead_neighbours(GRO, mapping, resname)`. Its neighbours are the candidate bonds; paths of
@@ -106,8 +113,8 @@ one `runSim` and its analysis.
 5. **No dihedral without its angles** (proper or improper). Before adding i-j-k-l, i-j-k and j-k-l
    must each be present as an angle term, **or** be replaced by a bond/constraint between the angle's
    outer beads (i-k or j-l), which closes a triangle. No other substitute counts. A dihedral needing
-   a near-linear angle gets type 10 on that angle (the estimator does this for angles > 140° inside a
-   listed dihedral), or a different quadruplet.
+   a near-linear angle gets type 10 on that angle (the estimator does this for any angle in a listed
+   dihedral whose AA distribution has population at ≥ 140°), or a different quadruplet.
 6. Flat torsions never get a proper dihedral. Multimodal terms follow the order in `martini_rules.md`
    ("Multimodal distributions").
 
@@ -168,10 +175,19 @@ the file first; that discards all hand edits (earlier versions stay in `CG_WAT/i
 Stop when all of these hold, or after **10 iterations** (then report what's left):
 - every stage line of the last `runSim` (in `CG_WAT/runSim.status`) ends in ✓: no LINCS warnings, no
   early stop, and no crash files (`ls CG_WAT/step*.pdb CG_WAT/crash*` finds nothing);
-- CG SASA ✓ (within 5 % of AA). ⚠ (within 10 %) is acceptable only if ✓ can't be reached without
-  hurting the bonded match; say so in the report;
+- CG SASA ideally ✓ (within 5 % of AA), at most ⚠ (within 10 %). ⚠ is acceptable **only** once you
+  have seen that no further change to the bonded parameters improves SASA while still following
+  every other rule in this skill and in `martini_rules.md` (stages, caps, no dihedral without its
+  angles, no bond-length scaling for SASA, unimodal terms ✓/⚠ and not `mean-off`). Say so in the
+  report, with the changes you tried and why each was rejected. ✗ (beyond 10 %) is never a stopping
+  point; if the mapped model was already ✗ in step 2, you should have stopped there;
 - every **unimodal** term is ✓ or ⚠ (OC ≥ 0.65) and not `mean-off` (CG mean within one AA sd);
+- the mean overlap of the overlap matrix is at least **0.50**, the normally tolerated minimum.
+  Higher is better; 0.50 is a floor, not a target;
 - the mean overlap in the `record_iteration` table improved by < 0.01 over the previous iteration.
+
+If the 10-iteration limit is reached with SASA ✗ or mean overlap below 0.50, report the model as not
+acceptable yet, with what's left; don't present it as finished.
 
 An overlap plateau never overrides an open unimodal ✗/`mean-off` term. Before calling such a term
 unfixable, measure up to 3 alternative coordinates for the same degree of freedom (all that exist,
