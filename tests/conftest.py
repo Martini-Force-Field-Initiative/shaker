@@ -1,3 +1,9 @@
+import matplotlib
+
+matplotlib.use(
+    "Agg"
+)  # no GUI backend: running one test file alone was slow without this
+
 import MDAnalysis as mda
 import numpy as np
 import pytest

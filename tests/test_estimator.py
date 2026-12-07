@@ -16,6 +16,7 @@ from shaker.estimator import (
     _estimate_bond_params_from_hist,
     _estimate_bonded_from_dict,
     _estimate_improper_params_from_hist,
+    _format_terms,
 )
 
 _DIHED_BINS = np.arange(
@@ -409,3 +410,166 @@ class TestImproperDihedralOutput:
                 continue
             angle = float(line.split(";")[0].split()[5])
             assert angle == pytest.approx(0.0, abs=5.0)
+
+
+# ---------------------------------------------------------------------------
+# Term records (as_terms=True)
+# ---------------------------------------------------------------------------
+
+
+class TestTermRecords:
+    """`as_terms=True` returns one record per term; the text is formatted from them."""
+
+    def _mixed(self):
+        dbins = np.linspace(2, 8, 500)
+        dist = np.vstack(
+            [
+                gaussian_hist(dbins, loc=5.0, scale=0.5),  # bond
+                gaussian_hist(dbins, loc=4.0, scale=0.005),  # constraint
+            ]
+        )
+        abins = np.linspace(0, 180, 721)
+        ang = np.vstack(
+            [
+                gaussian_hist(abins, loc=120.0, scale=0.5),  # capped
+                gaussian_hist(abins, loc=160.0, scale=8.0),  # in a dihedral, near 180
+            ]
+        )
+        hbins, hhist = _dihedral_hist(peak_deg=0.0, sigma_deg=30.0)
+        d = _minimal_bonded_dict(
+            dist_bins=dbins,
+            dist_hist=dist,
+            dist_tgts=[["B1", "B2"], ["B2", "B3"]],
+            ang_bins=abins,
+            ang_hist=ang,
+            ang_tgts=[["B1", "B2", "B3"], ["B2", "B3", "B4"]],
+            dihed_bins=hbins,
+            dihed_hist=np.vstack([hhist, hhist]),
+            dihed_tgts=[["B1", "B2", "B3", "B4"], ["B2", "B3", "B4", "B5"]],
+        )
+        kw = {
+            "dist_tgts": [["B1", "B2"], ["B2", "B3"]],
+            "ang_tgts": [["B1", "B2", "B3"], ["B2", "B3", "B4"]],
+            "harm_dihed_tgts": [["B1", "B2", "B3", "B4"]],
+            "imp_dihed_tgts": [["B2", "B3", "B4", "B5"]],
+            "T": T,
+            "outfile": None,
+        }
+        return d, kw
+
+    def test_kinds_in_text_order(self):
+        d, kw = self._mixed()
+        terms = _estimate_bonded_from_dict(d, as_terms=True, **kw)
+        assert [t["kind"] for t in terms] == [
+            "bond",
+            "constraint",
+            "angle",
+            "angle",
+            "proper",
+            "improper",
+        ]
+
+    def test_text_is_formatted_from_records(self):
+        d, kw = self._mixed()
+        idx = {f"B{i}": i for i in range(1, 6)}
+        for use_indices, bead_index in ((False, None), (True, idx)):
+            text = _estimate_bonded_from_dict(
+                d, use_indices=use_indices, bead_index=bead_index, **kw
+            )
+            terms = _estimate_bonded_from_dict(d, as_terms=True, **kw)
+            assert _format_terms(terms, bead_index, use_indices) == text
+
+    def test_constraint_record(self):
+        d, kw = self._mixed()
+        c = _estimate_bonded_from_dict(d, as_terms=True, **kw)[1]
+        assert c["k"] is None and c["k_estimated"] > 25000
+        assert c["notes"] == [
+            f"turned into constraint because k={c['k_estimated']:.1f}"
+        ]
+
+    def test_capped_angle_record(self):
+        d, kw = self._mixed()
+        a = _estimate_bonded_from_dict(d, as_terms=True, **kw)[2]
+        assert a["funct"] == 1 and a["k"] == 250.0
+        assert a["capped_from"] == a["k_estimated"] > 250.0
+        assert a["ref"] == a["ref_estimated"]
+
+    def test_type10_angle_near_180_record(self):
+        """In a dihedral, reaching 140°, mean above 150°: type 10, ref written at 150°."""
+        d, kw = self._mixed()
+        a = _estimate_bonded_from_dict(d, as_terms=True, **kw)[3]
+        assert a["funct"] == 10
+        assert a["ref"] == 150.0 and a["ref_estimated"] > 150.0
+        assert a["k"] == pytest.approx(min(a["k_estimated"] * 1.1 * 1.2, 250.0))
+        assert any(n.startswith("WARNING: ref angle capped") for n in a["notes"])
+
+    def test_proper_record(self):
+        d, kw = self._mixed()
+        p = _estimate_bonded_from_dict(d, as_terms=True, **kw)[4]
+        assert p["funct"] == 9 and p["ref"] is None and p["k"] is None
+        assert p["fourier"] and all(
+            set(f) == {"phase", "k", "mult"} and f["mult"] >= 1 for f in p["fourier"]
+        )
+
+    def test_improper_record(self):
+        d, kw = self._mixed()
+        i = _estimate_bonded_from_dict(d, as_terms=True, **kw)[5]
+        assert i["funct"] == 2 and i["beads"] == ["B2", "B3", "B4", "B5"]
+        assert i["k"] == pytest.approx(min(i["k_estimated"], 250.0))
+
+
+# ---------------------------------------------------------------------------
+# Type 10 (restricted bending): population threshold
+# ---------------------------------------------------------------------------
+
+
+class TestResBendFraction:
+    """Type 10 needs at least `res_bend_fraction` of the angle at >= `res_bend_angle`."""
+
+    _BINS = np.arange(1, 180, 2.0)  # 2° bin centres, like Shaker's default
+
+    def _angle_type(self, tail_fraction, **kw):
+        main = gaussian_hist(self._BINS, loc=110.0, scale=5.0)
+        main /= main.sum()
+        tail = np.where(self._BINS >= 150, 1.0, 0.0)
+        tail /= tail.sum()
+        hist = (1 - tail_fraction) * main + tail_fraction * tail
+        d = _minimal_bonded_dict(
+            ang_bins=self._BINS,
+            ang_hist=hist,
+            ang_tgts=[["B1", "B2", "B3"]],
+            dihed_bins=_DIHED_BINS,
+            dihed_hist=np.ones_like(_DIHED_BINS),
+            dihed_tgts=[["B1", "B2", "B3", "B4"]],
+        )
+        terms = _estimate_bonded_from_dict(
+            d,
+            ang_tgts=[["B1", "B2", "B3"]],
+            imp_dihed_tgts=[["B1", "B2", "B3", "B4"]],
+            T=T,
+            as_terms=True,
+            **kw,
+        )
+        return terms[0]
+
+    def test_small_tail_stays_type_1(self):
+        assert self._angle_type(0.005)["funct"] == 1
+
+    def test_tail_of_one_percent_gives_type_10(self):
+        a = self._angle_type(0.02)
+        assert a["funct"] == 10
+        assert "2.0% of the histogram is at θ≥140.0" in a["notes"][-1]
+
+    def test_threshold_is_a_parameter(self):
+        assert self._angle_type(0.005, res_bend_fraction=0.001)["funct"] == 10
+        assert self._angle_type(0.02, res_bend_fraction=0.05)["funct"] == 1
+
+    def test_not_in_a_dihedral_stays_type_1(self):
+        main = gaussian_hist(self._BINS, loc=150.0, scale=5.0)
+        d = _minimal_bonded_dict(
+            ang_bins=self._BINS, ang_hist=main, ang_tgts=[["B1", "B2", "B3"]]
+        )
+        terms = _estimate_bonded_from_dict(
+            d, ang_tgts=[["B1", "B2", "B3"]], T=T, as_terms=True
+        )
+        assert terms[0]["funct"] == 1

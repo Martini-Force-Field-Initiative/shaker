@@ -48,10 +48,12 @@ def bonded_estimator(
     angle_cap=250.0,
     improper_cap=250.0,
     res_bend_angle=140.0,
+    res_bend_fraction=0.01,
     start=0,
     stop=None,
     stride=1,
     use_indices=False,
+    as_terms=False,
 ):
     """
     Measure bonded distributions from a mapped reference trajectory and estimate
@@ -106,10 +108,14 @@ def bonded_estimator(
         original value is written as a comment. Default is 250.
     res_bend_angle : float, optional
         Angle threshold in degrees. A restricted bending potential (type 10)
-        is used if any positive histogram value occurs at or above this angle,
-        but only if the angle (i,j,k) is a sub-sequence of a proper or improper
-        dihedral target (matching i-j-k or j-k-l).
-        Default is 140.
+        is used if at least `res_bend_fraction` of the angle's distribution
+        lies at or above this angle, but only if the angle (i,j,k) is a
+        sub-sequence of a proper or improper dihedral target (matching i-j-k
+        or j-k-l). Default is 140.
+    res_bend_fraction : float, optional
+        Fraction of the angle's distribution at or above `res_bend_angle`
+        needed for type 10. Default is 0.01 (1 % of the frames), so a few
+        stray frames don't switch the type.
     start : int, optional
         First frame to analyze. Default is 0.
     stop : int or None, optional
@@ -119,13 +125,35 @@ def bonded_estimator(
     use_indices : bool, optional
         If True, write bead indices instead of bead names in the output.
         Bead names are kept as comments. Default is False.
+    as_terms : bool, optional
+        If True, return one record per term instead of text. Default False.
 
     Returns
     -------
-    str
+    str or list of dict
         GROMACS-formatted topology text containing `[ bonds ]`,
         `[ constraints ]`, `[ angles ]`, and `[ dihedrals ]` sections,
         depending on which targets were provided.
+
+        With `as_terms=True`, a list of dicts in the same order as the text,
+        one per term, with keys:
+
+        - ``kind``: "bond", "constraint", "angle", "proper" or "improper";
+        - ``beads``: bead names;
+        - ``funct``: GROMACS function type (1, 10, 9 or 2);
+        - ``ref``: reference value written (nm for bonds/constraints, degrees
+          otherwise); ``ref_estimated``: the value before any adjustment
+          (angles near 180° in a dihedral are written at 150°);
+        - ``k``: force constant written: kJ mol⁻¹ nm⁻² for bonds, kJ mol⁻¹ rad⁻²
+          for harmonic angles (type 1) and impropers (type 2), kJ mol⁻¹ for
+          restricted-bending angles (type 10, which get the harmonic estimate
+          increased by 10 % or 32 %); None for constraints;
+        - ``k_estimated``: the Boltzmann-inversion estimate (harmonic units)
+          before capping or the type-10 increase;
+        - ``capped_from``: ``k_estimated`` if the cap was applied, else None;
+        - ``notes``: the explanatory comments written in the text;
+        - ``fourier`` (proper dihedrals only): list of {"phase", "k", "mult"};
+          ``ref``, ``k`` and ``k_estimated`` are None.
     """
 
     dist_tgts = [] if dist_tgts is None else dist_tgts
@@ -169,8 +197,10 @@ def bonded_estimator(
         angle_cap=angle_cap,
         improper_cap=improper_cap,
         res_bend_angle=res_bend_angle,
+        res_bend_fraction=res_bend_fraction,
         bead_index=bead_index,
         use_indices=use_indices,
+        as_terms=as_terms,
     )
 
 
@@ -190,12 +220,14 @@ def _estimate_bonded_from_dict(
     angle_cap=250.0,
     improper_cap=250.0,
     res_bend_angle=140.0,
+    res_bend_fraction=0.01,
     bead_index=None,
     use_indices=False,
+    as_terms=False,
 ):
     """
     Estimate initial bonded parameters from measured distributions and return
-    GROMACS topology-formatted text.
+    GROMACS topology-formatted text (or the term records, with `as_terms`).
 
     Parameters
     ----------
@@ -242,22 +274,28 @@ def _estimate_bonded_from_dict(
         If the estimated force constant exceeds this value, it is capped and the
         original value is written as a comment. Default is 250.
     res_bend_angle : float, optional
-        Angle threshold in degrees above which a restricted bending potential
-        (type 10) is used, but only if the angle (i,j,k) is a sub-sequence of
-        a proper or improper dihedral target (matching i-j-k or j-k-l).
-        Default is 140.
+        Angle threshold in degrees. A restricted bending potential (type 10)
+        is used if at least `res_bend_fraction` of the distribution lies at or
+        above it, but only if the angle (i,j,k) is a sub-sequence of a proper
+        or improper dihedral target (matching i-j-k or j-k-l). Default is 140.
+    res_bend_fraction : float, optional
+        See `res_bend_angle`. Default is 0.01.
     bead_index : dict, optional
         Mapping from bead name to bead index. Required only if `use_indices=True`.
     use_indices : bool, optional
         If True, write bead indices instead of bead names in the output.
         Bead names are kept as comments.
+    as_terms : bool, optional
+        If True, return the term records instead of text (see
+        `bonded_estimator`). Default False.
 
     Returns
     -------
-    str
+    str or list of dict
         GROMACS-formatted topology text containing `[ bonds ]`,
         `[ constraints ]`, `[ angles ]`, and `[ dihedrals ]` sections,
-        depending on which targets were provided.
+        depending on which targets were provided; with `as_terms`, the
+        term records.
     """
 
     dist_tgts = [list(t) for t in (dist_tgts or [])]
@@ -265,30 +303,8 @@ def _estimate_bonded_from_dict(
     harm_dihed_tgts = [list(t) for t in (harm_dihed_tgts or [])]
     imp_dihed_tgts = [list(t) for t in (imp_dihed_tgts or [])]
 
-    if use_indices and bead_index is None:
+    if use_indices and bead_index is None and not as_terms:
         raise ValueError("bead_index must be provided when use_indices=True")
-
-    def _lookup(name):
-        if name not in bead_index:
-            raise ValueError(f"Bead name '{name}' not found in bead_index")
-        return bead_index[name]
-
-    def _fmt_bond(a, b):
-        if use_indices:
-            return f"{_lookup(a):4d} {_lookup(b):4d}", f"{a}-{b}"
-        return f"{a:>6} {b:>6}", None
-
-    def _fmt_angle(a, b, c):
-        if use_indices:
-            return f"{_lookup(a):4d} {_lookup(b):4d} {_lookup(c):4d}", f"{a}-{b}-{c}"
-        return f"{a:>6} {b:>6} {c:>6}", None
-
-    def _fmt_dihedral(a, b, c, d):
-        if use_indices:
-            return (
-                f"{_lookup(a):4d} {_lookup(b):4d} {_lookup(c):4d} {_lookup(d):4d}"
-            ), f"{a}-{b}-{c}-{d}"
-        return f"{a:>6} {b:>6} {c:>6} {d:>6}", None
 
     def _get_hist(term_type, tgt):
         targets = [list(t) for t in AA_bonded[term_type]["targets"]]
@@ -298,15 +314,6 @@ def _estimate_bonded_from_dict(
             )
         idx = targets.index(tgt)
         return AA_bonded[term_type]["bins"], AA_bonded[term_type]["hist"][idx]
-
-    def _build_comment(line, *parts):
-        comments = [p for p in parts if p]
-        if comments:
-            line += " ; " + ", ".join(comments)
-        return line
-
-    def _header(key):
-        return _SECTION_HEADERS[key][0 if use_indices else 1]
 
     all_dihed_tgts = harm_dihed_tgts + imp_dihed_tgts
 
@@ -322,77 +329,72 @@ def _estimate_bonded_from_dict(
                     return True
         return False
 
-    bond_lines = []
-    constraint_lines = []
-    angle_lines = []
-    harm_dihed_lines = []
-    imp_dihed_lines = []
-
+    terms = []
     for tgt in dist_tgts:
         bins, hist = _get_hist("distances", tgt)
         r0, k = _estimate_bond_params_from_hist(bins, hist, T=T, units=dist_units)
-        ij, comment = _fmt_bond(tgt[0], tgt[1])
-
         if k > constraint_threshold:
-            line = _build_comment(
-                f"{ij}   1   {r0:8.3f}",
-                comment,
-                f"turned into constraint because k={k:.1f}",
+            terms.append(
+                _term(
+                    "constraint",
+                    tgt,
+                    1,
+                    r0,
+                    None,
+                    k,
+                    notes=[f"turned into constraint because k={k:.1f}"],
+                )
             )
-            constraint_lines.append(line)
         else:
-            line = _build_comment(f"{ij}   1   {r0:8.3f}   {k:10.1f}", comment)
-            bond_lines.append(line)
+            terms.append(_term("bond", tgt, 1, r0, k, k))
 
     for tgt in ang_tgts:
         bins, hist = _get_hist("angles", tgt)
         theta0, ktheta = _estimate_angle_params_from_hist(
             bins, hist, T=T, units=ang_units
         )
-        ijk, comment = _fmt_angle(tgt[0], tgt[1], tgt[2])
-
         angle_bins_deg = np.rad2deg(bins) if ang_units == "rad" else bins
-        has_high_angle_population = np.any(
-            (angle_bins_deg >= res_bend_angle) & (hist > 0)
-        )
-        use_res_bend = has_high_angle_population and _angle_in_dihedral(tgt)
-        angle_type = "10" if use_res_bend else " 1"
+        w = np.nan_to_num(np.asarray(hist, float))
+        high_fraction = w[angle_bins_deg >= res_bend_angle].sum() / w.sum()
+        use_res_bend = high_fraction >= res_bend_fraction and _angle_in_dihedral(tgt)
 
         # defaults for non-res-bend angles
-        k_write = min(ktheta, angle_cap)
-        cap_comment = f"capped from k={ktheta:.1f}" if ktheta > angle_cap else None
-        res_bend_comment = None
-        near_180_comment = None
-
+        factor = 1.0
+        notes = []
+        ref = theta0
         if use_res_bend:
-            k_write = min(ktheta * 1.1, angle_cap)
-            cap_comment = (
-                f"capped from k={ktheta:.1f}" if ktheta * 1.1 > angle_cap else None
-            )
-            res_bend_comment = f"angle type set to 10 since histogram has population at θ≥{res_bend_angle:.1f} and part of a dihedral, k increased by 10%"
+            factor = 1.1
+            extra = ""
             if theta0 > 150.0:
-                k_write = min(ktheta * 1.1 * 1.2, angle_cap)
-                cap_comment = (
-                    f"capped from k={ktheta:.1f}"
-                    if ktheta * 1.1 * 1.2 > angle_cap
-                    else None
+                factor = 1.1 * 1.2
+                extra = "+20%"
+                ref = 150.0
+            notes.append(
+                f"angle type set to 10 since {high_fraction:.1%} of the histogram is at θ≥{res_bend_angle:.1f} and part of a dihedral, k increased by 10%{extra}"
+            )
+            if ref != theta0:
+                notes.append(
+                    f"WARNING: ref angle capped from {theta0:.2f} to 150.00 — angle too close to 180, consider picking a different dihedral"
                 )
-                res_bend_comment = f"angle type set to 10 since histogram has population at θ≥{res_bend_angle:.1f} and part of a dihedral, k increased by 10%+20%"
-                near_180_comment = f"WARNING: ref angle capped from {theta0:.2f} to 150.00 — angle too close to 180, consider picking a different dihedral"
-                theta0 = 150.0
-
-        line = _build_comment(
-            f"{ijk}   {angle_type}   {theta0:8.2f}   {k_write:10.1f}",
-            cap_comment,
-            res_bend_comment,
-            near_180_comment,
-            comment,
+        capped = ktheta * factor > angle_cap
+        if capped:
+            notes.insert(0, f"capped from k={ktheta:.1f}")
+        terms.append(
+            _term(
+                "angle",
+                tgt,
+                10 if use_res_bend else 1,
+                ref,
+                min(ktheta * factor, angle_cap),
+                ktheta,
+                capped_from=ktheta if capped else None,
+                ref_estimated=theta0,
+                notes=notes,
+            )
         )
-        angle_lines.append(line)
 
     for tgt in harm_dihed_tgts:
         bins, hist = _get_hist("dihedrals", tgt)
-        ijkl, comment = _fmt_dihedral(tgt[0], tgt[1], tgt[2], tgt[3])
         model = fit_dihedral_workflow(
             bins,
             hist,
@@ -401,9 +403,8 @@ def _estimate_bonded_from_dict(
             transparent=transparent,
             show=show,
         )
-
-        harm_dihed_lines.append(f"; {comment or '-'.join(tgt)}")
-        for i, term in enumerate(model["report"]):
+        fourier = []
+        for term in model["report"]:
             tokens = term.split()
             if len(tokens) < 3:
                 raise ValueError(
@@ -415,47 +416,142 @@ def _estimate_bonded_from_dict(
                 raise ValueError(
                     f"Could not parse dihedral report term for {tgt}: {term!r}"
                 ) from e
-            line = f"{ijkl}   9   {phase:8.2f}   {k:10.4f}   {mult}"
-            if i == 0:
-                line = _build_comment(line, comment)
-            harm_dihed_lines.append(line)
-        harm_dihed_lines.append("")
+            fourier.append({"phase": phase, "k": k, "mult": mult})
+        rec = _term("proper", tgt, 9, None, None, None)
+        rec["fourier"] = fourier
+        terms.append(rec)
 
     for tgt in imp_dihed_tgts:
         bins, hist = _get_hist("dihedrals", tgt)
-        ijkl, comment = _fmt_dihedral(tgt[0], tgt[1], tgt[2], tgt[3])
         theta0, ktheta = _estimate_improper_params_from_hist(
             bins, hist, T=T, units="deg"
         )
-
-        k_write = min(ktheta, improper_cap)
-        cap_comment = f"capped from k={ktheta:.4f}" if ktheta > improper_cap else None
-        line = _build_comment(
-            f"{ijkl}   2   {theta0:8.2f}   {k_write:10.4f}", cap_comment, comment
+        capped = ktheta > improper_cap
+        terms.append(
+            _term(
+                "improper",
+                tgt,
+                2,
+                theta0,
+                min(ktheta, improper_cap),
+                ktheta,
+                capped_from=ktheta if capped else None,
+                notes=[f"capped from k={ktheta:.4f}"] if capped else [],
+            )
         )
-        imp_dihed_lines.append(line)
+
+    if as_terms:
+        return terms
+    return _format_terms(terms, bead_index, use_indices)
+
+
+def _term(
+    kind,
+    beads,
+    funct,
+    ref,
+    k,
+    k_estimated,
+    capped_from=None,
+    ref_estimated=None,
+    notes=(),
+):
+    """One estimated term record (see `bonded_estimator(as_terms=True)`).
+    `ref_estimated` defaults to `ref` (only angles moved to 150° differ)."""
+
+    def num(x):
+        return None if x is None else float(x)
+
+    if ref_estimated is None:
+        ref_estimated = ref
+    return {
+        "kind": kind,
+        "beads": list(beads),
+        "funct": funct,
+        "ref": num(ref),
+        "ref_estimated": num(ref_estimated),
+        "k": num(k),
+        "k_estimated": num(k_estimated),
+        "capped_from": num(capped_from),
+        "notes": list(notes),
+    }
+
+
+def _format_terms(terms, bead_index=None, use_indices=False):
+    """GROMACS topology text from term records; the text `bonded_estimator` returns."""
+
+    def _lookup(name):
+        if name not in bead_index:
+            raise ValueError(f"Bead name '{name}' not found in bead_index")
+        return bead_index[name]
+
+    def _atoms(beads):
+        if use_indices:
+            return " ".join(f"{_lookup(b):4d}" for b in beads), "-".join(beads)
+        return " ".join(f"{b:>6}" for b in beads), None
+
+    def _build_comment(line, *parts):
+        comments = [p for p in parts if p]
+        if comments:
+            line += " ; " + ", ".join(comments)
+        return line
+
+    def _header(key):
+        return _SECTION_HEADERS[key][0 if use_indices else 1]
+
+    sections = {k: [] for k in ("bond", "constraint", "angle", "proper", "improper")}
+    for t in terms:
+        ids, comment = _atoms(t["beads"])
+        kind = t["kind"]
+        if kind == "bond":
+            line = _build_comment(
+                f"{ids}   1   {t['ref']:8.3f}   {t['k']:10.1f}", comment
+            )
+        elif kind == "constraint":
+            line = _build_comment(f"{ids}   1   {t['ref']:8.3f}", comment, *t["notes"])
+        elif kind == "angle":
+            funct = "10" if t["funct"] == 10 else " 1"
+            line = _build_comment(
+                f"{ids}   {funct}   {t['ref']:8.2f}   {t['k']:10.1f}",
+                *t["notes"],
+                comment,
+            )
+        elif kind == "proper":
+            sections[kind].append(f"; {comment or '-'.join(t['beads'])}")
+            for i, f in enumerate(t["fourier"]):
+                line = f"{ids}   9   {f['phase']:8.2f}   {f['k']:10.4f}   {f['mult']}"
+                if i == 0:
+                    line = _build_comment(line, comment)
+                sections[kind].append(line)
+            sections[kind].append("")
+            continue
+        elif kind == "improper":
+            line = _build_comment(
+                f"{ids}   2   {t['ref']:8.2f}   {t['k']:10.4f}", *t["notes"], comment
+            )
+        else:
+            raise ValueError(f"Unknown term kind {kind!r}")
+        sections[kind].append(line)
 
     lines = []
-    if bond_lines:
-        lines += ["[ bonds ]", _header("bonds")] + bond_lines + [""]
-
-    if constraint_lines:
-        lines += ["[ constraints ]", _header("constraints")] + constraint_lines + [""]
-
-    if angle_lines:
-        lines += ["[ angles ]", _header("angles")] + angle_lines + [""]
-
-    if harm_dihed_lines or imp_dihed_lines:
+    if sections["bond"]:
+        lines += ["[ bonds ]", _header("bonds")] + sections["bond"] + [""]
+    if sections["constraint"]:
+        lines += (
+            ["[ constraints ]", _header("constraints")] + sections["constraint"] + [""]
+        )
+    if sections["angle"]:
+        lines += ["[ angles ]", _header("angles")] + sections["angle"] + [""]
+    if sections["proper"] or sections["improper"]:
         lines.append("[ dihedrals ]")
-        if harm_dihed_lines:
-            lines += [_header("proper_dihedrals")] + harm_dihed_lines
-        if imp_dihed_lines:
+        if sections["proper"]:
+            lines += [_header("proper_dihedrals")] + sections["proper"]
+        if sections["improper"]:
             lines += (
                 ["; improper dihedrals", _header("improper_dihedrals")]
-                + imp_dihed_lines
+                + sections["improper"]
                 + [""]
             )
-
     return "\n".join(lines)
 
 

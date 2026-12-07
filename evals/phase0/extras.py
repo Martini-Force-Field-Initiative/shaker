@@ -15,6 +15,7 @@ import numpy as np
 
 # Review thresholds not present in Shaker (plans/rule-classification.md, Q-answers).
 TYPE10_ANGLE = 140.0  # R16, Q1/Q4
+TYPE10_FRACTION = 0.01  # R16, Q4 (M18)
 OBVIOUS_SD = 15.0  # S07
 STIFF_ANGLE_SD, STIFF_DIHEDRAL_SD = 25.0, 40.0  # S08, Q12
 SHARP_DIHEDRAL_SD, FLAT_DIHEDRAL_SD = 40.0, 60.0  # R24, Q9
@@ -103,9 +104,10 @@ def support(bins, hist):
 
 
 def reaches_140(bins, hist):
-    """Same test as the estimator's type-10 rule: any population at >= 140 deg."""
+    """Same test as the estimator's type-10 rule (M18): at least 1 % of the distribution at >= 140 deg.
+    (Was "any population" until 2026-12-07; the frozen fixtures give the same answer under both rules.)"""
     x, h = np.asarray(bins, float), np.nan_to_num(np.asarray(hist, float))
-    return bool(np.any((x >= TYPE10_ANGLE) & (h > 0)))
+    return bool(h[x >= TYPE10_ANGLE].sum() / h.sum() >= TYPE10_FRACTION)
 
 
 def extra_tags(cat, sd):

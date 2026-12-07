@@ -115,7 +115,7 @@ one `runSim` and its analysis.
    must each be present as an angle term, **or** be replaced by a bond/constraint between the angle's
    outer beads (i-k or j-l), which closes a triangle. No other substitute counts. A dihedral needing
    a near-linear angle gets type 10 on that angle (the estimator does this for any angle in a listed
-   dihedral whose AA distribution has population at ≥ 140°), or a different quadruplet.
+   dihedral with at least 1 % of its AA distribution at ≥ 140°), or a different quadruplet.
 6. Flat torsions never get a proper dihedral. Multimodal terms follow the order in `martini_rules.md`
    ("Multimodal distributions").
 

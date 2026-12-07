@@ -53,7 +53,7 @@ review answers at the end.
 |---|---|---|---|---|---|
 | R14 | Type 1 harmonic for θ0 up to ~140° | rules | C | default function type | |
 | R15 | Near-linear angle on its own: type 1 up to the cap is fine; prefer it over a 1-3 bond | rules | T + J | tag `near_linear`; J chooses angle vs bond, with the preference stated in the prompt | |
-| R16 | Angle inside a (proper or improper) dihedral that can approach 180° gets type 10, or pick another quadruplet | rules, skill 3 | C + I | C: estimator sets type 10 when the AA distribution has any population at ≥ 140° and the angle is in a listed dihedral (current code). I: reject any dihedral whose angle is type 1 with AA population ≥ 140° | Q1, Q4: 140° with any population |
+| R16 | Angle inside a (proper or improper) dihedral that can approach 180° gets type 10, or pick another quadruplet | rules, skill 3 | C + I | C: estimator sets type 10 when at least 1 % of the AA distribution is at ≥ 140° and the angle is in a listed dihedral (current code). I: reject any dihedral whose angle is type 1 with at least 1 % of its AA population at ≥ 140° | Q1, Q4: 140°, at least 1 % of the population (changed from "any population" 2026-12-07, roadmap M18) |
 | R17 | Cap k_θ at 250 kJ mol⁻¹ rad⁻² | rules | C + I | estimator caps; policy also caps after `scale_k` and rejects > 250 from any source | Holds even where AA data or a reference wants more (M5, Q3) |
 | R18 | No angle inside a constraint triangle | rules | I | reject angle i-j-k if i-j, j-k, i-k are all constraints; bond or mixed triangles allowed | Q8 |
 | R19 | 1-3 bond/constraint for a close non-neighbour pair only if it closes a ring triangle, or no angle can hold it (angle added and pair still ✗/`mean-off` next run, or angle k capped) | rules, skill 5 | I | precondition from journal: ring triangle from S1 survey, or earlier angle on that pair with ✗/`mean-off` result or `capped_from` set | |
@@ -130,10 +130,10 @@ review answers at the end.
 
 | q | topic | answer |
 |---|---|---|
-| Q1 | near-linear thresholds | 140° (any population) whenever a dihedral runs through the angle; 150°/170° only for the standalone `near_linear` tag |
+| Q1 | near-linear thresholds | 140° (at least 1 % of the population, M18) whenever a dihedral runs through the angle; 150°/170° only for the standalone `near_linear` tag |
 | Q2 | constraints vs "prefer bonds" | k > 25 000 is the only test; the "prefer bonds" line is reworded |
 | Q3 | "data wins" vs invariants | invariants are hard; AA data only overrides tag/judgement guidance, with a report note |
-| Q4 | type-10 population | keep "any population at ≥ 140°" |
+| Q4 | type-10 population | at least 1 % of the AA population at ≥ 140° (changed 2026-12-07, roadmap M18; was "any population") |
 | Q5 | logical group | same bead or beads within one bond, or one kind of fix applied together. Guidance to the model (R06 is J), not a hard check |
 | Q6 | same DOF | two angles share a DOF when they share the vertex and one outer bead and their other outer beads are bonded; a skip-bead angle shares a DOF with the chain angles whose beads it spans |
 | Q7 | obtuse constraint triangle | > 150°, tag only |
