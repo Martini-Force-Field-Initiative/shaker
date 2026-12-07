@@ -154,8 +154,10 @@ def decide(
     reasoning_effort=None,
     timeout=600,
     allow_cloud=False,
+    prior=None,
 ):
-    """Returns a record: output (or None), valid, attempts, errors per attempt, latency, tokens, truncation flag."""
+    """Returns a record: output (or None), valid, attempts, errors per attempt, latency, tokens, truncation flag.
+    `prior`: earlier turns appended after the user prompt (e.g. the first answer and a policy re-ask)."""
     if not _consent_ok(model, api_base, allow_cloud):
         raise PermissionError(
             f"{model} is not a local model; cloud use needs explicit consent (Phase 4)"
@@ -163,6 +165,7 @@ def decide(
     messages = [
         {"role": "system", "content": system},
         {"role": "user", "content": user},
+        *(prior or []),
     ]
     kw = {"model": model, "num_ctx": num_ctx, "timeout": timeout}
     if api_base:

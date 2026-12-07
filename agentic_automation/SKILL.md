@@ -102,8 +102,9 @@ one `runSim` and its analysis.
    Anything the CG run already reproduces from bonds and non-bonded interactions needs no term.
 3. **Iteration 2: the first angles.** Add the obvious angles among those the CG run misses: stiff
    (sd ≲ 15°), unimodal, along connected beads. A near-linear one is fine if no dihedral is planned
-   through it. When two angles fix the same geometry, take the one further from 180°. A close
-   non-neighbour pair that the bonds-only run distorts gets the angle spanning it. Still no dihedrals.
+   through it. When two angles fix the same geometry, take the one further from 180° if either is
+   near-linear; otherwise take the stiffer one (smaller sd). A close non-neighbour pair that the
+   bonds-only run distorts gets the angle spanning it. Still no dihedrals.
 4. **Iteration 3 onward: more complex angles and dihedrals**, only where the CG run shows they're
    needed. Candidates are terms the bonded report marks ✗/⚠ or `mean-off` while they are reasonably
    stiff in AA. Add one logical group at a time. This is also where **terms off the bonded frame**

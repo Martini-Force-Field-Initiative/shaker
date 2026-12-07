@@ -20,7 +20,12 @@ M7). Last updated 2026-12-04.
 | M9 | **No minimum-user-hardware target for now.** Any model that runs on this machine (1× H200, 141 GB) is in scope. | Section 9 drops the "typical user" rationale; candidates are judged only on Phase 0 results here. |
 | M10 | **Final stability replicates: 3 during development/testing, 1 in production.** | Two run profiles (6b): `dev` (3 replicates) and `production` (1). The report states the profile and that a single run doesn't prove stability. |
 | M11 | **The user may force bonded work on a mapping beyond 10 %.** | G1 is a stop with an override (`force_mapping=True`), recorded in the report and the outcome caveats. Skill already says so. |
-| M12 | **Models kept for all further tests (2026-12-05): qwen4:35b-a3b-bf16, gpt-oss:120b, claude-opus-5-5.** Final choice after a full parameterisation. | Phases 3–5 run all three (json mode). Qwen4 runs on the user Ollama 0.40.21 server (`127.0.0.1:11435`); Opus through headless Claude Code on the subscription (`claude-code/claude-opus-5-5`, `--allow-cloud`). Phase 0 ranking is not the decision. |
+| M12 | **Models kept for all further tests (2026-12-05): qwen4:35b-a3b-bf16, gpt-oss:120b, claude-opus-5-5.** Final choice after a full parameterisation. | Phases 3–5 run all three (json mode). Qwen4 runs on the user Ollama 0.40.21 server (`127.0.0.1:11435`) with `num_ctx` 32768 (2026-12-07: at 16384 its reasoning sometimes ran past the context and gave empty first answers; same accuracy and GPU memory, ~69 GiB); Opus through headless Claude Code on the subscription (`claude-code/claude-opus-5-5`, `--allow-cloud`). Phase 0 ranking is not the decision. |
+| M13 | **The D2 iteration-2 set is binding; the model may object (2026-12-07).** Objections `{id, code: redundant \| wrong_tag \| other, reason}` are journalled, get evidence from the next run, and must be resolved at D3 (`acted` / `dismissed` / `keep_open`). Acting goes through normal actions and the policy; an objection never overrides an invariant. Open objections never block stopping and are listed in the final report. | Section 6 (decision table, objection flow); Phase 0 D2 prompt and schema, D3 `objection` variant, D4 open-objection scenario (7a). Answers the 7a question on R18 vs binding D2. |
+| M14 | **The pipeline does not start from an existing topology (2026-12-07).** Every run starts from the bonds-only iteration 1; reference itps are used only for comparison (M4). | No itp import in Phase 2. Every term enters through a policy-checked action, so the topology never holds a term that breaks an invariant (e.g. a proper on a `flat` torsion, R24). The Phase 0 D3-TPP snapshot takes its term list from the reference (`TPP_v2`), so its R24 flags on D06/D07 are a fixture artefact (`evals/phase0/README.md` To do). |
+| M15 | **The S07 `obvious` threshold stays at sd ≤ 15° (2026-12-07).** An angle that is unimodal but broader stays out of the iteration-2 set even when the model objects (GPC A03). | No tag or threshold change. If such an angle fails after the iteration-2 run, D3 adds it at iteration 3 (S07, R05). Answers O2. |
+| M16 | **S15 is confirmed (2026-12-07):** iteration 2 also adds the angle spanning a close non-neighbour pair that the bonds-only run distorts, even if the angle is not stiff. | `spans_distorted_close_pair` stays in the iteration-2 set (rule-classification S15). Answers O4. Its conflict with R21 on 1MNA (A03 spans the distorted pair, R21 keeps A02) is part of O3. |
+| M17 | **R21 changed (2026-12-07):** when two angles fix the same geometry, take the one further from 180° only if either is near-linear; otherwise take the stiffer one (smaller AA sd). | SKILL.md step 3, rule-classification R21, Phase 0 `r21_preferred` and D2 prompts updated. Evidence: TPP iteration-2 test (`evals/phase0/results/2026-12-07_o3_r21_tpp_test.md`): the broad angle R21 used to pick (k 9.4) stayed ✗ and didn't fix its close pair; the stiffer one fixed itself and its pair. D2 re-run with the new prompts: 179/180 accepted, every TPP answer includes the new choice. Answers O3. |
 
 ## 1. Summary of recommendations
 
@@ -133,6 +138,14 @@ iterations and is withdrawn; new runs are summarised in 4b):
   prominence 0.1 it reports 6-86 "peaks" for noisy dihedrals (1MNA, GPC, TPP).
   Use a physical-unit kernel or a statistical multimodality test, calibrated
   on labelled terms (S3).
+  The R24 check (2026-12-07, `evals/phase0/results/2026-12-07_r24_flat_check.md`)
+  shows the cost: the overall circular sd tags 8 dihedrals `flat`, but 5 of them
+  have two clear peaks (1MNA D02; TPP D02, D03, D04, D06). `_term_hints` calls all
+  8 `multimodal`, including the 3 that are flat. Smoothing in degrees (15°) with
+  prominence relative to the uniform density separates the two on this set.
+  The plan is to fix the peak detector in Shaker (S3). The check script
+  (`/local/pcardona/shaker_agent_work/flat_check/check_flat.py`) is temporary,
+  and is replaced by Shaker's detector once that exists.
 - The report has no topology: no "parameterized vs emergent", no current
   r0/k/funct. Prev-run changes are status flips only, without uncertainty.
 - Nothing is printed for a single dataset (AA-only survey).
@@ -291,9 +304,18 @@ pre-generated):
 | decision point | input digest | model output (schema) |
 |---|---|---|
 | D1 confirm bonds | survey (S1) + AA stats + default bond set | per-candidate include/exclude + reason |
-| D2 choose angles (iter 2) | tagged angle candidates with AA and CG stats | per-candidate include/exclude |
-| D3 diagnose + fix (iter ≥3) | `compare_bonded` flagged terms, close pairs, SASA, overlap worst pairs, history | list of `{action: add_term \| shift_ref \| scale_k \| set_type10 \| add_1_3_bond \| add_exclusion, target_id, reason}`. Code computes values and policy checks. |
-| D4 stop / continue | stop-criteria evaluation (computed), open issues | `continue` with a hypothesis, or `stop` with a per-issue explanation. Code decides the outcome label; the model only writes caveats. |
+| D2 choose angles (iter 2) | tagged angle candidates with AA and CG stats | per-candidate include/exclude (the iteration-2 set is binding, M13), optional objections `{id, code, reason}` |
+| D3 diagnose + fix (iter ≥3) | `compare_bonded` flagged terms, close pairs, SASA, overlap worst pairs, history, open objections with evidence | list of `{action: add_term \| shift_ref \| scale_k \| set_type10 \| add_1_3_bond \| add_exclusion \| remove_term, target_id, reason}`. Code computes values and policy checks. One resolution per open objection: `acted` (a policy-passing action on that term) / `dismissed` / `keep_open`. |
+| D4 stop / continue | stop-criteria evaluation (computed), open issues, open-objection count | `continue` with a hypothesis, or `stop` with a per-issue explanation. Code decides the outcome label; the model only writes caveats. Open objections never block stopping. |
+
+**Objection flow (M13).** The orchestrator writes each D2 objection to `journal.jsonl` and to
+`state.json` (`open_objections`), so the topology still follows the rules. After the next run, code
+attaches evidence to each open objection: the term's CG vs AA comparison (OC, mean offset), capped k,
+reproduced or C3 status, the dihedrals running through it, and the actions the policy allows on it. D3
+resolves every open objection. `acted` needs a policy-passing action on that term in the same answer, so
+an objection never overrides an invariant (e.g. removing an angle a dihedral needs, R22). Resolutions are
+journalled; `keep_open` objections reappear at the next D3. The final report lists all objections and
+how each was resolved.
 
 Each digest stays at about 2–6k tokens. The conversation is rebuilt from
 `state.json` each decision, so there is no long-history dependency and
@@ -385,8 +407,8 @@ cannot separate the two best models; harder scenarios (hold-out molecules, Phase
 Added 2026-12-05: **qwen4:35b-a3b-bf16** (user Ollama 0.40.21 server) 194/200, median 7 s, D3 37 s; tied with
 the top two, faster on easy decisions. **claude-opus-5-5** (headless Claude Code on the subscription) 184/200,
 median 7 s; all 16 failures are one item: it drops the TPP angle A02 in the bond + two-constraint triangle as
-redundant, overriding the code tag (R18 allows it). Open question: extend R18, or make the D2 set binding in
-the prompt.
+redundant, overriding the code tag (R18 allows it). Answered by M13 (2026-12-07): the D2 set is binding
+in the prompt, and the model may attach objections that later steps resolve.
 Decision 2026-12-05 (M12): keep qwen4:35b-a3b-bf16, gpt-oss:120b and claude-opus-5-5 for all further tests; choose
 after a full parameterisation. (Measured GPU memory at `num_ctx` 16384: gpt-oss 61 GiB, Qwen4 bf16 69 GiB.)
 
@@ -493,9 +515,13 @@ must come from prompts and policy code regardless of model.
 
 ## 10. Open questions for the maintainers
 
-All earlier questions are answered: M1–M5 (2026-12-03) and M6–M11
-(2026-12-04). None open. New questions will be added here as phases raise
-them.
+Answered: M1–M5 (2026-12-03), M6–M11 (2026-12-04), M12 (2026-12-05), M13–M17 (2026-12-07; O2 → M15, O3 → M17, O4 → M16).
+
+Open (raised by Phase 0, 2026-12-07):
+
+| # | question | where it came from |
+|---|---|---|
+| O1 | **R24 for multimodal torsions.** Judge a torsion by the sd of each peak instead of the overall circular sd, so that a two-peak torsion is not tagged `flat`? Plan: first give Shaker a better peak detector (S3), then base the tag on it. The `sharp` / `borderline` / `flat` tags would change the same way. | `evals/phase0/results/2026-12-07_r24_flat_check.md`: 5 of 8 `flat` tags are two-peak torsions; TPP D06 (minima at about ±120°) confirmed from the histogram. |
 
 ## Sources
 

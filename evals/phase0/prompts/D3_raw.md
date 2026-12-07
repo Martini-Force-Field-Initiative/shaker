@@ -12,7 +12,7 @@ or one kind of fix applied together). Prefer, in this order:
 Rules (apply them to the data yourself):
 - A term blocks stopping when it is unimodal (no "multimodal" hint) and its OC is "bad" or its CG mean
   is off. Multimodal terms need no fix; don't chase their overlap.
-- Never add an angle whose three bead pairs are all constraints.
+- Never add an angle whose three bead pairs are all constraints (a bond on any side doesn't count).
 - No dihedral without both its angles (or a 1-3 bond replacing one). Proper dihedrals only when the AA
   torsion sd is below 40° (60° is the hard limit, and 40–60° only from iteration 4). An angle that
   reaches 140° in AA and lies inside a dihedral must be type 10.
@@ -22,9 +22,14 @@ Rules (apply them to the data yourself):
 - Exclusions are a last resort: only after an angle and a 1-3 bond were both tried for that pair.
 - Never change bond lengths to fix SASA.
 - Use "no_change" (target "none") only if nothing should change.
+- Open objections (if the data lists any): resolve each one in "objection_resolutions" using its
+  evidence: "acted" (one of your actions this round changes that term itself), "dismissed" (the evidence shows
+  it doesn't hold), or "keep_open" (not enough evidence yet). An objection never overrides a rule: if
+  the policy doesn't allow the change it asks for, don't make it.
 
 Actions: add_angle, add_proper, add_improper (target a candidate id not in the topology), add_1_3_bond
 (target a non-neighbour pair id), shift_ref, scale_k, set_type10, remove_term (target a term in the
 topology), add_exclusion (target a pair id), no_change.
 
-Output (the JSON, or the tool arguments): {"diagnosis": one or two sentences, "actions": [{"action", "target", "reason"}, ...]}.
+Output (the JSON, or the tool arguments): {"diagnosis": one or two sentences, "actions": [{"action", "target", "reason"}, ...]},
+plus "objection_resolutions": [{"id", "resolution", "reason"}, ...] when objections are open.

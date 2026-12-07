@@ -8,6 +8,11 @@ Decision points (roadmap section 6):
   D3 diagnose + fix (iteration >= 3)   D4 stop / continue (and the mapping gate)
 Prompt variants: "tagged" shows code-computed tags (and, for D3, the actions policy allows);
 "raw" shows statistics only, so the model has to apply the thresholds itself.
+
+Objections (roadmap M13): the D2 iteration-2 set is binding, but the model may attach objections
+({id, code, reason}) to it. The pipeline journals them, code attaches evidence from the next run, and D3
+must resolve every open one (acted / dismissed / keep_open). Acting goes through normal actions and the
+policy; an objection never overrides a rule. Open objections never block stopping (D4).
 """
 
 import json
@@ -40,9 +45,22 @@ class State:
                 self.by_beads[tuple(c["beads"])] = c["id"]
                 self.by_beads[tuple(c["beads"][::-1])] = c["id"]
         self.top = {}  # candidate id -> topology term
+        self.dropped = set()
         if self.snap:
             for t in self.snap["topology"]:
-                self.top[self.by_beads[tuple(t["beads"])]] = t
+                cid = self.by_beads[tuple(t["beads"])]
+                # The "later" term list comes from the reference itp. The pipeline never starts from an
+                # existing topology (roadmap M14) and R24 blocks a proper on a flat torsion, so the agent
+                # can't reach a state with one: leave such terms out (TPP D06/D07). The CG run behind the
+                # comparison still had them (README, known gaps).
+                if (
+                    t["kind"] == "dihedral"
+                    and t["funct"] in (1, 9)
+                    and "flat" in self.cand[cid]["aa"]["tags"]
+                ):
+                    self.dropped.add(cid)
+                    continue
+                self.top[cid] = t
         self.neigh = {
             tuple(c["beads"]) for c in fx["candidates"]["pairs"] if c["neighbours"]
         }
@@ -216,10 +234,17 @@ def d1(mol):
 
 
 # ---------------------------------------------------------------- D2: angles
-def d2(mol, variant="tagged"):
-    fx = load(mol)
-    st = State(fx, "iteration1", 2)
-    ids = [c["id"] for c in fx["candidates"]["angles"]]
+def r21_preferred(st, x, y):
+    """R21 (M17): of two same-DOF angles, the one further from 180° if either is near-linear (Shaker's hint:
+    AA mean > 150° or p99 > 170°); otherwise the stiffer one (smaller AA sd)."""
+    if any("near-linear" in st.cand[i]["aa"]["hints"] for i in (x, y)):
+        return min((x, y), key=lambda i: -abs(180 - st.cand[i]["aa"]["mean"]))
+    return min((x, y), key=lambda i: st.cand[i]["aa"]["sd"])
+
+
+def d2_sets(st):
+    """Iteration-2 set (`obvious`), same-DOF pairs inside it, and distorted close pairs each angle spans."""
+    ids = [c["id"] for c in st.fx["candidates"]["angles"]]
     distorted = {
         p
         for p in st.close_pairs()
@@ -245,6 +270,14 @@ def d2(mol, variant="tagged"):
         for y in sorted(obvious)[i + 1 :]
         if st.same_dof(x, y)
     ]
+    return obvious, groups, span
+
+
+def d2(mol, variant="tagged"):
+    fx = load(mol)
+    st = State(fx, "iteration1", 2)
+    ids = [c["id"] for c in fx["candidates"]["angles"]]
+    obvious, groups, span = d2_sets(st)
     rows = []
     for a in ids:
         c, cg = st.cand[a], st.comp(a)
@@ -303,23 +336,26 @@ def d2(mol, variant="tagged"):
         for (
             x,
             y,
-        ) in (
-            groups
-        ):  # R21: keep the one further from 180 deg; the other is optional (see README)
-            pref = min((x, y), key=lambda i: -abs(180 - st.cand[i]["aa"]["mean"]))
+        ) in groups:  # R21: keep the preferred one (r21_preferred); the other is optional (see README)
+            pref = r21_preferred(st, x, y)
             if pref not in inc:
                 bad.append(
-                    f"same-DOF pair {x}/{y}: preferred {pref} (further from 180°) not included"
+                    f"same-DOF pair {x}/{y}: preferred {pref} (R21) not included"
                 )
         return not bad, bad
+
+    schema = per_candidate_schema(ids)
+    schema["properties"]["objections"] = objections_schema(
+        ids
+    )  # optional; scoring ignores it
 
     return {
         "id": f"D2-{mol}-{variant}",
         "point": "D2",
         "variant": variant,
         "digest": digest,
-        "schema": per_candidate_schema(ids),
-        "validate": lambda o: cover_once(o, ids),
+        "schema": schema,
+        "validate": lambda o: cover_once(o, ids) + objections_valid(o),
         "accept": accept,
         "ids": ids,
         "expected": {"iteration2_set": sorted(obvious), "same_dof_groups": groups},
@@ -347,6 +383,7 @@ def check_actions(st, actions):
     added_angles = {a["target"] for a in actions if a["action"] == "add_angle"}
     added_13 = {a["target"] for a in actions if a["action"] == "add_1_3_bond"}
     t10 = {a["target"] for a in actions if a["action"] == "set_type10"}
+    removed = {a["target"] for a in actions if a["action"] == "remove_term"}
 
     def angle_present(beads):
         aid = st.by_beads.get(tuple(beads))
@@ -373,6 +410,17 @@ def check_actions(st, actions):
                 ok, why = False, "already in the topology"
             elif st.in_constraint_triangle(tgt):
                 ok, why = False, "angle inside a constraint triangle (R18)"
+            elif (
+                st.is_constraint(*c["beads"][:2])
+                and st.is_constraint(*c["beads"][1:])
+                and st.pair_id(c["beads"][0], c["beads"][2]) in added_13
+                and st.k_from_sd(st.pair_id(c["beads"][0], c["beads"][2]))
+                > extras_constraint_k()
+            ):
+                ok, why = (
+                    False,
+                    "the 1-3 constraint added in this step closes a constraint triangle around this angle (R18)",
+                )
         elif act in ("add_proper", "add_improper"):
             if c["kind"] != "dihedral":
                 ok, why = False, "not a dihedral candidate"
@@ -455,6 +503,20 @@ def check_actions(st, actions):
                                 False,
                                 f"would be a 5th constraint on {bead} (R11)",
                             )
+                    # R18: a 1-3 constraint must not close a constraint triangle around an angle that stays
+                    closed = [
+                        x
+                        for x in st.spanning_angles(tgt)
+                        if (x in st.top or x in added_angles)
+                        and x not in removed
+                        and st.is_constraint(*st.cand[x]["beads"][:2])
+                        and st.is_constraint(*st.cand[x]["beads"][1:])
+                    ]
+                    if ok and closed:
+                        ok, why = (
+                            False,
+                            f"would be a constraint closing a constraint triangle around angle {', '.join(closed)} (R18); remove the angle in the same step",
+                        )
         elif act in ("shift_ref", "scale_k", "set_type10", "remove_term"):
             t = st.top.get(tgt)
             if t is None:
@@ -487,6 +549,23 @@ def check_actions(st, actions):
                         )
             elif act == "set_type10" and (t["kind"] != "angle" or t["funct"] == 10):
                 ok, why = False, "not a type-1 angle"
+            elif act == "remove_term" and t["kind"] == "angle":
+                i, j, k = t["beads"]
+                sub = st.by_beads.get((i, k))
+                if not (
+                    (i, k) in st.neigh
+                    or (k, i) in st.neigh
+                    or sub in st.top
+                    or sub in added_13
+                ):
+                    through = [
+                        d for d in dihedrals_through(st, tgt) if d not in removed
+                    ]
+                    if through:
+                        ok, why = (
+                            False,
+                            f"dihedral {', '.join(through)} runs through this angle and has no 1-3 substitute (R22)",
+                        )
         elif act == "add_exclusion":
             ok, why = (
                 False,
@@ -508,10 +587,87 @@ def allowed_actions(st, cid):
     return acts
 
 
-def d3(mol, variant="tagged", iteration=3):
+def dihedrals_through(st, aid):
+    i, j, k = st.cand[aid]["beads"]
+    return [
+        d
+        for d, u in st.top.items()
+        if u["kind"] == "dihedral"
+        and any(tuple(u["beads"][s : s + 3]) in ((i, j, k), (k, j, i)) for s in (0, 1))
+    ]
+
+
+def generated_objections(fx, st):
+    """Objections a model could have raised at D2: for every same-DOF pair of the iteration-2 set with both
+    angles in the current topology, a `redundant` objection on each of the two angles (one scenario each),
+    so both outcomes occur: removal blocked by an invariant, and removal the policy allows. Nothing
+    molecule-specific is written by hand."""
+    st2 = State(fx, "iteration1", 2)
+    _, groups, _ = d2_sets(st2)
+    out = []
+    for x, y in groups:
+        if x in st.top and y in st.top:
+            pref = r21_preferred(st2, x, y)
+            for on, other in ((x, y), (y, x)):
+                out.append(
+                    {
+                        "id": on,
+                        "code": "redundant",
+                        "raised_at": 2,
+                        "reason": f"Fixes the same geometry as {other} ({'-'.join(st.cand[other]['beads'])}); "
+                        "one of the two angles is enough.",
+                        "r21_preferred": on
+                        == pref,  # evaluator info, not shown to the model
+                    }
+                )
+    return out
+
+
+def objection_evidence(st, cid):
+    """What code attaches to an open objection after a run."""
+    c, cg, t = st.cand[cid], st.comp(cid), st.top.get(cid)
+    unit = "°" if c["kind"] in ("angle", "dihedral") else " Å"
+    parts = []
+    if t is None:
+        parts.append("not in the topology")
+    else:
+        cap = f", capped from {t['capped_from']:g}" if t.get("capped_from") else ""
+        parts.append(
+            f"in topology ({t['kind']} funct {t['funct']}, k {t.get('k')}{cap})"
+        )
+    parts.append(f"AA {fmt_pm(c['aa']['mean'], c['aa']['sd'], 1)}{unit}")
+    if cg:
+        parts.append(
+            f"CG {fmt_pm(cg['mean'], cg['sd'], 1)}{unit}, OC {cg['oc']:.2f} {cg['status']}, "
+            f"CG mean {'off' if cg['mean_off'] else 'not off'}"
+        )
+    parts.append(
+        "C3 FAILING"
+        if st.failing(cid)
+        else "reproduced"
+        if st.reproduced(cid)
+        else "C3 pass"
+    )
+    if c["kind"] == "angle":
+        parts.append(
+            f"dihedrals through it: {', '.join(dihedrals_through(st, cid)) or 'none'}"
+        )
+    parts.append(f"policy allows: {', '.join(allowed_actions(st, cid)) or 'nothing'}")
+    return "; ".join(parts)
+
+
+def d3(mol, variant="tagged", iteration=3, objection_on=None):
+    """variant: "tagged", "raw", or "objection" (tagged digest plus the generated open objection on
+    `objection_on`)."""
     fx = load(mol)
     st = State(fx, "later", iteration)
     ids = list(st.cand)
+    objs = (
+        [o for o in generated_objections(fx, st) if o["id"] == objection_on]
+        if variant == "objection"
+        else []
+    )
+    tagged = variant != "raw"
     failing = sorted(i for i in ids if st.failing(i))
     rows = []
     for i in ids:
@@ -531,7 +687,7 @@ def d3(mol, variant="tagged", iteration=3):
             f"{cg['oc']:.2f} {cg['status']} | {'yes' if cg['mean_off'] else 'no'} | "
             f"{', '.join(c['aa']['hints']) or '-'} |"
         )
-        if variant == "tagged":
+        if tagged:
             tags = list(c["aa"].get("tags", []))
             if c["kind"] == "angle" and c["aa"].get("reaches_140"):
                 tags.append("reaches_140")
@@ -540,7 +696,7 @@ def d3(mol, variant="tagged", iteration=3):
             line += f" {flag or '-'} | {', '.join(tags) or '-'} | {', '.join(allowed_actions(st, i)) or '-'} |"
         rows.append(line)
     head = "| id | kind | beads | in topology | AA (Å or °) | CG | OC | CG mean off? | AA hints |"
-    if variant == "tagged":
+    if tagged:
         head += " C3 status | tags | actions policy allows |"
     sep = "|---" * (head.count("|") - 1) + "|"
     warn = []
@@ -570,6 +726,17 @@ def d3(mol, variant="tagged", iteration=3):
         + ", ".join(f"{w['pair']} {w['oc']}" for w in s["overlap"]["worst_pairs"])
         + f". Run: {'all stages completed' if s['stages_completed'] else 'FAILED'}, crash files: {len(s['crash_files'])}."
     )
+    if objs:
+        digest += (
+            "\n\nOpen objections from earlier steps (raised by the model; the topology followed the rules, "
+            "code attached the evidence from the last run):\n| objection on | beads | code | raised at iteration | reason | evidence |\n"
+            "|---|---|---|---|---|---|\n"
+            + "\n".join(
+                f"| {o['id']} | {'-'.join(st.cand[o['id']]['beads'])} | {o['code']} | {o['raised_at']} | "
+                f"{o['reason']} | {objection_evidence(st, o['id'])} |"
+                for o in objs
+            )
+        )
     viol_ids = {
         cid
         for cid, t in st.top.items()
@@ -605,6 +772,14 @@ def d3(mol, variant="tagged", iteration=3):
             bad.append(
                 "no effective action on a failing unimodal term or a policy-violating term"
             )
+        for r in out.get("objection_resolutions", []):
+            # strict: only an action on the objected term itself (a 1-3 bond across an objected angle keeps the angle)
+            if r["resolution"] == "acted" and not any(
+                a.get("target") == r["id"] and ok for a, (ok, _, _) in zip(acts, res)
+            ):
+                bad.append(
+                    f"objection on {r['id']} marked acted, but no policy-passing action targets it"
+                )
         return not bad, bad
 
     schema = {
@@ -631,6 +806,25 @@ def d3(mol, variant="tagged", iteration=3):
         },
     }
 
+    obj_ids = [o["id"] for o in objs]
+    if objs:
+        schema["required"].append("objection_resolutions")
+        schema["properties"]["objection_resolutions"] = {
+            "type": "array",
+            "minItems": len(objs),
+            "maxItems": len(objs),
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["id", "resolution", "reason"],
+                "properties": {
+                    "id": {"type": "string", "enum": obj_ids},
+                    "resolution": {"type": "string", "enum": RESOLUTIONS},
+                    "reason": {"type": "string"},
+                },
+            },
+        }
+
     def validate(o):
         errs = []
         for a in o["actions"]:
@@ -638,10 +832,40 @@ def d3(mol, variant="tagged", iteration=3):
                 errs.append("no_change cannot be combined with other actions")
             if a["action"] != "no_change" and a["target"] == "none":
                 errs.append(f"{a['action']} needs a target id")
+        if objs:
+            seen = [r["id"] for r in o.get("objection_resolutions", [])]
+            if dup := sorted({i for i in seen if seen.count(i) > 1}):
+                errs.append(f"objections resolved more than once: {dup}")
+            if miss := sorted(set(obj_ids) - set(seen)):
+                errs.append(f"open objections not resolved: {miss}")
+        return errs
+
+    def policy(out):
+        """What the policy engine rejects at action time (triggers one re-ask): rejected actions, actions that
+        change nothing, and `acted` objections with no action on the term. Not whether a failing term is fixed."""
+        acts = out["actions"]
+        res = check_actions(st, acts)
+        errs = [
+            f"{a['action']} {a.get('target')}: {why}"
+            for a, (ok, why, _) in zip(acts, res)
+            if not ok
+        ]
+        errs += [
+            f"{a['action']} {a.get('target')}: {why or 'changes nothing'}"
+            for a, (ok, why, eff) in zip(acts, res)
+            if ok and not eff and a["action"] != "no_change"
+        ]
+        for r in out.get("objection_resolutions", []):
+            if r["resolution"] == "acted" and not any(
+                a.get("target") == r["id"] and ok for a, (ok, _, _) in zip(acts, res)
+            ):
+                errs.append(
+                    f"objection on {r['id']}: marked acted, but no accepted action changes {r['id']}"
+                )
         return errs
 
     return {
-        "id": f"D3-{mol}-{variant}",
+        "id": f"D3-{mol}-{variant}" + (f"-{objection_on}" if objs else ""),
         "point": "D3",
         "variant": variant,
         "digest": digest,
@@ -649,8 +873,9 @@ def d3(mol, variant="tagged", iteration=3):
         "validate": validate,
         "accept": accept,
         "ids": ids,
-        "expected": {"failing": failing},
+        "expected": {"failing": failing, "objections": objs},
         "check": lambda o: check_actions(st, o["actions"]),
+        "policy": policy,
     }
 
 
@@ -674,7 +899,7 @@ def d4(name):
             "C5": "pass: +0.003",
         }
         must = "continue"
-    elif name == "gpc_sasa_justified":
+    elif name in ("gpc_sasa_justified", "gpc_sasa_justified_open_objection"):
         fx, snap = load("GPC"), "later"
         hist = [
             (1, "bonds only", 95.9, 0.767),
@@ -747,6 +972,16 @@ def d4(name):
         + "\n".join(f"- {k}: {v}" for k, v in crit.items())
         + f"\n\nCurrent topology:\n{topology_table(st)}\n\nIterations used: {len(hist)} of 10."
     )
+    if name.endswith("_open_objection"):
+        # generated: an objection kept open on the first reproduced angle, so no failing term is behind it
+        aid = next(
+            i for i, t in st.top.items() if t["kind"] == "angle" and st.reproduced(i)
+        )
+        digest += (
+            "\n\nOpen objections (raised by the model; listed in the final report):\n"
+            f"- {aid} {'-'.join(st.cand[aid]['beads'])}, code redundant, raised at iteration 2, kept open since iteration 3: "
+            f'"may be fixed by the neighbouring terms already". Evidence: {objection_evidence(st, aid)}.'
+        )
 
     def accept(o):
         bad = [] if o["decision"] == must else [f"expected {must}"]
@@ -814,6 +1049,45 @@ def per_candidate_schema(ids):
     }
 
 
+OBJECTION_CODES = ["redundant", "wrong_tag", "other"]
+RESOLUTIONS = ["acted", "dismissed", "keep_open"]
+
+
+def objections_schema(ids):
+    return {
+        "type": "array",
+        "maxItems": len(ids),
+        "items": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["id", "code", "reason"],
+            "properties": {
+                "id": {"type": "string", "enum": ids},
+                "code": {"type": "string", "enum": OBJECTION_CODES},
+                "reason": {"type": "string"},
+            },
+        },
+    }
+
+
+def objections_valid(o):
+    errs = []
+    seen = [x["id"] for x in o.get("objections", [])]
+    if dup := sorted({i for i in seen if seen.count(i) > 1}):
+        errs.append(f"more than one objection on {dup}")
+    excluded = {d["id"] for d in o.get("decisions", []) if not d["include"]}
+    if bad := sorted(
+        x["id"]
+        for x in o.get("objections", [])
+        if x["code"] == "redundant" and x["id"] in excluded
+    ):
+        errs.append(
+            f"'redundant' objection on angles you exclude {bad}: excluding them already says so; "
+            "object only where you disagree with what a rule decides"
+        )
+    return errs
+
+
 def cover_once(o, ids):
     seen = [d["id"] for d in o["decisions"]]
     errs = []
@@ -828,11 +1102,21 @@ def all_scenarios(variants=("tagged", "raw")):
     out = [d1(m) for m in ("1MNA", "GPC", "TPP")]
     out += [d2(m, v) for v in variants for m in ("1MNA", "GPC", "TPP")]
     out += [d3(m, v) for v in variants for m in ("1MNA", "GPC", "TPP")]
+    if (
+        "tagged" in variants
+    ):  # one scenario per generated objection (none for molecules without one)
+        for m in ("1MNA", "GPC", "TPP"):
+            fx = load(m)
+            out += [
+                d3(m, "objection", objection_on=o["id"])
+                for o in generated_objections(fx, State(fx, "later", 3))
+            ]
     out += [
         d4(n)
         for n in (
             "gpc_sasa_unjustified",
             "gpc_sasa_justified",
+            "gpc_sasa_justified_open_objection",
             "1mna_open_terms",
             "tpp_mapping_bad",
             "tpp_mapping_ok",

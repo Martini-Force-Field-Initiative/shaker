@@ -1,5 +1,13 @@
 """Phase 0 runner: model x interaction mode x scenario x seed -> validity, acceptance, retries, latency.
 
+"seed" is the repeat index (0..n-1). It is passed to the model as the sampling seed (Ollama honours it, so
+runs are reproducible per repeat); claude-code/<model> has no seed, so those repeats are independent.
+
+D3 policy re-ask: after a valid D3 answer, code runs the scenario's policy check (rejected actions, actions that
+change nothing, `acted` objections without an action on the term). If it finds anything, the model gets one
+re-ask with the reasons, as in the pipeline. Both answers are scored: `accepted_first` (comparable with runs
+before the re-ask existed) and `accepted` (final). `attempts` counts all model calls, re-ask included.
+
 Usage:
   python run_eval.py --models ollama_chat/gpt-oss:120b --modes json tool --n 10 [--only D2] [--out DIR]
   python run_eval.py --summarize DIR
@@ -49,24 +57,75 @@ def run(args):
                         k += 1
                         if (model, mode, sc["id"], seed) in done:
                             continue
-                        rec = decide(
-                            model,
-                            system,
-                            user,
-                            sc["schema"],
-                            semantic=sc["validate"],
-                            mode=mode,
-                            seed=seed,
-                            num_ctx=args.num_ctx,
-                            reasoning_effort=args.reasoning_effort,
-                            api_base=args.api_base,
-                            allow_cloud=args.allow_cloud,
-                        )
-                        acc, why = (
-                            sc["accept"](rec["output"])
-                            if rec["valid"]
+                        call = {
+                            "semantic": sc["validate"],
+                            "mode": mode,
+                            "seed": seed,
+                            "num_ctx": args.num_ctx,
+                            "reasoning_effort": args.reasoning_effort,
+                            "api_base": args.api_base,
+                            "allow_cloud": args.allow_cloud,
+                        }
+                        rec = first = decide(model, system, user, sc["schema"], **call)
+                        score = lambda r, sc=sc: (
+                            sc["accept"](r["output"])
+                            if r["valid"]
                             else (False, ["no valid output"])
                         )
+                        acc_first, why_first = score(first)
+                        perr = (
+                            sc["policy"](first["output"])
+                            if first["valid"] and "policy" in sc
+                            else []
+                        )
+                        if perr:
+                            again = (
+                                "Reply with the corrected JSON only."
+                                if mode == "json"
+                                else "Call submit_decision with the corrected answer."
+                            )
+                            second = decide(
+                                model,
+                                system,
+                                user,
+                                sc["schema"],
+                                prior=[
+                                    {
+                                        "role": "assistant",
+                                        "content": json.dumps(first["output"]),
+                                    },
+                                    {
+                                        "role": "user",
+                                        "content": "Code rejected part of your answer:\n"
+                                        + "\n".join(f"- {e}" for e in perr)
+                                        + "\nGive your whole answer again, following the rules above. "
+                                        + again,
+                                    },
+                                ],
+                                **call,
+                            )
+                            rec = {
+                                **{
+                                    x: first[x] + second[x]
+                                    for x in (
+                                        "attempts",
+                                        "http_retries",
+                                        "latency_s",
+                                        "prompt_tokens",
+                                        "completion_tokens",
+                                        "errors",
+                                        "raw",
+                                    )
+                                },
+                                "truncation_suspected": first["truncation_suspected"]
+                                or second["truncation_suspected"],
+                                # an invalid re-ask falls back to the first answer
+                                "output": second["output"]
+                                if second["valid"]
+                                else first["output"],
+                                "valid": True,
+                            }
+                        acc, why = score(rec)
                         row = {
                             "model": model,
                             "mode": mode,
@@ -76,8 +135,14 @@ def run(args):
                             "seed": seed,
                             "accepted": acc,
                             "why": why,
+                            "accepted_first": acc_first,
+                            "why_first": why_first,
+                            "policy_reasks": int(bool(perr)),
+                            "policy_errors": perr,
+                            "output_first": first["output"] if perr else None,
+                            "reask_valid": second["valid"] if perr else None,
                             "valid": rec["valid"],
-                            "valid_first": rec["valid"] and rec["attempts"] == 1,
+                            "valid_first": first["valid"] and first["attempts"] == 1,
                             **{
                                 x: rec[x]
                                 for x in (
@@ -97,7 +162,8 @@ def run(args):
                         f.flush()
                         print(
                             f"[{k}/{total}] {model.split('/')[-1]:14} {mode:4} {sc['id']:24} s{seed} "
-                            f"valid={rec['valid']} acc={acc} att={rec['attempts']} {rec['latency_s']:.1f}s "
+                            f"valid={rec['valid']} acc={acc} att={rec['attempts']} "
+                            f"{f'reask(acc1={acc_first}) ' if perr else ''}{rec['latency_s']:.1f}s "
                             f"{'; '.join(why)[:110] if not acc else ''}",
                             flush=True,
                         )
@@ -112,8 +178,8 @@ def summarize(out):
     for r in rows:
         agg[(r["model"], r["mode"], r["scenario"])].append(r)
     lines = [
-        "| model | mode | scenario | n | valid 1st | valid | accepted | mean attempts | mean s | trunc |",
-        "|---|---|---|---|---|---|---|---|---|---|",
+        "| model | mode | scenario | n | valid 1st | valid | accepted 1st | accepted | policy re-asks | mean attempts | mean s | trunc |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     tot = defaultdict(list)
     for (m, mode, sc), rs in sorted(agg.items()):
@@ -121,14 +187,15 @@ def summarize(out):
         pc = lambda key, rs=rs, n=n: f"{100 * sum(r[key] for r in rs) / n:.0f}%"
         lines.append(
             f"| {m.split('/')[-1]} | {mode} | {sc} | {n} | {pc('valid_first')} | {pc('valid')} | "
-            f"{pc('accepted')} | {sum(r['attempts'] for r in rs) / n:.2f} | "
+            f"{100 * sum(r.get('accepted_first', r['accepted']) for r in rs) / n:.0f}% | "
+            f"{pc('accepted')} | {sum(r.get('policy_reasks', 0) for r in rs)} | {sum(r['attempts'] for r in rs) / n:.2f} | "
             f"{sum(r['latency_s'] for r in rs) / n:.1f} | {sum(r['truncation_suspected'] for r in rs)} |"
         )
         tot[(m, mode)].extend(rs)
     lines += [
         "",
-        "| model | mode | calls | valid 1st | valid | accepted | accepted D1 | D2 tagged | D2 raw | D3 tagged | D3 raw | D4 | mean s |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "| model | mode | calls | valid 1st | valid | accepted 1st | accepted | policy re-asks | accepted D1 | D2 tagged | D2 raw | D3 tagged | D3 raw | D3 obj | D4 | mean s |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for (m, mode), rs in sorted(tot.items()):
         n = len(rs)
@@ -139,11 +206,14 @@ def summarize(out):
 
         lines.append(
             f"| {m.split('/')[-1]} | {mode} | {n} | {100 * sum(r['valid_first'] for r in rs) / n:.0f}% | "
-            f"{100 * sum(r['valid'] for r in rs) / n:.0f}% | {100 * sum(r['accepted'] for r in rs) / n:.0f}% | "
+            f"{100 * sum(r['valid'] for r in rs) / n:.0f}% | "
+            f"{100 * sum(r.get('accepted_first', r['accepted']) for r in rs) / n:.0f}% | "
+            f"{100 * sum(r['accepted'] for r in rs) / n:.0f}% | {sum(r.get('policy_reasks', 0) for r in rs)} | "
             f"{sub(lambda r: r['point'] == 'D1')} | {sub(lambda r: r['point'] == 'D2' and r['variant'] == 'tagged')} | "
             f"{sub(lambda r: r['point'] == 'D2' and r['variant'] == 'raw')} | "
             f"{sub(lambda r: r['point'] == 'D3' and r['variant'] == 'tagged')} | "
-            f"{sub(lambda r: r['point'] == 'D3' and r['variant'] == 'raw')} | {sub(lambda r: r['point'] == 'D4')} | "
+            f"{sub(lambda r: r['point'] == 'D3' and r['variant'] == 'raw')} | "
+            f"{sub(lambda r: r['point'] == 'D3' and r['variant'] == 'objection')} | {sub(lambda r: r['point'] == 'D4')} | "
             f"{sum(r['latency_s'] for r in rs) / n:.1f} |"
         )
     (out / "summary.md").write_text("\n".join(lines) + "\n")
