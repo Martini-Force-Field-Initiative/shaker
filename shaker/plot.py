@@ -1211,16 +1211,18 @@ def _finish_figure(fig, outfile, transparent, show, tag=None):
 
     Closing is what stops Jupyter's inline backend from rendering the
     figure at the end of the cell; the returned Figure object still works.
+    It is closed even if saving fails, so failed calls leave no figures open.
     """
-    if outfile is not None:
-        path = _figure_path(outfile, tag)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        # dpi only matters for raster formats (png, jpg, ...).
-        fig.savefig(path, transparent=transparent, dpi=300, bbox_inches="tight")
-
     show = _resolve(show, "show")
-    if not show:
-        plt.close(fig)
+    try:
+        if outfile is not None:
+            path = _figure_path(outfile, tag)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            # dpi only matters for raster formats (png, jpg, ...).
+            fig.savefig(path, transparent=transparent, dpi=300, bbox_inches="tight")
+    finally:
+        if not show:
+            plt.close(fig)
     return show
 
 

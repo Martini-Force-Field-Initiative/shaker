@@ -14,6 +14,10 @@ shaker.set_options(
 - `verbose` (default True): SHAKER's own text reports. Keep it on: they are the cheap way to read
   results. `set_options(verbose=False)` leaves only warnings and errors.
 - Any function argument passed explicitly (`show=`, `verbose=`) overrides these.
+- `with shaker.set_options(...):` applies the settings only inside the block and restores the
+  previous ones on leaving it (even after an error). Use it when working in a session that isn't
+  yours, so the user's settings stay as they were.
+- With `show=False`, every figure is closed once saved (also when saving fails); none are left open.
 
 ## Data conventions
 - Mapping: `{RESNAME: {BEAD: {"type": "SN3a", "charge": 0, "atoms": [...]}}}`. Bead order = itp

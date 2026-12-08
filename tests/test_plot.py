@@ -17,6 +17,7 @@ from shaker import (
     sasa_summary,
     set_options,
 )
+from shaker.options import _OPTIONS
 from shaker.plot import _distance_xlim, _finish_figure, describe_distribution
 
 
@@ -37,6 +38,41 @@ class TestFinishFigure:
         set_options(show=False)
         assert _finish_figure(fig, None, True, show=None) is False
         assert not plt.fignum_exists(fig.number)
+
+    def test_closed_even_if_saving_fails(self, tmp_path):
+        (tmp_path / "file").write_text("")
+        fig = plt.figure()
+        with pytest.raises(OSError):
+            _finish_figure(fig, tmp_path / "file" / "fig", True, show=False)
+        assert not plt.fignum_exists(fig.number)
+
+
+class TestSetOptions:
+    def test_plain_call_lasts_and_shows_nothing_in_a_notebook(self):
+        formatters = pytest.importorskip("IPython.core.formatters")
+
+        returned = set_options(verbose=False)
+        assert _OPTIONS["verbose"] is False
+        # Ending a cell with set_options(...) gives Jupyter no output to show.
+        assert formatters.DisplayFormatter().format(returned) == ({}, {})
+
+    def test_with_block_restores_even_after_error(self):
+        before = dict(_OPTIONS)
+        with set_options(show=False, progress=False):
+            assert (_OPTIONS["show"], _OPTIONS["progress"]) == (False, False)
+            assert _OPTIONS["verbose"] == before["verbose"]  # None keeps it
+        assert before == _OPTIONS
+
+        with pytest.raises(RuntimeError), set_options(verbose=False):
+            raise RuntimeError
+        assert before == _OPTIONS
+
+    def test_nested_blocks_restore_their_own_start(self):
+        with set_options(show=False):
+            with set_options(show=True, verbose=False):
+                assert _OPTIONS["show"] and not _OPTIONS["verbose"]
+            assert _OPTIONS["show"] is False and _OPTIONS["verbose"] is True
+        assert _OPTIONS["show"] is True
 
 
 def test_plot_bonded_distributions_quiet(tmp_path):
