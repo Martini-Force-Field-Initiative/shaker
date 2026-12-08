@@ -28,6 +28,7 @@ M7). Last updated 2026-12-04.
 | M17 | **R21 changed (2026-12-07):** when two angles fix the same geometry, take the one further from 180° only if either is near-linear; otherwise take the stiffer one (smaller AA sd). | SKILL.md step 3, rule-classification R21, Phase 0 `r21_preferred` and D2 prompts updated. Evidence: TPP iteration-2 test (`evals/phase0/results/2026-12-07_o3_r21_tpp_test.md`): the broad angle R21 used to pick (k 9.4) stayed ✗ and didn't fix its close pair; the stiffer one fixed itself and its pair. D2 re-run with the new prompts: 179/180 accepted, every TPP answer includes the new choice. Answers O3. |
 | M18 | **Type 10 needs at least 1 % of the AA angle distribution at ≥ 140° (2026-12-07)**, not any population, so a few stray frames or a longer trajectory don't switch the type. | `bonded_estimator(res_bend_fraction=0.01)`; the itp note now gives the fraction. Same types and values on 1MNA/GPC/TPP (every flagged angle has ≥ 1.3 %). rule-classification R16/Q1/Q4, SKILL.md and the Phase 0 `reaches_140` tag updated. A CG-based check (switch when the CG angle approaches 180° with a dihedral through it) is a candidate for the Phase 2 policy, not the estimator. |
 | M19 | **Two near-linear definitions stay (2026-12-08).** The bonded report's `near-linear` hint (mean > 150° or p99 > 170°) and the estimator's type-10 switch (at least 1 % of the AA angle at ≥ 140°, M18) are different tests, on purpose. | Unifying them regressed TPP either way, and a TPP regression is not acceptable: (a) estimator follows the hint → PYR2-PYR3-THA1, THA2-C1-P1 and C1-P1-P2 become type 1 again, the setup that crashed in 4 of 5 runs (section 4b); (b) hint follows the type-10 test → both angles of TPP's R21 pair are near-linear, and R21 (M17) picks the broad PYR2-PYR3-THA1 again. Both changes were tried and reverted; the estimator output is byte-identical to before. **Known incongruity:** 11 AA angles of the test molecules pass the type-10 test without the hint (1MNA CO1-ARO1-ARO2; GPC NC3-C1-P1, C1-P1-ALC1, P1-ALC1-ALC2; TPP PYR1-PYR3-THA1, PYR2-PYR3-THA1, THA2-C1-P1, C1-P1-P2; BasicParam R1-P1-R4, R2-P1-R4, R4-R5-P2), so in a dihedral they get type 10 while the report doesn't call them near-linear; never the other way. Documented in the `describe_distribution` and `bonded_estimator` docstrings, SKILL.md step 5, shaker_reference.md and rule-classification R16/Q1; `test_broader_than_the_report_near_linear_hint` pins it. |
+| M20 | **One iteration history, all iterations kept (2026-12-08).** The scores of every iteration live only in `iter_*/metrics.json` (written by `record_iteration`, read by `iteration_history`), for the skill-mode agent, notebook users and the phase-2 harness alike. The agent never prunes: `runSim` keeps its default `keep_last=-1` and no `iter_*` folder is deleted. | Pruning deletes `metrics.json` with its folder, and C2's justification test (M1), the plateau (C5), fix effectiveness (R17) and the final report all read past iterations. A separate harness store could disagree with the notebook's table. `state.json` keeps decisions, objections and the journal pointer, not metrics. Cost: disk, one trajectory per iteration (at most 10 + replicates). |
 
 ## 1. Summary of recommendations
 
@@ -123,7 +124,7 @@ printing/plotting functions call the new structured functions.
 | S3 | Distribution *shape* judged by viewing a PNG (SKILL.md rule 3). | `describe_distribution(bins, hist)` → n_peaks, peak positions + weights, p1/p50/p99, skew, near-linear/flat/planar flags. Also an optional compact 16–24-bin quantized profile string for the model. This replaces vision. | P0. **Done 2026-12-08:** `shaker.describe_distribution(bins, hist, kind)` (in `shaker/plot.py`, next to the report statistics) → mean, sd, p01/p99, peaks (position, weight, sd per basin) and flags (multimodal, flat, planar, near-linear; near-linear is not the estimator's type-10 test, see M19). Smoothing σ = support/24 (15° for dihedrals; p01–p99 range otherwise); a peak counts if its prominence is ≥ 0.3 × its own height; peaks with < 10 % of the distribution are merged into their neighbours. p50 and skew left out (nothing uses them). It replaces `_n_peaks` everywhere: `_term_hints` returns its flags, and the bonded report shows the AA peak positions, e.g. `multimodal (-119, +121)`. Calibrated on all 135 AA bonds, angles and dihedrals of 1MNA, GPC, TPP and BasicParam (stable for σ 12–15°, own-height threshold 0.25–0.3). Profile string not added. |
 | S4 | `bonded_estimator` returns **itp text**. k values, "capped from k=…", type-10 switches only in comments. | Refactor `_estimate_bonded_from_dict` to return term records (kind, indices, names, r0/θ0, k, func type, capped_from, notes). Then format text from them. | P0. **Done 2026-12-07:** `bonded_estimator(..., as_terms=True)` returns the records (kind, beads, funct, ref, ref_estimated, k, k_estimated, capped_from, notes, fourier); the text is formatted from them and is byte-identical on the 1MNA/GPC/TPP reference term lists. |
 | S5 | `runSim` depends on cwd, **deletes `m.* r.* p.* pbc.* step* crash*` in cwd**, reports via print + `runSim.status` text. `prepare_setup_water`, `plot_sasa_dir(root="./SASA")` also cwd-based. | Add `run_dir=` (pass `cwd=` to subprocesses instead of `os.chdir`). Return a `RunResult` (per stage: finished, steps, Fmax (informational), LINCS warnings, stopped_early, ns/day; crash files; iter_dir; itp hash). `_stage_report` already builds most of it. Add an `mdrun_opts` profile (threads, `-nb`, pinning offset) for replicates (P10). | P0 |
-| S6 | `record_iteration` stores only ✓/⚠/✗ **counts**, mean OC, SASA %. Returns a path. | Also store per-term summary (from S2) and overlap per-bead/worst pairs. Return the metrics dict. Add `iteration_history(run_dir)` returning data. Stop criteria need per-term data. | P0 |
+| S6 | `record_iteration` stores only ✓/⚠/✗ **counts**, mean OC, SASA %. Returns a path. | Also store per-term summary (from S2) and overlap per-bead/worst pairs. Return the metrics dict. Add `iteration_history(run_dir)` returning data. Stop criteria need per-term data. | P0. **Done 2026-12-08:** `record_iteration` also stores `overlap_beads` ({bead: mean OC}), `overlap_pairs` ({"A-B": OC}) and `terms` (the `compare_bonded` records), next to the existing counts. New `shaker.iteration_history(run_dir)` returns every iteration's metrics as a list of dicts (`iteration`, `dir`, plus what was recorded); the printed history table is built from it and is unchanged (checked on two real TPP iterations; the stored records give the same 6 status changes as the S2 report). `record_iteration` still returns the `metrics.json` path, not the dict: the tutorial cell shows the return value, and a dict with every term would flood it; the data comes from `iteration_history`. One history store for skill and harness, all iterations kept (M20). |
 | S7 | `plot_sasa_dir` returns items but requires plotting; marks only printed. | `sasa_summary(root, reference="AA")` → name, mean, sd, %, mark. | P1 |
 | S8 | `assess_overlap_matrix` always builds a figure; worst beads/pairs only in report text. | `plot=False` path; return per-bead means and worst pairs in `oc`. | P1 |
 | S9 | Global `set_options`, matplotlib figures created even when `show=False`. | Agent runs with Agg backend, closes figures, sets options in a context manager and restores them afterwards. | P1 |
@@ -295,7 +296,8 @@ Findings:
 
 ```text
 CLI / Python API
-  └─ Project (dir, state.json versioned, journal.jsonl, inputs hashed, lock)
+  └─ Project (dir, state.json versioned, journal.jsonl, inputs hashed, lock;
+             iteration metrics only in run_dir/iter_*/metrics.json, M20)
       └─ Orchestrator: deterministic state machine
           ├─ automatic steps → Shaker structured APIs (S1–S8), GROMACS
           ├─ Policy engine (invariants, calculators, stop criteria)
@@ -326,7 +328,7 @@ journalled; `keep_open` objections reappear at the next D3. The final report lis
 how each was resolved.
 
 Each digest stays at about 2–6k tokens. The conversation is rebuilt from
-`state.json` each decision, so there is no long-history dependency and
+`state.json` and `iteration_history` each decision, so there is no long-history dependency and
 context exhaustion doesn't happen. The probe used ~1.7k prompt tokens per
 call.
 
@@ -523,7 +525,7 @@ must come from prompts and policy code regardless of model.
 
 ## 10. Open questions for the maintainers
 
-Answered: M1–M5 (2026-12-03), M6–M11 (2026-12-04), M12 (2026-12-05), M13–M18 (2026-12-07; O2 → M15, O3 → M17, O4 → M16), M19 (2026-12-08).
+Answered: M1–M5 (2026-12-03), M6–M11 (2026-12-04), M12 (2026-12-05), M13–M18 (2026-12-07; O2 → M15, O3 → M17, O4 → M16), M19–M20 (2026-12-08).
 
 Open (raised by Phase 0, 2026-12-07):
 

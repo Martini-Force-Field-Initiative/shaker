@@ -140,6 +140,8 @@ get values for new terms (list just those in its targets), and paste them into
 - Write the itp. `shaker.write_initial_CGitp()` writes an initial .itp. You can apply further changes
   manually by opening and editing the file.
 - Build the water box once, then run `runSim()`. Every run is checkpointed to `CG_WAT/iter_N_<stamp>/`.
+  Keep all of them: don't pass `keep_last` (the default, -1, keeps everything) and never delete an
+  `iter_*` folder. Their `metrics.json` files are the iteration history (step 5).
 - **Before each run**, check the close non-neighbour pairs from step 3 against the itp: any pair
   closer than ~5.5 Å that is neither bonded nor spanned by an angle feels full LJ. In iteration 1
   that's expected; include those pairs in the comparison targets and check them first.
@@ -163,6 +165,9 @@ get values for new terms (list just those in its targets), and paste them into
 - Record the iteration:
   `shaker.record_iteration("CG_WAT", note="<what changed>", overlap=oc, bonded=(AA_bonded, CG_bonded), sasa=sasa_values)`.
   It prints the history table (SASA %, mean overlap, bonded ✓/⚠/✗ counts, note) for every iteration.
+  `shaker.iteration_history("CG_WAT")` returns the same history as data, including each term's
+  status and OC and each bead's mean overlap per iteration. Use it to see which terms a change moved
+  (the counts can hide a term that got worse while another got better), and for step 6.
 
 Diagnose before changing anything. Typical fixes, in order of preference:
 1. **Missing term.** A 1-3 pair pulled together by LJ gets the angle spanning it. Switch to a 1-3
@@ -190,8 +195,9 @@ Stop when all of these hold, or after **10 iterations** (then report what's left
   have seen that no further change to the bonded parameters improves SASA while still following
   every other rule in this skill and in `martini_rules.md` (stages, caps, no dihedral without its
   angles, no bond-length scaling for SASA, unimodal terms ✓/⚠ and not `mean-off`). Say so in the
-  report, with the changes you tried and why each was rejected. ✗ (beyond 10 %) is never a stopping
-  point; if the mapped model was already ✗ in step 2, you should have stopped there;
+  report, with the changes you tried and why each was rejected (from `iteration_history`). ✗ (beyond
+  10 %) is never a stopping point; if the mapped model was already ✗ in step 2, you should have
+  stopped there;
 - every **unimodal** term is ✓ or ⚠ (OC ≥ 0.65) and not `mean-off` (CG mean within one AA sd);
 - the mean overlap of the overlap matrix is at least **0.50**, the normally tolerated minimum.
   Higher is better; 0.50 is a floor, not a target;

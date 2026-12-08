@@ -21,6 +21,7 @@ import MDAnalysis as md
 import numpy as np
 
 from .options import _resolve
+from .overlap import _bead_means
 from .plot import _SASA_OK, _SASA_WARN, _table, compare_bonded
 
 _ITER_RE = re.compile(r"^iter_(\d+)_\d{8}_\d{6}$")
@@ -559,12 +560,14 @@ def record_iteration(
     note : str, optional
         What changed in this iteration, e.g. "WR5-WR7 r0 0.472 -> 0.480".
     overlap : dict, optional
-        The overlap results returned by `assess_overlap_matrix`; their mean
-        OC over all bead pairs is recorded.
+        The overlap results returned by `assess_overlap_matrix`. Recorded:
+        the mean OC over all bead pairs, each bead's mean OC with the others
+        and the OC of every pair.
     bonded : tuple of dict, optional
         `(reference, cg)` dicts from `measure_bonded_terms`, measured with
-        the same targets and bins; the counts of terms marked ✓ / ⚠ / ✗ (as
-        in `plot_bonded_distributions`' report) are recorded.
+        the same targets and bins. Recorded: the counts of terms marked
+        ✓ / ⚠ / ✗ and mean-off (as in `plot_bonded_distributions`' report),
+        and the per-term records of `compare_bonded`.
     sasa : list of tuple, optional
         The `items` returned by `plot_sasa_dir`; the SASA of `sasa_name` is
         recorded as a percentage of `reference`'s.
@@ -585,7 +588,8 @@ def record_iteration(
     Returns
     -------
     Path
-        The `metrics.json` file written.
+        The `metrics.json` file written. `iteration_history` reads all
+        recorded iterations back as data.
     """
     run_dir = Path(run_dir)
     iterations = list_iterations(run_dir)
@@ -605,10 +609,18 @@ def record_iteration(
     metrics = {"note": note, "recorded": time.strftime("%Y-%m-%d %H:%M:%S")}
     if overlap is not None:
         metrics["overlap_mean_oc"] = float(np.nanmean(overlap["overlaps"]))
+        if "matrix" in overlap:
+            names = overlap["bead_names"]
+            metrics["overlap_beads"] = dict(zip(names, _bead_means(overlap)))
+            metrics["overlap_pairs"] = {
+                "-".join(pair): oc
+                for pair, oc in zip(overlap["pairs"], overlap["overlaps"])
+            }
     if bonded is not None:
         summary = compare_bonded(*bonded)
         metrics["bonded"] = {m: sum(t["status"] == m for t in summary) for m in "✓⚠✗"}
         metrics["bonded"]["mean_off"] = sum(t["mean_off"] for t in summary)
+        metrics["terms"] = summary
     if sasa is not None:
         means = {name: mean for name, mean, _ in sasa}
         if sasa_name in means and reference in means:
@@ -621,7 +633,10 @@ def record_iteration(
             )
 
     path = target / "metrics.json"
-    path.write_text(json.dumps(metrics, indent=2, ensure_ascii=False))
+    # default=: numpy scalars (np.float64 OC, np.bool_ mean_off) as Python ones.
+    path.write_text(
+        json.dumps(metrics, indent=2, ensure_ascii=False, default=lambda x: x.item())
+    )
 
     if _resolve(verbose, "verbose"):
         print(_iteration_table(run_dir))
@@ -633,12 +648,51 @@ def _iteration_index(iter_dir):
     return int(_ITER_RE.match(Path(iter_dir).name).group(1))
 
 
+def iteration_history(run_dir):
+    """
+    The scores `record_iteration` stored, for every iteration, as data.
+
+    Parameters
+    ----------
+    run_dir : str or Path
+        Directory `runSim` was executed in (e.g. the tutorials' `CG_WAT`).
+
+    Returns
+    -------
+    list of dict
+        One dict per `iter_*` folder, oldest first: "iteration" (the N in
+        `iter_N_*`) and "dir" (the folder), plus what was recorded in its
+        `metrics.json` (nothing more if it was never recorded):
+
+        - note, recorded: the note and when it was recorded.
+        - sasa_pct, sasa_reference: SASA as % of the reference entry.
+        - overlap_mean_oc, overlap_beads ({bead: mean OC}), overlap_pairs
+          ({"A-B": OC}).
+        - bonded: counts {"✓", "⚠", "✗", "mean_off"}; terms: the per-term
+          records of `compare_bonded` (CG vs reference).
+
+        Older recordings lack the fields added since. Iterations pruned by
+        `runSim`'s `keep_last` are gone, with their metrics.
+
+    Examples
+    --------
+    >>> history = iteration_history("CG_WAT")
+    >>> [h.get("overlap_mean_oc") for h in history]
+    """
+    history = []
+    for iter_dir in list_iterations(run_dir):
+        path = iter_dir / "metrics.json"
+        metrics = json.loads(path.read_text()) if path.is_file() else {}
+        history.append(
+            {"iteration": _iteration_index(iter_dir), "dir": iter_dir, **metrics}
+        )
+    return history
+
+
 def _iteration_table(run_dir):
     """History table for `record_iteration`, one row per iteration."""
     rows = [("iter", "SASA %", "overlap", "bonded ✓", "⚠", "✗", "note")]
-    for iter_dir in list_iterations(run_dir):
-        path = iter_dir / "metrics.json"
-        m = json.loads(path.read_text()) if path.is_file() else {}
+    for m in iteration_history(run_dir):
         sasa, oc, bonded = m.get("sasa_pct"), m.get("overlap_mean_oc"), m.get("bonded")
         if sasa is None:
             sasa_cell = "–"
@@ -648,7 +702,7 @@ def _iteration_table(run_dir):
             sasa_cell = f"{sasa:.1f} {mark}"
         rows.append(
             (
-                str(_iteration_index(iter_dir)),
+                str(m["iteration"]),
                 sasa_cell,
                 "–" if oc is None else f"{oc:.2f}",
                 *(("–",) * 3 if bonded is None else (str(bonded[k]) for k in "✓⚠✗")),

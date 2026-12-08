@@ -23,6 +23,7 @@ __all__ = [
     "generate_virtual_sites3",
     "generate_virtual_sitesN",
     "helper",
+    "iteration_history",
     "itp",
     "list_iterations",
     "map_aa2cg",
@@ -83,6 +84,7 @@ from .render import render_connely_surface, render_ensemble, render_mapping
 from .render_2d import render_2dMapping
 from .sasa import run_SASA
 from .system_builders import (
+    iteration_history,
     list_iterations,
     prepare_setup_water,
     record_iteration,

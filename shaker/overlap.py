@@ -393,6 +393,13 @@ def assess_overlap_matrix(
     return oc, fig, axes
 
 
+def _bead_means(overlap_results):
+    """Mean OC of each bead with all the others (self-pair excluded)."""
+    matrix = np.array(overlap_results["matrix"], dtype=float)
+    np.fill_diagonal(matrix, np.nan)
+    return np.nanmean(matrix, axis=1)
+
+
 def _overlap_report(overlap_results, print_matrix=False, n_worst=5):
     """
     Text summary for `assess_overlap_matrix`; see its `verbose` and
@@ -401,7 +408,7 @@ def _overlap_report(overlap_results, print_matrix=False, n_worst=5):
     names = overlap_results["bead_names"]
     pairs, overlaps = overlap_results["pairs"], overlap_results["overlaps"]
     matrix = np.where(np.eye(len(names), dtype=bool), np.nan, overlap_results["matrix"])
-    bead_means = np.nanmean(matrix, axis=1)
+    bead_means = _bead_means(overlap_results)
 
     title = "Overlap matrix: CG vs AA intra-bead distances"
     lines = [f"{title}   {len(names)} beads, {len(pairs)} pairs"]

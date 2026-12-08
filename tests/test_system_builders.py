@@ -17,6 +17,7 @@ from shaker.system_builders import (
     _stage_report,
     _stage_result,
     _StageLine,
+    iteration_history,
     list_iterations,
     record_iteration,
 )
@@ -238,6 +239,15 @@ def test_stage_line_is_append_only(tmp_path, capsys):
     assert out.index("RESULT") == _StageLine.WIDTH
 
 
+# assess_overlap_matrix-style results for beads A, B, C.
+_OVERLAP = {
+    "bead_names": ["A", "B", "C"],
+    "pairs": [("A", "B"), ("A", "C"), ("B", "C")],
+    "overlaps": np.array([0.8, 0.6, 0.4]),
+    "matrix": np.array([[1, 0.8, 0.6], [0.8, 1, 0.4], [0.6, 0.4, 1]]),
+}
+
+
 class TestRecordIteration:
     def _bonded(self, mu):
         x = np.arange(0.1, 50, 0.2)
@@ -258,14 +268,14 @@ class TestRecordIteration:
         path = record_iteration(
             tmp_path,
             note="bond A-B tweak",
-            overlap={"overlaps": np.array([0.8, 0.6])},
+            overlap=_OVERLAP,
             bonded=(self._bonded(2.2), self._bonded(2.2)),
             sasa=[("AA", 5.0, 0.1), ("CG_Simulated", 4.8, 0.1)],
         )
 
         assert path == latest / "metrics.json"
         m = json.loads(path.read_text())
-        assert m["overlap_mean_oc"] == pytest.approx(0.7)
+        assert m["overlap_mean_oc"] == pytest.approx(0.6)
         assert m["bonded"]["✓"] == 1 and m["sasa_pct"] == pytest.approx(96.0)
         rows = capsys.readouterr().out.splitlines()
         assert rows[1].split() == ["0", "–", "–", "–", "–", "–"]
@@ -273,7 +283,7 @@ class TestRecordIteration:
             "1",
             "96.0",
             "✓",
-            "0.70",
+            "0.60",
             "1",
             "0",
             "0",
@@ -285,6 +295,31 @@ class TestRecordIteration:
     def test_no_iterations_raises(self, tmp_path):
         with pytest.raises(ValueError, match="run runSim first"):
             record_iteration(tmp_path)
+
+    def test_history_has_per_term_and_overlap_data(self, tmp_path):
+        first = tmp_path / "iter_0_20260101_000000"
+        first.mkdir()
+        latest = tmp_path / "iter_1_20260101_000100"
+        latest.mkdir()
+
+        record_iteration(
+            tmp_path,
+            note="shift",
+            overlap=_OVERLAP,
+            bonded=(self._bonded(2.2), self._bonded(2.5)),
+            verbose=False,
+        )
+        history = iteration_history(tmp_path)
+
+        assert history[0] == {"iteration": 0, "dir": first}  # never recorded
+        h = history[1]
+        assert h["iteration"] == 1 and h["dir"] == latest and h["note"] == "shift"
+        assert h["overlap_beads"] == pytest.approx({"A": 0.7, "B": 0.6, "C": 0.5})
+        assert h["overlap_pairs"] == pytest.approx({"A-B": 0.8, "A-C": 0.6, "B-C": 0.4})
+        (term,) = h["terms"]
+        assert term["term"] == "A-B" and term["status"] == "✗"
+        assert term["mean_off"] is True and term["delta"] == pytest.approx(0.3)
+        assert h["bonded"] == {"✓": 0, "⚠": 0, "✗": 1, "mean_off": 1}
 
 
 def test_runsim_status_file(monkeypatch):
