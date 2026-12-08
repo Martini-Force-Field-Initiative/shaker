@@ -28,9 +28,10 @@ are fine for one-off checks.
    `shaker.set_options(show=False, progress=False)`. Figures are then saved (SVG) but not displayed,
    and progress bars are off; Shaker's text reports still print. Read those reports instead of figures.
 3. **Figures: SVG for the user, PNG only for your own look.** Keep the default SVG outputs. When the
-   *shape* of a distribution matters, re-plot to a scratch PNG (`outfile="_agent_<name>.png"`), `Read`
-   it, then delete it, so only SVGs remain. Whenever you point the user at a figure, say which iteration
-   it's from.
+   *shape* of a distribution matters, `shaker.describe_distribution(bins, hist, kind)` gives its peaks
+   (position, weight, sd) and flags without a figure; to look at it, re-plot to a scratch PNG
+   (`outfile="_agent_<name>.png"`), `Read` it, then delete it, so only SVGs remain. Whenever you
+   point the user at a figure, say which iteration it's from.
 4. **Long cells** (`map_aa2cg`, `run_SASA`, `runSim`) outlast the ~10 s run_cell timeout. Execution
    continues in the kernel and later cells queue behind it. For simulations:
    - GROMACS output goes to `CG_WAT/gmx_run.log`; the cell prints one line per stage when it's done.
@@ -97,9 +98,12 @@ one `runSim` and its analysis.
    dihedrals (paths of 4) from the `bead_neighbours` output, plus skip-bead angles: triplets whose
    consecutive beads are at most two neighbour steps apart (measured now, added no earlier than
    iteration 3). Measure them on both the mapped AA and the CG trajectory with
-   `measure_bonded_terms`. For each note its sd, whether it's unimodal, near-linear (angle mean > 150°
-   or reaching 170°), flat (dihedral sd > 60°) or planar (dihedral near 0/180° with sd < 20°).
-   Anything the CG run already reproduces from bonds and non-bonded interactions needs no term.
+   `measure_bonded_terms`. For each AA histogram, `shaker.describe_distribution(bins, hist[i], kind)`
+   (`kind` = `"angle"` or `"dihedral"`) gives its sd, peaks and flags; note them per term. The flags
+   are `multimodal` (two or more peaks, positions in `peaks`), `near-linear` (angle mean > 150° or
+   p99 > 170°), `flat` (dihedral with no clear peak) and `planar` (one dihedral peak near 0/180° with
+   sd < 20°); a term without `multimodal` is unimodal. Anything the CG run already reproduces from
+   bonds and non-bonded interactions needs no term.
 3. **Iteration 2: the first angles.** Add the obvious angles among those the CG run misses: stiff
    (sd ≲ 15°), unimodal, along connected beads. A near-linear one is fine if no dihedral is planned
    through it. When two angles fix the same geometry, take the one further from 180° if either is
@@ -146,8 +150,9 @@ get values for new terms (list just those in its targets), and paste them into
   on, include all candidate angles and dihedrals so the next stage can be chosen from their CG
   distributions.
 - Run `plot_bonded_distributions(AA_bonded, CG_bonded, prev_bonded, labels=["AA", "CG", "Prev. CG"])`
-  and read its report: per term mean ± sd, Δ, OC, W, a ✓/⚠/✗ mark, `mean-off`, hints, and for
-  Prev. CG which terms got better or worse. `only_flagged=True` lists only the problem terms.
+  and read its report: per term mean ± sd, Δ, OC, W, a ✓/⚠/✗ mark, `mean-off`, hints (with the AA
+  peak positions for `multimodal`), and for Prev. CG which terms got better or worse.
+  `only_flagged=True` lists only the problem terms.
 - Recompute SASA (`run_SASA("CG_Simulated", ...)`, `plot_sasa_dir()`) and the overlap matrix
   (`assess_overlap_matrix`, which prints the mean OC, the worst beads and the worst pairs).
 - Record the iteration:

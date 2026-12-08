@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from shaker import plot_bonded_distributions, plot_sasa_dir, set_options
-from shaker.plot import _distance_xlim, _finish_figure, _term_hints
+from shaker.plot import _distance_xlim, _finish_figure, describe_distribution
 
 
 class TestFinishFigure:
@@ -91,6 +91,24 @@ def test_bonded_report_wraps_dihedrals_and_filters(capsys):
     assert "A-B-C-0" not in out and "A-B-C-1" in out
 
 
+def test_bonded_report_lists_reference_peak_positions(capsys):
+    x = np.arange(-179, 180, 2.0)
+
+    def bonded(h):
+        empty = {"targets": [], "bins": x, "hist": np.empty((0, x.size))}
+        dih = {"targets": [["A", "B", "C", "D"]], "bins": x, "hist": h[None] / h.sum()}
+        return {"distances": empty, "angles": empty, "dihedrals": dih}
+
+    def peak(mu):
+        return np.exp(-0.5 * (((x - mu + 180) % 360 - 180) / 15) ** 2)
+
+    ref, cg = bonded(peak(-121) + peak(121)), bonded(peak(0))
+    plot_bonded_distributions(ref, cg, outfile=None, show=False)
+    out = capsys.readouterr().out
+    assert re.search(r"A-B-C-D .*✗ mean-off  multimodal \(-121, \+121\)", out)
+    assert "multimodal (peak positions) = two or more clear peaks" in out
+
+
 def test_distance_xlim_keeps_4A_window_around_peaks():
     x = np.arange(0.05, 15, 0.1)
 
@@ -114,18 +132,85 @@ def test_set_options_verbose_silences_reports_unless_asked(tmp_path, capsys):
     assert "SASA (nm²)" in capsys.readouterr().out
 
 
-def test_term_hints():
+class TestDescribeDistribution:
     ang, dih = np.arange(1, 180, 2.0), np.arange(-179, 180, 2.0)
 
-    def g(x, *peaks, sd=5, periodic=False):
-        d = [((x - mu + 180) % 360 - 180) if periodic else x - mu for mu in peaks]
-        return sum(np.exp(-0.5 * (di / sd) ** 2) for di in d)
+    @staticmethod
+    def gauss(x, *peaks, periodic=False):
+        """Sum of Gaussians; each peak is (mean, sd, weight)."""
+        out = np.zeros_like(x)
+        for mu, sd, wt in peaks:
+            d = (x - mu + 180) % 360 - 180 if periodic else x - mu
+            g = np.exp(-0.5 * (d / sd) ** 2)
+            out += wt * g / g.sum()
+        return out
 
-    assert _term_hints("angles", ang, g(ang, 110)) == []
-    assert _term_hints("angles", ang, g(ang, 60, 90)) == ["multimodal"]
-    assert _term_hints("angles", ang, g(ang, 165)) == ["near-linear"]
-    assert _term_hints("dihedrals", dih, g(dih, 0, sd=90, periodic=True)) == ["flat"]
-    assert _term_hints("dihedrals", dih, g(dih, 178, periodic=True)) == ["planar"]
-    assert _term_hints("dihedrals", dih, g(dih, -90, 90, sd=20, periodic=True)) == [
-        "multimodal"
-    ]
+    def test_single_angle_peak(self):
+        d = describe_distribution(self.ang, self.gauss(self.ang, (110, 8, 1)), "angle")
+        assert d["flags"] == []
+        (p,) = d["peaks"]
+        assert p["position"] == pytest.approx(110, abs=1)
+        assert (p["weight"], p["sd"]) == pytest.approx((1, 8), abs=0.2)
+        assert d["mean"] == pytest.approx(110, abs=0.1)
+        assert d["p01"] < 92 and d["p99"] > 128
+
+    def test_minor_angle_peak_counts_from_10_percent(self):
+        # A narrow main peak with a separate 15 % population is multimodal ...
+        h = self.gauss(self.ang, (120, 6, 0.85), (155, 5, 0.15))
+        d = describe_distribution(self.ang, h, "angle")
+        assert d["flags"] == ["multimodal"]
+        assert [p["position"] for p in d["peaks"]] == pytest.approx([120, 155], abs=1)
+        assert [p["weight"] for p in d["peaks"]] == pytest.approx(
+            [0.85, 0.15], abs=0.01
+        )
+        # ... but a 5 % one is dropped and its weight goes to the main peak.
+        h = self.gauss(self.ang, (120, 6, 0.95), (155, 5, 0.05))
+        d = describe_distribution(self.ang, h, "angle")
+        assert d["flags"] == [] and d["peaks"][0]["weight"] == pytest.approx(1)
+
+    def test_near_linear_angle_and_noise(self):
+        h = self.gauss(self.ang, (160, 6, 1))
+        assert describe_distribution(self.ang, h, "angle")["flags"] == ["near-linear"]
+        rng = np.random.default_rng(0)
+        h, _ = np.histogram(rng.normal(110, 8, 5000), bins=np.arange(0, 181, 2.0))
+        assert describe_distribution(self.ang, h, "angle")["flags"] == []
+
+    def test_dihedral_peak_across_180_counts_once_and_is_planar(self):
+        h = self.gauss(self.dih, (178, 8, 1), periodic=True)
+        d = describe_distribution(self.dih, h, "dihedral")
+        assert d["flags"] == ["planar"] and len(d["peaks"]) == 1
+        assert d["p01"] is None
+
+    def test_two_dihedral_peaks(self):
+        h = self.gauss(self.dih, (-120, 20, 0.5), (120, 20, 0.5), periodic=True)
+        d = describe_distribution(self.dih, h, "dihedral")
+        assert d["flags"] == ["multimodal"]
+        assert [p["position"] for p in d["peaks"]] == pytest.approx([-120, 120], abs=1)
+        for p in d["peaks"]:
+            assert (p["weight"], p["sd"]) == pytest.approx((0.5, 20), abs=1)
+
+    @pytest.mark.parametrize(
+        "hist",
+        [
+            np.ones_like(dih),  # uniform: no peak
+            gauss(dih, (0, 90, 1), periodic=True),  # one broad peak, sd > 60°
+            1 + 0.3 * np.cos(np.radians(2 * dih)),  # two bumps, max/min < 2
+        ],
+    )
+    def test_flat_dihedrals(self, hist):
+        assert describe_distribution(self.dih, hist, "dihedral")["flags"] == ["flat"]
+
+    def test_bimodal_distance(self):
+        x = np.arange(0.005, 6, 0.01)
+        h = self.gauss(x, (2.6, 0.05, 0.7), (3.2, 0.08, 0.3))
+        d = describe_distribution(x, h, "distance")
+        assert d["flags"] == ["multimodal"]
+        assert [p["position"] for p in d["peaks"]] == pytest.approx(
+            [2.6, 3.2], abs=0.01
+        )
+
+    def test_empty_histogram_and_bad_kind(self):
+        d = describe_distribution(self.ang, np.zeros_like(self.ang), "angle")
+        assert np.isnan(d["mean"]) and d["peaks"] == [] and d["flags"] == []
+        with pytest.raises(ValueError, match="kind"):
+            describe_distribution(self.ang, np.ones_like(self.ang), "angles")

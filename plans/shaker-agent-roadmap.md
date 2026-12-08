@@ -119,7 +119,7 @@ printing/plotting functions call the new structured functions.
 |---|---|---|---|
 | S1 | `bead_neighbours` returns `{bead: [neighbours]}`. Rings only printed; **link provenance lost** (direct bond vs via unmapped atom X vs shared atom). | New `survey_beads(...)` → neighbours, per-pair link type and linker atoms, rings (`_bead_rings`), angle paths (3), dihedral paths (4), skip-bead triplets, and a default "hangs-from" bond set. Optionally RDKit-derived per-bead chemistry (aromatic, ring membership, element counts). `bead_neighbours` becomes a wrapper. | P0 |
 | S2 | Per-term CG-vs-AA comparison (`_bonded_summary`, `_term_hints`) only reachable inside `plot_bonded_distributions`, which returns `fig`. | Public `compare_bonded(ref, cg, prev=None)` → list of dicts (mean, sd, Δ, OC, W, status, mean_off, hints, better/worse vs prev). Plot calls it. | P0 |
-| S3 | Distribution *shape* judged by viewing a PNG (SKILL.md rule 3). | `describe_distribution(bins, hist)` → n_peaks, peak positions + weights, p1/p50/p99, skew, near-linear/flat/planar flags. Also an optional compact 16–24-bin quantized profile string for the model. This replaces vision. | P0 |
+| S3 | Distribution *shape* judged by viewing a PNG (SKILL.md rule 3). | `describe_distribution(bins, hist)` → n_peaks, peak positions + weights, p1/p50/p99, skew, near-linear/flat/planar flags. Also an optional compact 16–24-bin quantized profile string for the model. This replaces vision. | P0. **Done 2026-12-08:** `shaker.describe_distribution(bins, hist, kind)` (in `shaker/plot.py`, next to the report statistics) → mean, sd, p01/p99, peaks (position, weight, sd per basin) and flags (multimodal, flat, planar, near-linear). Smoothing σ = support/24 (15° for dihedrals; p01–p99 range otherwise); a peak counts if its prominence is ≥ 0.3 × its own height; peaks with < 10 % of the distribution are merged into their neighbours. p50 and skew left out (nothing uses them). It replaces `_n_peaks` everywhere: `_term_hints` returns its flags, and the bonded report shows the AA peak positions, e.g. `multimodal (-119, +121)`. Calibrated on all 135 AA bonds, angles and dihedrals of 1MNA, GPC, TPP and BasicParam (stable for σ 12–15°, own-height threshold 0.25–0.3). Profile string not added. |
 | S4 | `bonded_estimator` returns **itp text**. k values, "capped from k=…", type-10 switches only in comments. | Refactor `_estimate_bonded_from_dict` to return term records (kind, indices, names, r0/θ0, k, func type, capped_from, notes). Then format text from them. | P0. **Done 2026-12-07:** `bonded_estimator(..., as_terms=True)` returns the records (kind, beads, funct, ref, ref_estimated, k, k_estimated, capped_from, notes, fourier); the text is formatted from them and is byte-identical on the 1MNA/GPC/TPP reference term lists. |
 | S5 | `runSim` depends on cwd, **deletes `m.* r.* p.* pbc.* step* crash*` in cwd**, reports via print + `runSim.status` text. `prepare_setup_water`, `plot_sasa_dir(root="./SASA")` also cwd-based. | Add `run_dir=` (pass `cwd=` to subprocesses instead of `os.chdir`). Return a `RunResult` (per stage: finished, steps, Fmax (informational), LINCS warnings, stopped_early, ns/day; crash files; iter_dir; itp hash). `_stage_report` already builds most of it. Add an `mdrun_opts` profile (threads, `-nb`, pinning offset) for replicates (P10). | P0 |
 | S6 | `record_iteration` stores only ✓/⚠/✗ **counts**, mean OC, SASA %. Returns a path. | Also store per-term summary (from S2) and overlap per-bead/worst pairs. Return the metrics dict. Add `iteration_history(run_dir)` returning data. Stop criteria need per-term data. | P0 |
@@ -147,6 +147,12 @@ iterations and is withdrawn; new runs are summarised in 4b):
   The plan is to fix the peak detector in Shaker (S3). The check script
   (`/local/pcardona/shaker_agent_work/flat_check/check_flat.py`) is temporary,
   and is replaced by Shaker's detector once that exists.
+  **Done (S3, 2026-12-08):** `describe_distribution` replaces `_n_peaks` and
+  check_flat.py (which no longer runs, since `_n_peaks` is gone). On the 8 R24
+  `flat` dihedrals it gives the same split: 5 multimodal, 3 flat (GPC D01, D02;
+  TPP D07). On angles it also finds secondary populations the old detector
+  missed (e.g. TPP PYR1-PYR3-THA1 113°/139°, C1-P1-P2 119°/155°; GPC
+  P1-ALC1-ALC2 95°/135°). Work files: `/local/pcardona/shaker_agent_work/phase1/s3/`.
 - The report has no topology: no "parameterized vs emergent", no current
   r0/k/funct. Prev-run changes are status flips only, without uncertainty.
 - Nothing is printed for a single dataset (AA-only survey).
@@ -522,7 +528,7 @@ Open (raised by Phase 0, 2026-12-07):
 
 | # | question | where it came from |
 |---|---|---|
-| O1 | **R24 for multimodal torsions.** Judge a torsion by the sd of each peak instead of the overall circular sd, so that a two-peak torsion is not tagged `flat`? Plan: first give Shaker a better peak detector (S3), then base the tag on it. The `sharp` / `borderline` / `flat` tags would change the same way. | `evals/phase0/results/2026-12-07_r24_flat_check.md`: 5 of 8 `flat` tags are two-peak torsions; TPP D06 (minima at about ±120°) confirmed from the histogram. |
+| O1 | **R24 for multimodal torsions.** Judge a torsion by the sd of each peak instead of the overall circular sd, so that a two-peak torsion is not tagged `flat`? Plan: first give Shaker a better peak detector (S3), then base the tag on it. The `sharp` / `borderline` / `flat` tags would change the same way. S3 is done (2026-12-08); the R24 tag change in the harness is still to do. | `evals/phase0/results/2026-12-07_r24_flat_check.md`: 5 of 8 `flat` tags are two-peak torsions; TPP D06 (minima at about ±120°) confirmed from the histogram. |
 
 ## Sources
 

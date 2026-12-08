@@ -1,6 +1,7 @@
 """Publication-quality distribution and SASA plots."""
 
 import math
+from itertools import pairwise
 from pathlib import Path
 
 import matplotlib as mpl
@@ -470,7 +471,8 @@ def plot_bonded_distributions(
 
         “Mean-off” flags a term when its mean differs from the reference by
         more than the reference's standard deviation, and hints about the
-        reference distribution (see :func:`_term_hints`).
+        shape of the reference distribution, with peak positions for
+        multimodal terms (see :func:`shaker.describe_distribution`).
 
         Each further dataset (e.g. Prev. CG) gets only its count line
         and the terms whose mark differs from the second dataset's.
@@ -804,47 +806,107 @@ def _hist_stats(bins, hist, periodic=False):
     return float(mean), float(np.sqrt(np.sum(w * dev**2)))
 
 
-def _term_hints(cat, bins, hist):
+def describe_distribution(bins, hist, kind):
     """
-    Hints about a reference distribution for the bonded report: multimodal
-    (any term), flat / planar (dihedrals), near-linear (angles).
-    """
-    x, h = np.asarray(bins, float), np.nan_to_num(np.asarray(hist, float))
-    if h.sum() == 0:
-        return []
-    periodic = cat == "dihedrals"
-    mean, sd = _hist_stats(x, h, periodic)
-    hints = ["multimodal"] if _n_peaks(h, periodic) > 1 else []
-    if periodic and sd > 60 and not hints:  # broad single peak, not several
-        hints.append("flat")
-    elif periodic and sd < 20 and min(abs(mean), 180 - abs(mean)) < 20:
-        hints.append("planar")
-    if cat == "angles":
-        p99 = x[np.searchsorted(np.cumsum(h) / h.sum(), 0.99)]
-        if mean > 150 or p99 > 170:
-            hints.append("near-linear")
-    return hints
+    Shape of one bonded-term histogram: its peaks and the flags shown as
+    hints in the bonded report.
 
+    The histogram is smoothed with a Gaussian of sd = support / 24, the
+    support being 360° for dihedrals (so 15°) and the 1st-99th percentile
+    range otherwise. A peak counts if it rises above the higher of its two
+    bases (scipy prominence) by at least 30 % of its height. Its basin runs
+    to the lowest points between it and the neighbouring peaks; while a
+    basin holds less than 10 % of the distribution, its peak is dropped.
 
-def _n_peaks(hist, periodic=False, width=5, prominence=0.2):
+    Parameters
+    ----------
+    bins, hist : array-like
+        Bin centres and histogram (any normalisation), as in the
+        `measure_bonded_terms` output.
+    kind : {"distance", "angle", "dihedral"}
+
+    Returns
+    -------
+    dict
+        ``mean``, ``sd``: of the whole histogram (circular for dihedrals).
+        ``p01``, ``p99``: 1st and 99th percentiles (None for dihedrals).
+        ``peaks``: ``{"position", "weight", "sd"}`` per peak, by position:
+        the top of the smoothed peak, the fraction of the distribution in
+        its basin and the basin's sd.
+        ``flags``: ``multimodal`` (two or more peaks), ``flat`` (dihedral
+        with no clear peak: highest / lowest smoothed density < 2, or one
+        peak with sd > 60°), ``planar`` (one dihedral peak within 20° of 0
+        or 180° with sd < 20°), ``near-linear`` (angle with mean > 150° or
+        p99 > 170°).
     """
-    Number of clear peaks in a histogram: after a `width`-bin moving average,
-    peaks standing out by at least `prominence` × the highest point. For
-    `periodic` data the ends wrap around, so a peak across ±180° counts once.
-    """
-    kernel = np.ones(width) / width
+    if kind not in ("distance", "angle", "dihedral"):
+        raise ValueError(f"kind must be distance, angle or dihedral, not {kind!r}")
+    x = np.asarray(bins, float)
+    w = np.clip(np.nan_to_num(np.asarray(hist, float)), 0, None)
+    periodic = kind == "dihedral"
+    out = {"mean": np.nan, "sd": np.nan, "p01": None, "p99": None}
+    out |= {"peaks": [], "flags": []}
+    if w.sum() == 0:
+        return out
+    w = w / w.sum()
+    out["mean"], out["sd"] = _hist_stats(x, w, periodic)
+    step = float(np.mean(np.diff(x)))
     if periodic:
-        pad = width // 2
-        h = np.convolve(
-            np.concatenate([hist[-pad:], hist, hist[:pad]]), kernel, "valid"
-        )
-        h = np.roll(h, -np.argmin(h))  # lowest point at the ends: no split peaks
+        support, d = 360.0, (x[:, None] - x[None, :] + 180) % 360 - 180
     else:
-        h = np.convolve(hist, kernel, "same")
-    peaks, _ = find_peaks(
-        np.concatenate([[0], h, [0]]), prominence=prominence * h.max()
-    )
-    return len(peaks)
+        cdf = np.cumsum(w)
+        out["p01"], out["p99"] = (
+            float(x[np.searchsorted(cdf, q)]) for q in (0.01, 0.99)
+        )
+        support, d = max(out["p99"] - out["p01"], step), x[:, None] - x[None, :]
+    kern = np.exp(-0.5 * (d / max(support / 24, step / 2)) ** 2)
+    s = kern @ w / kern.sum(axis=1) / step  # smoothed density per unit of x
+    if periodic:  # start at the lowest point, so no peak spans the ends
+        start = int(np.argmin(s))
+        x, w, s = (np.roll(a, -start) for a in (x, w, s))
+
+    y = np.concatenate([[s.min()], s, [s.min()]])  # so a peak at an end counts
+    idx, props = find_peaks(y, prominence=0)
+    tops = list(idx[props["prominences"] >= 0.3 * y[idx]] - 1)
+    peaks = _basins(x, w, s, tops, periodic)
+    while len(peaks) > 1 and min(p["weight"] for p in peaks) < 0.1:
+        # drop the smallest peak; its basin joins the neighbouring ones
+        del tops[int(np.argmin([p["weight"] for p in peaks]))]
+        peaks = _basins(x, w, s, tops, periodic)
+    out["peaks"] = sorted(peaks, key=lambda p: p["position"])
+
+    flags = out["flags"]
+    if periodic and (
+        not peaks or s.max() < 2 * s.min() or (len(peaks) == 1 and peaks[0]["sd"] > 60)
+    ):
+        flags.append("flat")
+    elif len(peaks) > 1:
+        flags.append("multimodal")
+    elif (
+        periodic
+        and peaks[0]["sd"] < 20
+        and 90 - abs(abs(peaks[0]["position"]) - 90) < 20
+    ):
+        flags.append("planar")
+    if kind == "angle" and (out["mean"] > 150 or out["p99"] > 170):
+        flags.append("near-linear")
+    return out
+
+
+def _basins(x, w, s, tops, periodic):
+    """
+    Position, weight and sd of each peak in `tops` (sorted indices), its
+    basin running to the lowest points of `s` between neighbouring tops.
+    """
+    cuts = [a + int(np.argmin(s[a : b + 1])) for a, b in pairwise(tops)]
+    return [
+        {
+            "position": float(x[top]),
+            "weight": float(w[lo + 1 : hi + 1].sum()),
+            "sd": _hist_stats(x[lo + 1 : hi + 1], w[lo + 1 : hi + 1], periodic)[1],
+        }
+        for top, (lo, hi) in zip(tops, pairwise([-1, *cuts, len(s) - 1]))
+    ]
 
 
 def _bonded_summary(ref, other, categories=("distances", "angles", "dihedrals")):
@@ -852,7 +914,8 @@ def _bonded_summary(ref, other, categories=("distances", "angles", "dihedrals"))
     Compare two `measure_bonded_terms` dicts term by term, `ref` being the
     reference. Returns one dict per term with keys: type, term, ref_mean,
     ref_sd, mean, sd, delta (wrapped to ±180 for dihedrals), oc, w, status
-    ("✓"/"⚠"/"✗" from OC) and mean_off (|delta| > ref_sd).
+    ("✓"/"⚠"/"✗" from OC), mean_off (|delta| > ref_sd), and hints and peaks
+    (flags and peak positions of the reference, from `describe_distribution`).
     """
     summary = []
     for cat in categories:
@@ -861,7 +924,8 @@ def _bonded_summary(ref, other, categories=("distances", "angles", "dihedrals"))
             ref_bins, ref_hist = ref[cat]["bins"], ref[cat]["hist"][i]
             bins, hist = other[cat]["bins"], other[cat]["hist"][i]
             oc, w = _distribution_metrics(ref_bins, ref_hist, bins, hist, periodic)
-            ref_mean, ref_sd = _hist_stats(ref_bins, ref_hist, periodic)
+            ref_shape = describe_distribution(ref_bins, ref_hist, cat[:-1])
+            ref_mean, ref_sd = ref_shape["mean"], ref_shape["sd"]
             mean, sd = _hist_stats(bins, hist, periodic)
             delta = mean - ref_mean
             if periodic:
@@ -879,7 +943,8 @@ def _bonded_summary(ref, other, categories=("distances", "angles", "dihedrals"))
                     "w": float(w),
                     "status": _oc_status(oc),
                     "mean_off": abs(delta) > ref_sd,
-                    "hints": _term_hints(cat, ref_bins, ref_hist),
+                    "hints": ref_shape["flags"],
+                    "peaks": [p["position"] for p in ref_shape["peaks"]],
                 }
             )
     return summary
@@ -915,6 +980,8 @@ def _bonded_report(summaries, labels, only_flagged=False):
         if only_flagged and t["status"] == "✓" and not t["mean_off"] and not hints:
             continue
         d = 2 if t["type"] == "distance" else 1  # decimals: Å vs degrees
+        if "multimodal" in hints:
+            hints[hints.index("multimodal")] = f"multimodal ({_peak_list(t)})"
         rows.append(
             (
                 f"  {t['term']}",
@@ -957,17 +1024,23 @@ def _bonded_report(summaries, labels, only_flagged=False):
 
     if any_hints:
         lines.append(
-            f"(hints, from {ref}: multimodal = several clear peaks, one harmonic "
-            "can't fit; flat = one broad dihedral peak (sd > 60°), likely needs no "
-            "potential; planar = "
-            "dihedral near 0/180° with sd < 20°, improper candidate; near-linear = "
-            "angle mean > 150° or reaching 170°, unstable in dihedrals)"
+            f"(hints, from {ref}: multimodal (peak positions) = two or more clear "
+            "peaks, one harmonic can't fit; flat = dihedral with no clear peak, "
+            "likely needs no potential; planar = one dihedral peak near 0/180° with "
+            "sd < 20°, improper candidate; near-linear = angle mean > 150° or "
+            "p99 > 170°, unstable in dihedrals)"
         )
     lines.append(
         f"(OC ✓ ≥ {_OC_GOOD:.2f}, ⚠ ≥ {_OC_WARN:.2f}; mean-off: |Δ| > {ref} sd; "
         "distances Å, angles/dihedrals °)"
     )
     return "\n".join(lines)
+
+
+def _peak_list(t):
+    """Reference peak positions of a summary term: '-119, +121' for dihedrals."""
+    fmt = {"distance": ".1f", "angle": ".0f", "dihedral": "+.0f"}[t["type"]]
+    return ", ".join(f"{p:{fmt}}" for p in t["peaks"])
 
 
 def _status_counts(summary):

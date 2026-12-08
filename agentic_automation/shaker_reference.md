@@ -41,6 +41,7 @@ shaker.set_options(
 | `runSim(prodOPT="-pin on -nt 8", keep_last=-1)` | min → rel (10 ns) → prod (200 ns) in cwd | `m/r/p.*`, `pbc.pdb/.xtc`, `runSim.status`, new `iter_N_<stamp>/`; returns None | see "Running simulations" |
 | `list_iterations(run_dir)` | checkpoint folders | `[Path, ...]` oldest → newest | each holds itp, `pbc.pdb/.xtc`, `mapping.json` (if passed), `metrics.json` (if recorded) |
 | `measure_bonded_terms(u, resname, dist_tgts, ang_tgts, dihed_tgts, stride=1)` | histograms | `{'distances'/'angles'/'dihedrals': {'bins','hist','targets'}}` | `hist[i]` is a density over bin centres for `targets[i]`. **No PBC handling**: use PBC-fixed trajectories |
+| `describe_distribution(bins, hist, kind)` | shape of one histogram; `kind` = `"distance"`, `"angle"` or `"dihedral"` | `{'mean','sd','p01','p99','peaks','flags'}`; `peaks` = `[{'position','weight','sd'}, ...]` by position; `flags` from multimodal, flat, planar, near-linear | pass `meas[cat]["bins"], meas[cat]["hist"][i]`. Same flags as the bonded report's hints. `p01`/`p99` are None for dihedrals |
 | `plot_bonded_distributions(AA, CG, [prev], labels=, colors=)` | comparison figure | `fig`; saves `cleanbonds.svg`; **prints a report** | datasets must share targets and bins. `only_flagged=True` lists only ⚠/✗/mean-off terms |
 | `assess_overlap_matrix(u_aa, u_cg, resname)` | all bead-pair distance overlap | `(oc, fig, axes)`, `oc = {'matrix','overlaps','pairs','bead_names'}`; saves `overlap_matrix.svg`; **prints a summary** | PBC-correct. `print_matrix=True` adds the full N×N matrix (grows with N²) |
 | `record_iteration(run_dir, note=, overlap=oc, bonded=(AA, CG), sasa=sasa_values)` | stores this iteration's scores | `metrics.json` in the latest `iter_*`; **prints the history table** | nothing is re-measured; call after the analysis of each run. Calling it again overwrites the latest folder's `metrics.json` (new timestamp, and the note you pass) |
@@ -84,7 +85,7 @@ Bonded: CG vs AA
 distances (Å)
   WR1-LWR             13.90 ± 1.00  12.70 ± 1.80  -1.20  OC 0.60  W 1.25  ✗ mean-off
 angles (°)
-  WR5-WR6-WR7          161.5 ± 6.6  154.4 ± 10.1   -7.1  OC 0.64   W 7.2  ✗ mean-off
+  WR5-WR6-WR7          161.5 ± 6.6  154.4 ± 10.1   -7.1  OC 0.64   W 7.2  ✗ mean-off  near-linear
 5 terms: 2 ✓  1 ⚠  2 ✗, 2 mean-off
 
 Prev. CG vs AA: 5 terms: 3 ✓  2 ⚠  0 ✗, 0 mean-off
@@ -92,6 +93,9 @@ Prev. CG vs AA: 5 terms: 3 ✓  2 ⚠  0 ✗, 0 mean-off
   CG better: WR1-WR2 ⚠→✓ (OC 0.76→0.95)
 ```
 - `mean-off`: |Δ mean| > the reference's sd (a shifted peak even if OC looks fine).
+- Last column: hints about the AA shape, the flags of `describe_distribution`. `multimodal` comes
+  with the AA peak positions, e.g. `multimodal (-119, +121)`. `near-linear` is always shown; the
+  others only on ⚠/✗ terms.
 - Dihedral mean, sd, Δ and W are circular (-179° vs 179° are 2° apart).
 - Plot annotations show the same OC/W numbers.
 

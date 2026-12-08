@@ -29,7 +29,7 @@ from shaker.overlap import (
     _compute_overlap_matrix,
     _measure_intra_bead_distances,
 )
-from shaker.plot import _bonded_summary, _hist_stats, _term_hints
+from shaker.plot import _bonded_summary, _hist_stats, describe_distribution
 
 sys.path.insert(0, str(Path(__file__).parent))
 import extras
@@ -92,9 +92,8 @@ def describe(meas, cat, i):
     mean, sd = _hist_stats(bins, hist, periodic=cat == "dihedrals")
     rec = {"mean": round(mean, 2), "sd": round(sd, 2)}
     rec.update({k: round(v, 2) for k, v in extras.support(bins, hist).items()})
-    rec["hints"] = _term_hints(
-        cat, bins, hist
-    )  # Shaker: multimodal / flat / planar / near-linear
+    # Shaker: multimodal / flat / planar / near-linear
+    rec["hints"] = describe_distribution(bins, hist, cat[:-1])["flags"]
     rec["tags"] = extras.extra_tags(cat, sd)
     if cat == "angles":
         rec["reaches_140"] = extras.reaches_140(bins, hist)
