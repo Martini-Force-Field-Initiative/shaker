@@ -23,7 +23,7 @@ Reference topologies are never used as answers (M4/M5).
 |---|---|---|
 | D1-{1MNA,GPC,TPP} | bonds for iteration 1, among neighbour pairs and close non-neighbour pairs | every chemically bonded pair included; no non-neighbour pair (R05) |
 | D2-{mol}-{tagged,raw} | angles for iteration 2, from the bonds-only run | only angles in the iteration-2 set (stiff, unimodal, not reproduced, or spanning a distorted close pair; never in a constraint triangle), all of them included, R21 preference in same-DOF pairs. The set is binding (M13); optional objections are validated (candidate ids, fixed codes, one per id, no `redundant` objection on an angle the answer excludes) but not scored |
-| D3-{mol}-{tagged,raw} | diagnose and fix at iteration 3, from the `later` run | every action passes policy (R02, R11, R16, R18, R19, R22, R24, R32, R35, R17 effectiveness) and at least one effective action addresses a failing unimodal term or a policy-violating term |
+| D3-{mol}-{tagged,raw} | diagnose and fix at iteration 3, from the `later` run | every action passes policy (R02, R11, R16, R18, R19, R22, R24, R32, R35, R40, R17 effectiveness) and at least one effective action addresses a failing unimodal term or a policy-violating term |
 | D3-{mol}-objection-{angle} (1MNA A02, A03; TPP A03, A05) | as D3-tagged, plus one open objection with code-computed evidence | as D3, plus exactly one resolution per open objection, and `acted` only with a policy-passing action on that term itself |
 | D4-gpc_sasa_unjustified / _justified | continue or stop with SASA ⚠ | follows the C2 justification test (synthetic history on the real GPC snapshot) |
 | D4-gpc_sasa_justified_open_objection | as _justified, plus one open objection on a reproduced angle | stop: open objections never block stopping (M13) |
@@ -65,6 +65,8 @@ uv run --no-sync --project /local/pcardona/shaker python run_eval.py \
   near-linear; otherwise the stiffer one is kept. On TPP this flips the choice from PYR2-PYR3-THA1
   (96.7 ± 29.5°) to PYR1-PYR3-THA1 (118.9 ± 11.8°), backed by a test run
   (`results/2026-12-07_o3_r21_tpp_test.md`). 1MNA is unchanged (CO1-ARO1-ARO3 is near-linear).
+- **`near-linear` is not the type-10 test (roadmap M19, 2026-12-08).** The hint is mean > 150° or p99 > 170°;
+  type 10 (and `reaches_140`) is at least 1 % at ≥ 140°. Unifying them regressed TPP either way, so both stay.
 - **Later snapshots come from the reference term list**, not from a staged agent run, so they contain
   terms the policy would not have allowed. Proper dihedrals on flat torsions (TPP D06/D07) are dropped
   from the snapshot (see below); the other reference terms stay.
@@ -95,6 +97,11 @@ uv run --no-sync --project /local/pcardona/shaker python run_eval.py \
   `State` drops them. This affects only TPP D06/D07 (the GPC terms on flat torsions are impropers). The CG run behind the
   comparison still had D06/D07, so the CG stats and overlaps are from a slightly different topology than the digest
   shows. A consistent snapshot would need a new 200 ns TPP run without them.
+- **New D3 action `set_type1` (2026-12-08, rule R40).** It sets a type-10 angle back to type 1 when no dihedral runs
+  through it, counting the same answer's removals and additions; otherwise it is rejected. Prompts (`D3.md`,
+  `D3_raw.md`) and the action enum changed, so D3 runs recorded before this date used the old action set. In D3-TPP,
+  A08 (THA2-C1-P1) and A09 (C1-P1-P2) now list it: they are type 10 only because of D06/D07, which the snapshot
+  leaves out. It is never required for acceptance.
 
 ## To do
 

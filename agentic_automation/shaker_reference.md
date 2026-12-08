@@ -41,7 +41,7 @@ shaker.set_options(
 | `runSim(prodOPT="-pin on -nt 8", keep_last=-1)` | min → rel (10 ns) → prod (200 ns) in cwd | `m/r/p.*`, `pbc.pdb/.xtc`, `runSim.status`, new `iter_N_<stamp>/`; returns None | see "Running simulations" |
 | `list_iterations(run_dir)` | checkpoint folders | `[Path, ...]` oldest → newest | each holds itp, `pbc.pdb/.xtc`, `mapping.json` (if passed), `metrics.json` (if recorded) |
 | `measure_bonded_terms(u, resname, dist_tgts, ang_tgts, dihed_tgts, stride=1)` | histograms | `{'distances'/'angles'/'dihedrals': {'bins','hist','targets'}}` | `hist[i]` is a density over bin centres for `targets[i]`. **No PBC handling**: use PBC-fixed trajectories |
-| `describe_distribution(bins, hist, kind)` | shape of one histogram; `kind` = `"distance"`, `"angle"` or `"dihedral"` | `{'mean','sd','p01','p99','peaks','flags'}`; `peaks` = `[{'position','weight','sd'}, ...]` by position; `flags` from multimodal, flat, planar, near-linear | pass `meas[cat]["bins"], meas[cat]["hist"][i]`. Same flags as the bonded report's hints. `p01`/`p99` are None for dihedrals |
+| `describe_distribution(bins, hist, kind)` | shape of one histogram; `kind` = `"distance"`, `"angle"` or `"dihedral"` | `{'mean','sd','p01','p99','peaks','flags'}`; `peaks` = `[{'position','weight','sd'}, ...]` by position; `flags` from multimodal, flat, planar, near-linear | pass `meas[cat]["bins"], meas[cat]["hist"][i]`. Same flags as the bonded report's hints. `p01`/`p99` are None for dihedrals. `near-linear` = mean > 150° or p99 > 170° (not the estimator's type-10 test) |
 | `plot_bonded_distributions(AA, CG, [prev], labels=, colors=)` | comparison figure | `fig`; saves `cleanbonds.svg`; **prints a report** | datasets must share targets and bins. `only_flagged=True` lists only ⚠/✗/mean-off terms |
 | `assess_overlap_matrix(u_aa, u_cg, resname)` | all bead-pair distance overlap | `(oc, fig, axes)`, `oc = {'matrix','overlaps','pairs','bead_names'}`; saves `overlap_matrix.svg`; **prints a summary** | PBC-correct. `print_matrix=True` adds the full N×N matrix (grows with N²) |
 | `record_iteration(run_dir, note=, overlap=oc, bonded=(AA, CG), sasa=sasa_values)` | stores this iteration's scores | `metrics.json` in the latest `iter_*`; **prints the history table** | nothing is re-measured; call after the analysis of each run. Calling it again overwrites the latest folder's `metrics.json` (new timestamp, and the note you pass) |
@@ -120,8 +120,10 @@ SASA (`plot_sasa_dir`): mean ± std per folder, and vs `AA`: Δ nm², %, mark.
 ## Estimator rules (`bonded_estimator`)
 - Bond k > 25000 → written as a constraint.
 - Angle k capped at 250 (original k in a comment).
-- Angle θ0 > 140° that is part of a listed dihedral → type 10 (restricted bending), k ×1.1;
-  if θ0 > 150° also k ×1.2 and θ0 capped at 150° with a warning comment (pick another dihedral).
+- Angle in a listed dihedral with at least 1 % of its AA distribution at ≥ 140° → type 10
+  (restricted bending), k ×1.1; if θ0 > 150° also k ×1.2 and θ0 capped at 150° with a warning comment
+  (pick another dihedral). This is broader than the report's `near-linear` hint (mean > 150° or
+  p99 > 170°): an angle can get type 10 without the hint.
 - Impropers: harmonic (type 2), k capped at 250. Proper dihedrals: fitted, type 9 (several terms).
 - `use_indices=True` numbers beads by their order in `cg_mapped.gro` (= mapping order); names kept
   as comments. Default is names.

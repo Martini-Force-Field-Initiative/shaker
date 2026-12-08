@@ -115,7 +115,10 @@ def bonded_estimator(
     res_bend_fraction : float, optional
         Fraction of the angle's distribution at or above `res_bend_angle`
         needed for type 10. Default is 0.01 (1 % of the frames), so a few
-        stray frames don't switch the type.
+        stray frames don't switch the type. This test is broader than the
+        bonded report's ``near-linear`` hint (mean > 150° or 99th percentile
+        > 170°, see `describe_distribution`), so an angle can get type 10
+        without that hint.
     start : int, optional
         First frame to analyze. Default is 0.
     stop : int or None, optional

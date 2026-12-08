@@ -15,7 +15,8 @@ Rules (apply them to the data yourself):
 - Never add an angle whose three bead pairs are all constraints (a bond on any side doesn't count).
 - No dihedral without both its angles (or a 1-3 bond replacing one). Proper dihedrals only when the AA
   torsion sd is below 40° (60° is the hard limit, and 40–60° only from iteration 4). An angle that
-  reaches 140° in AA and lies inside a dihedral must be type 10.
+  reaches 140° in AA and lies inside a dihedral must be type 10. A type-10 angle that no dihedral runs
+  through any more (counting this round's removals and additions) goes back to type 1 with set_type1.
 - shift_ref only on a term whose CG mean is off; scale_k needs a term with a single k (not a constraint
   or a multi-term proper); an angle already at k 250 can't be made stiffer.
 - At most 4 constraints per bead.
@@ -28,7 +29,7 @@ Rules (apply them to the data yourself):
   the policy doesn't allow the change it asks for, don't make it.
 
 Actions: add_angle, add_proper, add_improper (target a candidate id not in the topology), add_1_3_bond
-(target a non-neighbour pair id), shift_ref, scale_k, set_type10, remove_term (target a term in the
+(target a non-neighbour pair id), shift_ref, scale_k, set_type10, set_type1, remove_term (target a term in the
 topology), add_exclusion (target a pair id), no_change.
 
 Output (the JSON, or the tool arguments): {"diagnosis": one or two sentences, "actions": [{"action", "target", "reason"}, ...]},

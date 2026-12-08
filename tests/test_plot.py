@@ -156,15 +156,15 @@ class TestDescribeDistribution:
 
     def test_minor_angle_peak_counts_from_10_percent(self):
         # A narrow main peak with a separate 15 % population is multimodal ...
-        h = self.gauss(self.ang, (120, 6, 0.85), (155, 5, 0.15))
+        h = self.gauss(self.ang, (85, 6, 0.85), (120, 5, 0.15))
         d = describe_distribution(self.ang, h, "angle")
         assert d["flags"] == ["multimodal"]
-        assert [p["position"] for p in d["peaks"]] == pytest.approx([120, 155], abs=1)
+        assert [p["position"] for p in d["peaks"]] == pytest.approx([85, 120], abs=1)
         assert [p["weight"] for p in d["peaks"]] == pytest.approx(
             [0.85, 0.15], abs=0.01
         )
         # ... but a 5 % one is dropped and its weight goes to the main peak.
-        h = self.gauss(self.ang, (120, 6, 0.95), (155, 5, 0.05))
+        h = self.gauss(self.ang, (85, 6, 0.95), (120, 5, 0.05))
         d = describe_distribution(self.ang, h, "angle")
         assert d["flags"] == [] and d["peaks"][0]["weight"] == pytest.approx(1)
 

@@ -371,6 +371,7 @@ ACTIONS = [
     "shift_ref",
     "scale_k",
     "set_type10",
+    "set_type1",
     "add_exclusion",
     "remove_term",
     "no_change",
@@ -383,7 +384,13 @@ def check_actions(st, actions):
     added_angles = {a["target"] for a in actions if a["action"] == "add_angle"}
     added_13 = {a["target"] for a in actions if a["action"] == "add_1_3_bond"}
     t10 = {a["target"] for a in actions if a["action"] == "set_type10"}
+    t1 = {a["target"] for a in actions if a["action"] == "set_type1"}
     removed = {a["target"] for a in actions if a["action"] == "remove_term"}
+    added_dihedrals = {
+        a["target"]
+        for a in actions
+        if a["action"] in ("add_proper", "add_improper") and a.get("target") in st.cand
+    }
 
     def angle_present(beads):
         aid = st.by_beads.get(tuple(beads))
@@ -391,7 +398,9 @@ def check_actions(st, actions):
 
     def angle_type10(beads):
         aid = st.by_beads.get(tuple(beads))
-        return aid in t10 or (aid in st.top and st.top[aid]["funct"] == 10)
+        return aid not in t1 and (
+            aid in t10 or (aid in st.top and st.top[aid]["funct"] == 10)
+        )
 
     for a in actions:
         act, tgt = a["action"], a.get("target")
@@ -517,7 +526,7 @@ def check_actions(st, actions):
                             False,
                             f"would be a constraint closing a constraint triangle around angle {', '.join(closed)} (R18); remove the angle in the same step",
                         )
-        elif act in ("shift_ref", "scale_k", "set_type10", "remove_term"):
+        elif act in ("shift_ref", "scale_k", "set_type10", "set_type1", "remove_term"):
             t = st.top.get(tgt)
             if t is None:
                 ok, why = False, "not in the topology"
@@ -549,6 +558,23 @@ def check_actions(st, actions):
                         )
             elif act == "set_type10" and (t["kind"] != "angle" or t["funct"] == 10):
                 ok, why = False, "not a type-1 angle"
+            elif act == "set_type1":
+                if t["kind"] != "angle" or t["funct"] != 10:
+                    ok, why = False, "not a type-10 angle"
+                else:
+                    through = [
+                        d for d in dihedrals_through(st, tgt) if d not in removed
+                    ]
+                    through += sorted(
+                        d
+                        for d in added_dihedrals
+                        if runs_through(st.cand[d]["beads"], t["beads"])
+                    )
+                    if through:
+                        ok, why = (
+                            False,
+                            f"dihedral {', '.join(through)} runs through this angle; it stays type 10 (R40)",
+                        )
             elif act == "remove_term" and t["kind"] == "angle":
                 i, j, k = t["beads"]
                 sub = st.by_beads.get((i, k))
@@ -587,13 +613,19 @@ def allowed_actions(st, cid):
     return acts
 
 
+def runs_through(dihedral_beads, angle_beads):
+    """True if the angle is i-j-k or j-k-l of the dihedral (either direction)."""
+    i, j, k = angle_beads
+    return any(
+        tuple(dihedral_beads[s : s + 3]) in ((i, j, k), (k, j, i)) for s in (0, 1)
+    )
+
+
 def dihedrals_through(st, aid):
-    i, j, k = st.cand[aid]["beads"]
     return [
         d
         for d, u in st.top.items()
-        if u["kind"] == "dihedral"
-        and any(tuple(u["beads"][s : s + 3]) in ((i, j, k), (k, j, i)) for s in (0, 1))
+        if u["kind"] == "dihedral" and runs_through(u["beads"], st.cand[aid]["beads"])
     ]
 
 

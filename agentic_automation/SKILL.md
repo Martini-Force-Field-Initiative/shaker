@@ -101,9 +101,9 @@ one `runSim` and its analysis.
    `measure_bonded_terms`. For each AA histogram, `shaker.describe_distribution(bins, hist[i], kind)`
    (`kind` = `"angle"` or `"dihedral"`) gives its sd, peaks and flags; note them per term. The flags
    are `multimodal` (two or more peaks, positions in `peaks`), `near-linear` (angle mean > 150° or
-   p99 > 170°), `flat` (dihedral with no clear peak) and `planar` (one dihedral peak near 0/180° with
-   sd < 20°); a term without `multimodal` is unimodal. Anything the CG run already reproduces from
-   bonds and non-bonded interactions needs no term.
+   p99 > 170°), `flat` (dihedral with no clear peak) and `planar` (one dihedral peak near 0/180°
+   with sd < 20°); a term without `multimodal` is unimodal. Anything the CG run already
+   reproduces from bonds and non-bonded interactions needs no term.
 3. **Iteration 2: the first angles.** Add the obvious angles among those the CG run misses: stiff
    (sd ≲ 15°), unimodal, along connected beads. A near-linear one is fine if no dihedral is planned
    through it. When two angles fix the same geometry, take the one further from 180° if either is
@@ -118,8 +118,13 @@ one `runSim` and its analysis.
 5. **No dihedral without its angles** (proper or improper). Before adding i-j-k-l, i-j-k and j-k-l
    must each be present as an angle term, **or** be replaced by a bond/constraint between the angle's
    outer beads (i-k or j-l), which closes a triangle. No other substitute counts. A dihedral needing
-   a near-linear angle gets type 10 on that angle (the estimator does this for any angle in a listed
-   dihedral with at least 1 % of its AA distribution at ≥ 140°), or a different quadruplet.
+   a near-linear angle gets type 10 on that angle, or a different quadruplet. The estimator sets type
+   10 on any angle in a listed dihedral with at least 1 % of its AA distribution at ≥ 140°. That test
+   is broader than the `near-linear` flag, so an angle can get type 10 without being flagged.
+   When no dihedral runs through a type-10 angle any more (its dihedral was removed), set it back to
+   type 1 in the same edit: run the estimator on that angle alone (no dihedral in its targets) and
+   paste its line, so the reference and k are the plain harmonic estimates (type 10 raised k and may
+   have moved the reference to 150°).
 6. Flat torsions never get a proper dihedral. Multimodal terms follow the order in `martini_rules.md`
    ("Multimodal distributions").
 

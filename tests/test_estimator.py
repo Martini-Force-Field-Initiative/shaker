@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 from scipy.stats import norm
 
+from shaker import describe_distribution
 from shaker.estimator import (
     _KB,
     _estimate_angle_params_from_hist,
@@ -550,19 +551,26 @@ class TestResBendFraction:
             as_terms=True,
             **kw,
         )
-        return terms[0]
+        return terms[0], hist
 
     def test_small_tail_stays_type_1(self):
-        assert self._angle_type(0.005)["funct"] == 1
+        assert self._angle_type(0.005)[0]["funct"] == 1
 
     def test_tail_of_one_percent_gives_type_10(self):
-        a = self._angle_type(0.02)
+        a, _ = self._angle_type(0.02)
         assert a["funct"] == 10
         assert "2.0% of the histogram is at θ≥140.0" in a["notes"][-1]
 
     def test_threshold_is_a_parameter(self):
-        assert self._angle_type(0.005, res_bend_fraction=0.001)["funct"] == 10
-        assert self._angle_type(0.02, res_bend_fraction=0.05)["funct"] == 1
+        assert self._angle_type(0.005, res_bend_fraction=0.001)[0]["funct"] == 10
+        assert self._angle_type(0.02, res_bend_fraction=0.05)[0]["funct"] == 1
+
+    def test_broader_than_the_report_near_linear_hint(self):
+        # Deliberately different tests (roadmap M19): this angle gets type 10
+        # but the bonded report doesn't call it near-linear.
+        a, hist = self._angle_type(0.02)
+        assert a["funct"] == 10
+        assert describe_distribution(self._BINS, hist, "angle")["flags"] == []
 
     def test_not_in_a_dihedral_stays_type_1(self):
         main = gaussian_hist(self._BINS, loc=150.0, scale=5.0)

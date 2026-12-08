@@ -837,7 +837,9 @@ def describe_distribution(bins, hist, kind):
         with no clear peak: highest / lowest smoothed density < 2, or one
         peak with sd > 60°), ``planar`` (one dihedral peak within 20° of 0
         or 180° with sd < 20°), ``near-linear`` (angle with mean > 150° or
-        p99 > 170°).
+        p99 > 170°). Not the same test as `bonded_estimator`'s switch to
+        type 10 (at least 1 % of the angle at ≥ 140°), which is broader: an
+        angle can get type 10 without this flag.
     """
     if kind not in ("distance", "angle", "dihedral"):
         raise ValueError(f"kind must be distance, angle or dihedral, not {kind!r}")
