@@ -12,6 +12,7 @@ from .plot import (
     _OC_GOOD,
     _OC_WARN,
     _finish_figure,
+    _hist_stats,
     _oc_status,
     _overlap_coefficient,
     _table,
@@ -30,8 +31,7 @@ def _make_overlap_cmap():
         ],
         N=512,
     )
-    cmap.set_bad(color="black")
-    return cmap
+    return cmap.with_extremes(bad="black")
 
 
 def _measure_intra_bead_distances(
@@ -320,7 +320,8 @@ def assess_overlap_matrix(
     verbose : bool or None, optional
         Whether to print a short summary: mean OC over all pairs,
         pair counts per ✓ (OC ≥ 0.80) / ⚠ (≥ 0.65) / ✗, each bead's mean OC
-        (worst first) and up to 5 worst pairs that are not ✓. Printed
+        (worst first) and up to 5 worst pairs that are not ✓, each with
+        its CG − AA mean distance (> 0: the CG beads sit too far apart). Printed
         regardless of `show`. None (default) uses the SHAKER-wide setting
         (see `set_options`), which is True unless changed.
     print_matrix : bool, optional
@@ -331,10 +332,25 @@ def assess_overlap_matrix(
     Returns
     -------
     overlap_results : dict
-        Output of _compute_overlap_matrix — contains the N×N overlap matrix,
-        per-pair overlap coefficients, pair labels, and bead names.
+        - matrix: the N×N OC matrix (1 on the diagonal); overlaps: each
+          pair's OC, in the order of pairs; pairs: ``(a, b)`` bead pairs;
+          bead_names.
+        - summary: what the printed summary shows, as data:
+
+          - mean_oc: mean OC over all pairs.
+          - counts: number of pairs per mark, ``{"✓": n, "⚠": n, "✗": n}``.
+          - beads: one dict per bead, worst first: bead, oc (its mean OC
+            with the other beads), status.
+          - pairs: one dict per pair, worst first: pair, oc, status,
+            ref_mean, ref_sd (AA distance, Å), mean, sd (CG), delta
+            (mean - ref_mean: > 0 means the CG beads sit further apart),
+            mean_off (abs(delta) > ref_sd). Means are taken from the
+            histograms, as in `compare_bonded`.
     fig : matplotlib.figure.Figure
     axes : tuple of (ax_matrix, ax_mean, ax_cbar)
+
+        For the data alone, pass ``outfile=None, show=False`` (nothing is
+        saved or displayed) and read ``overlap_results["summary"]``.
 
     Examples
     --------
@@ -383,6 +399,7 @@ def assess_overlap_matrix(
         outname=f"{save_npy}_cg",
     )
     oc = _compute_overlap_matrix(results_aa, results_cg)
+    oc["summary"] = _overlap_summary(oc, results_aa, results_cg)
 
     fig, axes = _plot_overlap_matrix(
         oc, vmin=vmin, vmax=vmax, title=title, cell_fontsize=cell_fontsize
@@ -400,18 +417,56 @@ def _bead_means(overlap_results):
     return np.nanmean(matrix, axis=1)
 
 
+def _overlap_summary(overlap_results, results_aa, results_cg):
+    """`assess_overlap_matrix`'s summary: mean OC, counts, beads and pairs."""
+    names = overlap_results["bead_names"]
+    pairs, overlaps = overlap_results["pairs"], overlap_results["overlaps"]
+    bead_means = _bead_means(overlap_results)
+    bins = results_aa["bins"]
+    pair_stats = []
+    for k in np.argsort(overlaps):  # worst first
+        ref_mean, ref_sd = _hist_stats(bins, results_aa["hist"][k])
+        mean, sd = _hist_stats(bins, results_cg["hist"][k])
+        pair_stats.append(
+            {
+                "pair": tuple(pairs[k]),
+                "oc": float(overlaps[k]),
+                "status": _oc_status(overlaps[k]),
+                "ref_mean": float(ref_mean),
+                "ref_sd": float(ref_sd),
+                "mean": float(mean),
+                "sd": float(sd),
+                "delta": float(mean - ref_mean),
+                "mean_off": bool(abs(mean - ref_mean) > ref_sd),
+            }
+        )
+    return {
+        "mean_oc": float(np.nanmean(overlaps)),
+        "counts": {m: sum(_oc_status(v) == m for v in overlaps) for m in "✓⚠✗"},
+        "beads": [
+            {
+                "bead": names[i],
+                "oc": float(bead_means[i]),
+                "status": _oc_status(bead_means[i]),
+            }
+            for i in np.argsort(bead_means)
+        ],
+        "pairs": pair_stats,
+    }
+
+
 def _overlap_report(overlap_results, print_matrix=False, n_worst=5):
     """
     Text summary for `assess_overlap_matrix`; see its `verbose` and
     `print_matrix`. Self-pairs are excluded from every mean.
     """
     names = overlap_results["bead_names"]
-    pairs, overlaps = overlap_results["pairs"], overlap_results["overlaps"]
+    summary = overlap_results["summary"]
     matrix = np.where(np.eye(len(names), dtype=bool), np.nan, overlap_results["matrix"])
     bead_means = _bead_means(overlap_results)
 
     title = "Overlap matrix: CG vs AA intra-bead distances"
-    lines = [f"{title}   {len(names)} beads, {len(pairs)} pairs"]
+    lines = [f"{title}   {len(names)} beads, {len(summary['pairs'])} pairs"]
     if print_matrix:
         # OC as ".81" to keep columns narrow; "-" on the diagonal.
         def cell(v):
@@ -424,28 +479,30 @@ def _overlap_report(overlap_results, print_matrix=False, n_worst=5):
         ]
         lines += _table(rows, align="<" + ">" * (len(names) + 1))
 
-    count = {m: sum(_oc_status(v) == m for v in overlaps) for m in "✓⚠✗"}
+    count = summary["counts"]
     lines.append(
-        f"mean OC {np.nanmean(overlaps):.2f}   "
+        f"mean OC {summary['mean_oc']:.2f}   "
         f"pairs: {count['✓']} ✓  {count['⚠']} ⚠  {count['✗']} ✗"
     )
 
     # Per-bead means, worst first, laid out column by column in 4 columns.
-    order = np.argsort(bead_means)
+    width = max(map(len, names))
     beads = [
-        f"{names[i]:<{max(map(len, names))}}  {bead_means[i]:.2f} {_oc_status(bead_means[i])}"
-        for i in order
+        f"{b['bead']:<{width}}  {b['oc']:.2f} {b['status']}" for b in summary["beads"]
     ]
     n_rows = -(-len(beads) // 4)
     lines.append("per bead (mean OC, worst first):")
     lines += ["  " + "     ".join(beads[r::n_rows]) for r in range(n_rows)]
 
     # Up to `n_worst` lowest pairs, leaving out those that are ✓ anyway.
-    worst = [k for k in np.argsort(overlaps) if _oc_status(overlaps[k]) != "✓"]
+    worst = [s for s in summary["pairs"] if s["status"] != "✓"]
     listed = "   ".join(
-        f"{'-'.join(pairs[k])} {overlaps[k]:.2f} {_oc_status(overlaps[k])}"
-        for k in worst[:n_worst]
+        f"{'-'.join(s['pair'])} {s['oc']:.2f} {s['status']} ({s['delta']:+.2f} Å)"
+        for s in worst[:n_worst]
     )
     lines += ["worst pairs:", f"  {listed or 'none (all ✓)'}"]
-    lines.append(f"(OC ✓ ≥ {_OC_GOOD:.2f}, ⚠ ≥ {_OC_WARN:.2f}; self-pairs excluded)")
+    lines.append(
+        f"(OC ✓ ≥ {_OC_GOOD:.2f}, ⚠ ≥ {_OC_WARN:.2f}; self-pairs excluded; "
+        "Å = CG − AA mean distance, > 0: too far apart)"
+    )
     return "\n".join(lines)

@@ -174,7 +174,9 @@ get values for new terms (list just those in its targets), and paste them into
   peak positions for `multimodal`), and for Prev. CG which terms got better or worse.
   `only_flagged=True` lists only the problem terms.
 - Recompute SASA (`run_SASA("CG_Simulated", ...)`, `plot_sasa_dir()`) and the overlap matrix
-  (`assess_overlap_matrix`, which prints the mean OC, the worst beads and the worst pairs).
+  (`assess_overlap_matrix`, which prints the mean OC, the worst beads and the worst pairs; its
+  `oc["summary"]["pairs"]` gives each pair's AA and CG mean distance, so `delta` > 0 means the CG
+  beads sit too far apart). For the data alone, pass `outfile=None, show=False` and ignore `fig`.
 - Record the iteration:
   `shaker.record_iteration("CG_WAT", note="<what changed>", overlap=oc, bonded=(AA_bonded, CG_bonded), sasa=sasa_values)`.
   It prints the history table (SASA %, mean overlap, bonded ✓/⚠/✗ counts, note) for every iteration.
