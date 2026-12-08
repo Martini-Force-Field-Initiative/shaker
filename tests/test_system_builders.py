@@ -1,5 +1,6 @@
-"""Tests for shaker/system_builders.py — iteration checkpointing."""
+"""Tests for shaker/system_builders.py — runs, checkpoints and history."""
 
+import hashlib
 import json
 import re
 import shutil
@@ -11,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+import shaker.system_builders as sb
 from shaker.system_builders import (
     _checkpoint,
     _run_mdrun,
@@ -322,8 +324,9 @@ class TestRecordIteration:
         assert h["bonded"] == {"✓": 0, "⚠": 0, "✗": 1, "mean_off": 1}
 
 
-def test_runsim_status_file(monkeypatch):
-    import shaker.system_builders as sb
+def test_runsim_status_file(monkeypatch, capsys):
+    Path("memion_2.gro").write_text("gro")
+    Path("topol.top").write_text("top")
 
     def mdrun_failing_in_prod(cmd, **kwargs):
         if cmd[4] == "p":  # -deffnm p
@@ -339,5 +342,121 @@ def test_runsim_status_file(monkeypatch):
     assert [line.split()[0] for line in status[1:]] == ["min", "rel"]
 
     monkeypatch.setattr(sb, "_run_mdrun", lambda *args, **kwargs: None)
-    sb.runSim(cleanTraj=False, verbose=False)
+    sb.runSim(cleanTraj=False, verbose=True)
     assert Path("runSim.status").read_text().startswith("runSim · done")
+    out = capsys.readouterr().out  # default run_dir: output as before
+    assert out.startswith("runSim · output → gmx_run.log\n  min    ⚠ no log\n")
+
+
+class TestRunSimRunDir:
+    """runSim/prepare_setup_water with run_dir, GROMACS faked."""
+
+    def test_wrong_folder_raises_before_deleting(self):
+        Path("p.notes").write_text("keep")  # matches the cleanup's "p.*"
+        Path("step7b.pdb").write_text("keep")
+
+        with pytest.raises(FileNotFoundError, match="Nothing was deleted"):
+            sb.runSim(verbose=False)
+
+        assert Path("p.notes").exists() and Path("step7b.pdb").exists()
+
+    def test_runs_in_run_dir_and_returns_the_run(self, tmp_path, monkeypatch):
+        run_dir = tmp_path / "CG_WAT"
+        run_dir.mkdir()
+        for name in ("memion_2.gro", "topol.top"):
+            (run_dir / name).write_text(name)
+        itp = run_dir / "initial_CG.itp"
+        itp.write_text("v1")
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "p.notes").write_text("keep")  # cleanup must not touch it
+        monkeypatch.chdir(elsewhere)
+
+        cwds = []
+        logs = {
+            "m": "min_finished.log",
+            "r": "prod_finished.log",
+            "p": "prod_finished.log",
+        }
+
+        def fake_mdrun(cmd, *, cwd, **kwargs):
+            cwds.append(cwd)
+            prefix = cmd[cmd.index("-deffnm") + 1]
+            shutil.copy(DATA / logs[prefix], cwd / f"{prefix}.log")
+            if prefix == "r":
+                itp.write_text("v2")  # edited before prod's grompp: prod reads v2
+            if prefix == "p":
+                (cwd / "step123b.pdb").write_text("crash")
+                itp.write_text("v3")  # edited after prod's grompp: not simulated
+
+        monkeypatch.setattr(sb, "_run", lambda *a, cwd, **k: cwds.append(cwd))
+        monkeypatch.setattr(sb, "_run_mdrun", fake_mdrun)
+        monkeypatch.setattr(
+            sb, "_traj_cleanup", lambda *a, run_dir, **k: _make_cleaned_traj(run_dir)
+        )
+
+        run = sb.runSim(run_dir="../CG_WAT", verbose=False)
+
+        assert cwds == [run_dir] * 6  # 3 x grompp + mdrun
+        assert run["run_dir"] == run_dir and run["iter_dir"].parent == run_dir
+        assert [s["flags"] for s in run["stages"].values()] == [
+            [],
+            [],
+            ["1 crash files"],
+        ]
+        assert run["stages"]["prod"]["crash_files"] == ["step123b.pdb"]
+        assert run["stages"]["min"]["fmax"] == pytest.approx(24.808376)
+        assert run["ok"] is False
+        assert (run["iter_dir"] / "initial_CG.itp").read_text() == "v2"
+        assert run["itp_sha256"] == {
+            "initial_CG.itp": hashlib.sha256(b"v2").hexdigest()
+        }
+        stored = {k: run[k] for k in ("ok", "stages", "itp_sha256")}
+        assert iteration_history(run_dir)[0]["run"] == stored
+        status = (run_dir / "runSim.status").read_text().splitlines()
+        assert status[0].startswith("runSim · done")
+        assert status[3].endswith("⚠ 1 crash files")
+        assert (run_dir / "gmx_run.log").exists()
+        assert sorted(p.name for p in elsewhere.iterdir()) == ["p.notes"]
+
+    def test_mdrun_runs_in_cwd(self, tmp_path, capsys):
+        (tmp_path / "x").mkdir()
+        _run_mdrun(
+            [sys.executable, "-c", "import os; print(os.getcwd())"], cwd=tmp_path / "x"
+        )
+        assert capsys.readouterr().out.strip() == str(tmp_path / "x")
+
+    def test_prepare_setup_water_builds_in_run_dir(self, tmp_path, monkeypatch):
+        (tmp_path / "cg_mapped.gro").write_text("gro")
+        run_dir = tmp_path / "CG_WAT"
+        run_dir.mkdir()
+        (run_dir / "initial_CG.itp").write_text("itp")
+        (tmp_path / "elsewhere").mkdir()
+        monkeypatch.chdir(tmp_path / "elsewhere")  # relative paths: from run_dir
+        gro = (
+            "water\n    2\n"
+            "    1W        W    1   0.000   0.000   0.000\n"
+            "    2W        W    2   0.500   0.000   0.000\n"
+            "   4.00000   4.00000   4.00000\n"
+        )
+        cwds = []
+
+        def fake_run(cmd, *, cwd, **kwargs):
+            cwds.append(cwd)
+            if "memion.gro" in cmd:  # genion's output, read back for the ions
+                (cwd / "memion.gro").write_text(gro)
+
+        monkeypatch.setattr(sb, "_run", fake_run)
+
+        sb.prepare_setup_water("../cg_mapped.gro", resname="MOL", run_dir=run_dir)
+
+        assert cwds == [run_dir] * 6
+        top = (run_dir / "topol.top").read_text()
+        assert f'#include "{run_dir / "initial_CG.itp"}"' in top
+        assert (run_dir / "gmx_setup_water.log").exists()
+        assert list((tmp_path / "elsewhere").iterdir()) == []
+        with pytest.raises(FileNotFoundError, match="initial_CG.itp not found"):
+            sb.prepare_setup_water(
+                tmp_path / "cg_mapped.gro", resname="MOL", run_dir=tmp_path / "new"
+            )
+        assert not (tmp_path / "new").exists()  # checked before creating it

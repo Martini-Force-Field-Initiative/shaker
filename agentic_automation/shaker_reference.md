@@ -37,16 +37,16 @@ shaker.set_options(
 | `plot_sasa_dir()` | reads `./SASA/*/SASA.xvg` | `(fig, ax, [(name, mean_nm2, sd), ...])` sorted by folder name; saves `SASABar.svg`; **prints a report** | look values up by name, not position |
 | `bonded_estimator(u, resname, dist_tgts, ang_tgts, harm_dihed_tgts, imp_dihed_tgts, use_indices=True)` | Boltzmann-inversion estimates | **str** (itp sections) | rules below. Saves one `dihedral_fit_<B1-B2-B3-B4>.svg` per proper dihedral; `outfile=None` to skip |
 | `write_initial_CGitp(resname, mapping, filename="initial_CG.itp", header=, footer=)` | writes the itp | file (overwrites) | the stock notebook guards it with `if not exists` |
-| `prepare_setup_water(cg_gro, n_mols=1, box_size=4)` | insert, solvate, neutralise, NaCl | `topol.top`, `memion_2.gro` in cwd; gmx output in `gmx_setup_water.log` | run once; `topol.top` `#include`s the itp by absolute path |
-| `runSim(prodOPT="-pin on -nt 8", keep_last=-1)` | min → rel (10 ns) → prod (200 ns) in cwd | `m/r/p.*`, `pbc.pdb/.xtc`, `runSim.status`, new `iter_N_<stamp>/`; returns None | see "Running simulations" |
-| `list_iterations(run_dir)` | checkpoint folders | `[Path, ...]` oldest → newest | each holds itp, `pbc.pdb/.xtc`, `mapping.json` (if passed), `metrics.json` (if recorded) |
+| `prepare_setup_water(cg_gro, n_mols=1, box_size=4, run_dir=)` | insert, solvate, neutralise, NaCl | `topol.top`, `memion_2.gro` in `run_dir` (default cwd; created if missing); gmx output in `gmx_setup_water.log` there | run once. Relative paths (`cg_gro`, `structure_itp="initial_CG.itp"`) are taken from `run_dir`; raises if either file is missing. `topol.top` `#include`s the itp by absolute path |
+| `runSim(prodOPT="-pin on -nt 8", keep_last=-1, run_dir=)` | min → rel (10 ns) → prod (200 ns) in `run_dir` (default cwd) | `m/r/p.*`, `pbc.pdb/.xtc`, `runSim.status`, new `iter_N_<stamp>/` with `run.json`; returns `{'ok', 'stages', 'itp_sha256', 'run_dir', 'iter_dir'}` | see "Running simulations" |
+| `list_iterations(run_dir)` | checkpoint folders | `[Path, ...]` oldest → newest | each holds itp, `pbc.pdb/.xtc`, `run.json`, `mapping.json` (if passed), `metrics.json` (if recorded) |
 | `measure_bonded_terms(u, resname, dist_tgts, ang_tgts, dihed_tgts, stride=1)` | histograms | `{'distances'/'angles'/'dihedrals': {'bins','hist','targets'}}` | `hist[i]` is a density over bin centres for `targets[i]`. **No PBC handling**: use PBC-fixed trajectories |
 | `describe_distribution(bins, hist, kind)` | shape of one histogram; `kind` = `"distance"`, `"angle"` or `"dihedral"` | `{'mean','sd','p01','p99','peaks','flags'}`; `peaks` = `[{'position','weight','sd'}, ...]` by position; `flags` from multimodal, flat, planar, near-linear | pass `meas[cat]["bins"], meas[cat]["hist"][i]`. Same flags as the bonded report's hints. `p01`/`p99` are None for dihedrals. `near-linear` = mean > 150° or p99 > 170° (not the estimator's type-10 test) |
 | `plot_bonded_distributions(AA, CG, [prev], labels=, colors=)` | comparison figure | `fig`; saves `cleanbonds.svg`; **prints a report** | datasets must share targets and bins. `only_flagged=True` lists only ⚠/✗/mean-off terms |
 | `compare_bonded(AA, CG, prev=None)` | the bonded report's per-term comparison, as data | list of dicts, one per term: `type`, `term`, `ref_mean`, `ref_sd`, `mean`, `sd`, `delta`, `oc`, `w`, `status` (✓/⚠/✗), `mean_off`, `hints`, `peaks` (AA); with `prev` also `prev_oc`, `prev_status`, `change` (`better`/`worse`/`same`) | no figure, no printing. Same numbers as `plot_bonded_distributions`' report. Dicts must share targets and bins |
 | `assess_overlap_matrix(u_aa, u_cg, resname)` | all bead-pair distance overlap | `(oc, fig, axes)`, `oc = {'matrix','overlaps','pairs','bead_names'}`; saves `overlap_matrix.svg`; **prints a summary** | PBC-correct. `print_matrix=True` adds the full N×N matrix (grows with N²) |
 | `record_iteration(run_dir, note=, overlap=oc, bonded=(AA, CG), sasa=sasa_values)` | stores this iteration's scores: SASA %, mean overlap, overlap per bead and per pair, bonded counts and the `compare_bonded` per-term records | `metrics.json` in the latest `iter_*` (returns its path); **prints the history table** | nothing is re-measured; call after the analysis of each run. Calling it again overwrites the latest folder's `metrics.json` (new timestamp, and the note you pass) |
-| `iteration_history(run_dir)` | everything `record_iteration` stored, per iteration | list of dicts, oldest first: `iteration`, `dir`, plus `note`, `recorded`, `sasa_pct`, `sasa_reference`, `overlap_mean_oc`, `overlap_beads` (`{bead: mean OC}`), `overlap_pairs` (`{"A-B": OC}`), `bonded` (counts), `terms` (`compare_bonded` records) | unrecorded iterations have only `iteration` and `dir`. Pruned iterations (`keep_last`) are gone with their metrics: keep all |
+| `iteration_history(run_dir)` | everything `record_iteration` stored, per iteration | list of dicts, oldest first: `iteration`, `dir`, `run` (from `run.json`: `ok`, `stages`, `itp_sha256`), plus `note`, `recorded`, `sasa_pct`, `sasa_reference`, `overlap_mean_oc`, `overlap_beads` (`{bead: mean OC}`), `overlap_pairs` (`{"A-B": OC}`), `bonded` (counts), `terms` (`compare_bonded` records) | unrecorded iterations have only `iteration` and `dir`. Pruned iterations (`keep_last`) are gone with their metrics: keep all |
 | `align_mol_to_single_traj(gro, xtc, selection=, align_selection=)` | aligns all copies onto one | writes `aligned_molecules.xtc`, `reference_molecule.gro`, `average_molecule.gro`; returns None | first step for virtual sites |
 | `generate_virtual_sites3(u, frame_names, mass_split=, mapping=, resname=)` | 3-bead-frame vsites (+ constraints, exclusions) | `(lines, mapping_or_None)` | `u = md.Universe("average_molecule.gro")` |
 | `generate_virtual_sitesN(u, frame_names, ...)` | vsiten weights | `(lines, mapping_or_None)` | 2–4 frame beads. With `mass_split="equal"`, pass a `mapping` holding **only the rigid unit's beads**: every bead in it that isn't a frame bead gets mass 0. Put the returned masses in a copy of the mapping for the itp writer |
@@ -56,10 +56,13 @@ existing files are overwritten) and `transparent=True`. To look at a figure, sav
 and delete it afterwards (see SKILL.md); the SVGs are the user's.
 
 ## Running simulations
-- Run from the run folder (tutorial: `CG_WAT`), which must hold `memion_2.gro` and `topol.top`.
+- Pass `run_dir="CG_WAT"` (default: the current directory). It must hold `memion_2.gro` and
+  `topol.top`; otherwise `runSim` raises before touching anything. GROMACS runs there and every file
+  stays there; relative paths in other arguments are taken from it. Runs in different folders don't
+  interfere (two at once in threads was tested).
 - `runSim` blocks until done. It **first deletes** the previous run's `m.*`, `r.*`, `p.*`, `pbc.*`,
-  `step*`, `crash*` in that folder (`cleanOldRun=True`). Earlier results survive only in `iter_*`.
-- GROMACS output goes to `gmx_run.log`; the cell shows one line per stage:
+  `step*`, `crash*` in `run_dir` (`cleanOldRun=True`). Earlier results survive only in `iter_*`.
+- GROMACS output goes to `gmx_run.log` in `run_dir`; the cell shows one line per stage:
   ```
   runSim · output → gmx_run.log
     min    3491 steps   Fmax 24.8 (target 10)   ✓
@@ -67,7 +70,13 @@ and delete it afterwards (see SKILL.md); the SVGs are the user's.
     prod   ETA 20:14 (~9 min) · 25 · 50 · 75        200.0/200.0 ns   31733 ns/day   0:09:05   ✓
   ```
   `⚠` flags: `did not finish`, `stopped early` (fewer steps than planned, e.g. `-maxh`),
-  `N LINCS warnings`. Minimization stopping above Fmax 10 at machine precision is normal.
+  `N LINCS warnings`, `N crash files` (`step*.pdb`/`crash*` the stage wrote). Minimization stopping
+  above Fmax 10 at machine precision is normal.
+- Returns the same as data: `ok` (every stage ✓), `stages` (`min`/`rel`/`prod` → `finished`,
+  `nsteps`, `steps_done`, `dt`, `ns_per_day`, `wall_s`, `stopped_early`, `lincs_warnings`, `fmax`,
+  `emtol`, `crash_files`, `flags`), `itp_sha256` (`{file: hash}` of the `*.itp` in `run_dir` as the
+  production read them; those versions are what `iter_*` keeps), `run_dir`, `iter_dir`. `ok`,
+  `stages` and `itp_sha256` are saved as `iter_*/run.json`.
 - Failures raise with the last lines of GROMACS output in the message; the stage line ends `✗ failed`.
 - **`runSim.status`** in the run folder tracks the run without the notebook. First line:
   `runSim · running <stage>`, then `runSim · done   <time>   → iter_N_<stamp>` or
@@ -134,4 +143,5 @@ SASA (`plot_sasa_dir`): mean ± std per folder, and vs `AA`: Δ nm², %, mark.
 - MDAnalysis "Failed to guess the mass for atom types …" warnings are harmless.
 - `prod.mdp`: RF electrostatics, eps_r 15, v-rescale / Parrinello-Rahman, `lincs_order 4`, no
   `verlet-buffer-tolerance`. Conserved-energy drift in the log is normal for this setup.
-- Tutorial functions write into the current directory (`runSim` needs `os.chdir(run_dir)`).
+- `run_SASA` (`dir_out="."`), `plot_sasa_dir` (`root="./SASA"`) and figure `outfile`s default to the
+  current directory; pass paths to use another. `runSim` and `prepare_setup_water` take `run_dir`.

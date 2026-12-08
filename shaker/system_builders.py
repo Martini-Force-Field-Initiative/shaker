@@ -1,7 +1,7 @@
 """GROMACS simulation setup and execution."""
 
 import contextlib
-import glob
+import hashlib
 import json
 import os
 import re
@@ -41,6 +41,7 @@ def prepare_setup_water(
     resname=None,
     NaCL_Conc=0.15,
     gmx_loc="",
+    run_dir=None,
 ):
     """
     Prepare a solvated Martini 3 simulation system for a coarse-grained molecule.
@@ -78,6 +79,16 @@ def prepare_setup_water(
         bead stands for 4 water molecules, and pure water is 55.5 M.
     gmx_loc : str, optional
         Prefix/path to the GROMACS executable (e.g. "/usr/local/bin/" or "").
+    run_dir : str or Path, optional
+        Folder to build the system in (created if missing), e.g. the
+        tutorials' `CG_WAT`. Default: the current directory. Relative paths
+        in the other arguments are taken relative to it, as if you had
+        changed into it.
+
+    Raises
+    ------
+    FileNotFoundError
+        If `initial_structure` or `structure_itp` does not exist.
 
     Notes
     -----
@@ -89,13 +100,21 @@ def prepare_setup_water(
     4. Neutralize the system with counterions using ``gmx genion``.
     5. Add additional NaCl to reach the target concentration.
 
-    All GROMACS output from these steps is written to `gmx_setup_water.log`,
-    which is overwritten on each call.
+    Everything is written to `run_dir`: `topol.top`, `memion_2.gro` (the
+    input of `runSim`), the intermediate files, and all GROMACS output, in
+    `gmx_setup_water.log` (overwritten on each call).
     """
 
     ## normalize paths
-    initial_structure = Path(initial_structure).resolve()
-    structure_itp = Path(structure_itp).resolve()
+    run_dir = _run_dir(run_dir, must_exist=False)
+    initial_structure = (run_dir / initial_structure).resolve()
+    structure_itp = (run_dir / structure_itp).resolve()
+    for path in (initial_structure, structure_itp):
+        if not path.is_file():
+            raise FileNotFoundError(
+                f"{path} not found (relative paths are taken from run_dir)."
+            )
+    run_dir.mkdir(parents=True, exist_ok=True)
     gmx = str(Path(gmx_loc) / "gmx") if gmx_loc else "gmx"
 
     ## Pick itps and mdps.
@@ -117,7 +136,7 @@ def prepare_setup_water(
             )
             resname = np.unique(md.Universe(initial_structure).residues.resnames)[0]
 
-    with open("topol.top", "w") as topinput:
+    with open(run_dir / "topol.top", "w") as topinput:
         topinput.write(f'#include "{FFitp}"\n')
         topinput.write(f'#include "{structure_itp}"\n')
         topinput.write(f'#include "{SolvITP}"\n')
@@ -132,7 +151,7 @@ def prepare_setup_water(
     env = os.environ.copy()
     ## Get rid of the old runs when rerunning.
     env["GMX_MAXBACKUP"] = "-1"
-    with open("gmx_setup_water.log", "w") as log:
+    with open(run_dir / "gmx_setup_water.log", "w") as log:
         ## Create box with molecules
         _run(
             [
@@ -151,6 +170,7 @@ def prepare_setup_water(
             ],
             log=log,
             env=env,
+            cwd=run_dir,
         )
 
         ## Solvate the box
@@ -169,6 +189,7 @@ def prepare_setup_water(
             ],
             log=log,
             env=env,
+            cwd=run_dir,
         )
 
         ## Neutralize
@@ -189,6 +210,7 @@ def prepare_setup_water(
             ],
             log=log,
             env=env,
+            cwd=run_dir,
         )
 
         _run(
@@ -214,6 +236,7 @@ def prepare_setup_water(
             log=log,
             env=env,
             input_text="W\n",
+            cwd=run_dir,
         )
 
         ## Add NaCl
@@ -221,7 +244,7 @@ def prepare_setup_water(
             warnings.filterwarnings(
                 "ignore", message=r"Empty box", category=UserWarning
             )
-            u_mem = md.Universe("memion.gro")
+            u_mem = md.Universe(str(run_dir / "memion.gro"))
         Waternumber = len(u_mem.select_atoms("resname W").residues)
         # Ion pairs for the target concentration: W beads × 4 waters each,
         # scaled by NaCl molarity relative to pure water (55.5 M).
@@ -244,6 +267,7 @@ def prepare_setup_water(
             ],
             log=log,
             env=env,
+            cwd=run_dir,
         )
 
         _run(
@@ -272,6 +296,7 @@ def prepare_setup_water(
             log=log,
             env=env,
             input_text="W\n",
+            cwd=run_dir,
         )
 
 
@@ -291,6 +316,7 @@ def runSim(
     hang_timeout=600,
     stream_gmx=False,
     verbose=None,
+    run_dir=None,
 ):
     """
     Run a standard Martini simulation pipeline (minimization → relaxation → production).
@@ -346,10 +372,43 @@ def runSim(
         runs (only when not streaming GROMACS output), then its result.
         None (default) uses the SHAKER-wide setting (see `set_options`),
         which is True unless changed.
+    run_dir : str or Path, optional
+        Folder to run in, e.g. the tutorials' `CG_WAT`. Default: the current
+        directory. GROMACS runs there, and all output, the cleanup of the
+        previous run and the checkpoint stay inside it. Relative paths in
+        the other arguments (e.g. MDP files) are taken relative to it, as if
+        you had changed into it. Runs in different folders don't interfere.
+
+    Returns
+    -------
+    dict
+        The run as data (the printed lines and `runSim.status` say the same):
+
+        - ok: True if every stage ended in ✓ (no flags).
+        - stages: {"min", "rel", "prod"} → what that stage's .log says:
+          finished, integrator, nsteps, steps_done, dt (ps), ns_per_day,
+          wall_s, stopped_early, lincs_warnings, fmax and emtol
+          (minimization only; informational), plus crash_files (the
+          `step*.pdb` / `crash*` files the stage wrote) and flags (the
+          problems printed after ⚠; empty for ✓).
+        - itp_sha256: {file name: SHA-256} of the `*.itp` files in `run_dir`
+          as the production stage read them. These are the versions saved
+          in the checkpoint, even if a file is edited during the run.
+        - run_dir: the run folder; iter_dir: the new checkpoint folder, or
+          None if nothing was checkpointed.
+
+        With a checkpoint, ok, stages and itp_sha256 are also saved as
+        `run.json` in it (see `iteration_history`).
+
+    Raises
+    ------
+    FileNotFoundError
+        If `memion_2.gro` or `topol.top` is not in `run_dir`. Checked before
+        anything is deleted.
 
     Notes
     -----
-    The function assumes the following files exist in the working directory:
+    `run_dir` must hold:
 
     - `memion_2.gro` : starting coordinates
     - `topol.top`    : system topology
@@ -376,7 +435,8 @@ def runSim(
     - rel/prod: simulated vs. planned time, ns/day and wall time.
     - ✓, or ⚠ followed by the problems found: `did not finish`,
       `stopped early` (fewer steps than planned, e.g. `-maxh`),
-      `N LINCS warnings`.
+      `N LINCS warnings`, `N crash files` (GROMACS dumps
+      `step*.pdb` when constraints fail).
 
     If a stage fails, its line ends with `✗ failed` and the error shows the
     last lines of GROMACS output.
@@ -395,8 +455,16 @@ def runSim(
     if prodMDP is None:
         prodMDP = files("shaker.data.mdps") / "prod.mdp"
 
+    run_dir = _run_dir(run_dir)
+    # Checked before the cleanup, so a wrong folder loses nothing.
+    missing = [f for f in ("memion_2.gro", "topol.top") if not (run_dir / f).is_file()]
+    if missing:
+        raise FileNotFoundError(
+            f"{' and '.join(missing)} not found in {run_dir}: build the system "
+            "there first (prepare_setup_water). Nothing was deleted."
+        )
     if cleanOldRun:
-        _clean_old_files()
+        _clean_old_files(run_dir)
 
     gmx = str(Path(gmx_loc) / "gmx") if gmx_loc else "gmx"
     env = os.environ.copy()
@@ -409,27 +477,34 @@ def runSim(
         ("p", prodMDP, "r.gro", prodOPT),  # production
     )
     verbose = _resolve(verbose, "verbose")
+    log_path = run_dir / "gmx_run.log"
     if verbose and not stream_gmx:
-        print("runSim · output → gmx_run.log")
+        print(f"runSim · output → {os.path.relpath(log_path)}")
     # runSim.status in the run folder tells watchers (e.g. agents that can't
     # see the cell) where the run is: "running <stage>", then "done" or
     # "failed <stage>" (with the reason), followed by the finished stages.
     finished, stage, iter_dir = [], "setup", None
+    records = {}  # stage name → its numbers, for the returned dict
+    crash_seen = set(_crash_files(run_dir))  # left over if cleanOldRun=False
     try:
         with contextlib.ExitStack() as stack:
             # Not streaming: all gmx output goes to gmx_run.log; errors still
             # show its tail.
-            log = None if stream_gmx else stack.enter_context(open("gmx_run.log", "w"))
+            log = None if stream_gmx else stack.enter_context(open(log_path, "w"))
             for prefix, mdp, coords, opt in stages:
                 stage = _STAGES[prefix]
-                _write_status(f"running {stage}", finished)
+                _write_status(run_dir, f"running {stage}", finished)
                 label = f"  {stage:<6} "
+                stage_log = run_dir / f"{prefix}.log"
                 # The stage's line starts now and grows while it runs (unless gmx
                 # output is streamed, which shows progress itself). Minimization
                 # gets no % (it usually stops well before nsteps).
                 line = None
                 if verbose and not stream_gmx:
-                    line = _StageLine(label, None if prefix == "m" else f"{prefix}.log")
+                    line = _StageLine(label, None if prefix == "m" else stage_log)
+                # The itp(s) this stage's grompp reads; production's are the
+                # ones checkpointed and hashed.
+                itps = _read_itps(run_dir)
                 try:
                     _run(
                         [
@@ -448,6 +523,7 @@ def runSim(
                         ],
                         log=log,
                         env=env,
+                        cwd=run_dir,
                     )
                     _run_mdrun(
                         [gmx, "mdrun", "-v", "-deffnm", prefix, *shlex.split(opt)],
@@ -455,13 +531,22 @@ def runSim(
                         env=env,
                         hang_timeout=hang_timeout,
                         on_output=line,
+                        cwd=run_dir,
                     )
                 except BaseException:
                     if line is not None:  # end the line, so the error starts on its own
                         line.finish("✗ failed")
                     raise
                 # Result, e.g. so a -maxh-truncated production doesn't go unnoticed.
-                result = _stage_result(_stage_report(f"{prefix}.log"))
+                rep = _stage_report(stage_log)
+                crash = [f for f in _crash_files(run_dir) if f not in crash_seen]
+                crash_seen.update(crash)
+                records[stage] = {
+                    **(rep or {}),
+                    "crash_files": crash,
+                    "flags": _stage_flags(rep, crash),
+                }
+                result = _stage_result(rep, crash)
                 finished.append(label + result + "\n")
                 if line is not None:
                     line.finish(result)
@@ -470,22 +555,61 @@ def runSim(
 
         if cleanTraj:
             stage = "cleanup"
-            _write_status("running cleanup", finished)
-            _traj_cleanup("p.gro", "p.xtc", "p.tpr", gmx_loc=gmx_loc)
-            iter_dir = _checkpoint(mapping=mapping, keep_last=keep_last)
+            _write_status(run_dir, "running cleanup", finished)
+            _traj_cleanup("p.gro", "p.xtc", "p.tpr", gmx_loc=gmx_loc, run_dir=run_dir)
+            iter_dir = _checkpoint(
+                mapping=mapping, keep_last=keep_last, run_dir=run_dir, itps=itps
+            )
     except BaseException as err:
-        _write_status(f"failed {stage}", finished, _failure_reason(err))
+        _write_status(run_dir, f"failed {stage}", finished, _failure_reason(err))
         raise
-    _write_status("done", finished, f"→ {iter_dir.name}" if iter_dir else "")
+
+    run = {
+        "ok": not any(r["flags"] for r in records.values()),
+        "stages": records,
+        "itp_sha256": {n: hashlib.sha256(b).hexdigest() for n, b in itps.items()},
+    }
+    if iter_dir is not None:
+        (iter_dir / "run.json").write_text(
+            json.dumps(run, indent=2, ensure_ascii=False)
+        )
+    _write_status(run_dir, "done", finished, f"→ {iter_dir.name}" if iter_dir else "")
+    return {**run, "run_dir": run_dir, "iter_dir": iter_dir}
 
 
-def _write_status(state, finished, detail=""):
+def _run_dir(run_dir, must_exist=True):
+    """`run_dir` as an absolute Path; None means the current directory."""
+    path = Path.cwd() if run_dir is None else Path(run_dir).resolve()
+    if must_exist and not path.is_dir():
+        raise FileNotFoundError(f"run_dir {path} does not exist.")
+    return path
+
+
+def _read_itps(run_dir, itp_glob="*.itp"):
+    """{file name: contents (bytes)} of the itp files in `run_dir`."""
+    return {
+        p.name: p.read_bytes() for p in sorted(run_dir.glob(itp_glob)) if p.is_file()
+    }
+
+
+def _crash_files(run_dir):
+    """GROMACS crash dumps in `run_dir`: step*.pdb (failed constraints), crash*."""
+    return sorted(
+        p.name
+        for pattern in ("step*.pdb", "crash*")
+        for p in run_dir.glob(pattern)
+        if p.is_file()
+    )
+
+
+def _write_status(run_dir, state, finished, detail=""):
     """
-    Write runSim.status: one status line (state, timestamp, detail), then the
-    result lines of the stages finished so far, as printed in the cell.
+    Write runSim.status in `run_dir`: one status line (state, timestamp,
+    detail), then the result lines of the stages finished so far, as printed
+    in the cell.
     """
     line = f"runSim · {state}   {time.strftime('%Y-%m-%d %H:%M:%S')}   {detail}"
-    Path("runSim.status").write_text(line.rstrip() + "\n" + "".join(finished))
+    (run_dir / "runSim.status").write_text(line.rstrip() + "\n" + "".join(finished))
 
 
 def _failure_reason(err):
@@ -650,7 +774,7 @@ def _iteration_index(iter_dir):
 
 def iteration_history(run_dir):
     """
-    The scores `record_iteration` stored, for every iteration, as data.
+    What `runSim` and `record_iteration` stored, for every iteration, as data.
 
     Parameters
     ----------
@@ -661,8 +785,13 @@ def iteration_history(run_dir):
     -------
     list of dict
         One dict per `iter_*` folder, oldest first: "iteration" (the N in
-        `iter_N_*`) and "dir" (the folder), plus what was recorded in its
-        `metrics.json` (nothing more if it was never recorded):
+        `iter_N_*`) and "dir" (the folder), plus what was stored in it. From
+        `run.json` (written by `runSim`):
+
+        - run: how the simulation went: ok, stages and itp_sha256, as in
+          `runSim`'s result.
+
+        From `metrics.json` (written by `record_iteration`):
 
         - note, recorded: the note and when it was recorded.
         - sasa_pct, sasa_reference: SASA as % of the reference entry.
@@ -671,8 +800,9 @@ def iteration_history(run_dir):
         - bonded: counts {"✓", "⚠", "✗", "mean_off"}; terms: the per-term
           records of `compare_bonded` (CG vs reference).
 
-        Older recordings lack the fields added since. Iterations pruned by
-        `runSim`'s `keep_last` are gone, with their metrics.
+        A file that is missing (e.g. an iteration never recorded) adds
+        nothing, and older files lack the fields added since. Iterations
+        pruned by `runSim`'s `keep_last` are gone, with their files.
 
     Examples
     --------
@@ -681,11 +811,13 @@ def iteration_history(run_dir):
     """
     history = []
     for iter_dir in list_iterations(run_dir):
-        path = iter_dir / "metrics.json"
-        metrics = json.loads(path.read_text()) if path.is_file() else {}
-        history.append(
-            {"iteration": _iteration_index(iter_dir), "dir": iter_dir, **metrics}
-        )
+        entry = {"iteration": _iteration_index(iter_dir), "dir": iter_dir}
+        for name, key in (("run.json", "run"), ("metrics.json", None)):
+            path = iter_dir / name
+            if path.is_file():
+                data = json.loads(path.read_text())
+                entry.update({key: data} if key else data)
+        history.append(entry)
     return history
 
 
@@ -775,15 +907,34 @@ def _stage_report(log_path):
     }
 
 
-def _stage_result(rep):
+def _stage_flags(rep, crash_files=()):
+    """
+    Problems of a stage from its `_stage_report` dict and the crash files it
+    wrote, as printed after ⚠; empty if none.
+    """
+    if rep is None:
+        flags = ["no log"]
+    else:
+        flags = []
+        if not rep["finished"]:
+            flags.append("did not finish")
+        if rep["stopped_early"]:
+            flags.append("stopped early")
+        if rep["lincs_warnings"]:
+            flags.append(f"{rep['lincs_warnings']} LINCS warnings")
+    if crash_files:
+        flags.append(f"{len(crash_files)} crash files")
+    return flags
+
+
+def _stage_result(rep, crash_files=()):
     """
     One-line result for a `_stage_report` dict, ending in ✓ or ⚠ + flags.
     """
-    if rep is None:
-        return "no log"
-
     parts = []
-    if rep["integrator"] in _EM_INTEGRATORS:
+    if rep is None:
+        pass
+    elif rep["integrator"] in _EM_INTEGRATORS:
         if rep["steps_done"]:
             parts.append(f"{rep['steps_done']} steps")
         if rep["fmax"] is not None:
@@ -792,18 +943,12 @@ def _stage_result(rep):
         done_ns = rep["steps_done"] * rep["dt"] / 1000
         total_ns = rep["nsteps"] * rep["dt"] / 1000
         parts.append(f"{done_ns:.1f}/{total_ns:.1f} ns")
-    if rep["ns_per_day"]:
+    if rep and rep["ns_per_day"]:
         parts.append(f"{rep['ns_per_day']:.0f} ns/day")
-    if rep["wall_s"]:
+    if rep and rep["wall_s"]:
         parts.append(str(timedelta(seconds=round(rep["wall_s"]))))
 
-    flags = []
-    if not rep["finished"]:
-        flags.append("did not finish")
-    if rep["stopped_early"]:
-        flags.append("stopped early")
-    if rep["lincs_warnings"]:
-        flags.append(f"{rep['lincs_warnings']} LINCS warnings")
+    flags = _stage_flags(rep, crash_files)
     parts.append("⚠ " + " · ".join(flags) if flags else "✓")
     return "   ".join(parts)
 
@@ -930,9 +1075,11 @@ def _run_mdrun(
     fatal_grace=30,
     poll=1.0,
     on_output=None,
+    cwd=None,
 ):
     """
-    Run `gmx mdrun`, blocking until it exits — but never forever.
+    Run `gmx mdrun` (in `cwd`, default the current directory), blocking until
+    it exits — but never forever.
 
     mdrun can crash without exiting (e.g. one thread-MPI rank hits a fatal
     error and the others wait for it forever). Output is written to `log`
@@ -959,6 +1106,7 @@ def _run_mdrun(
         stderr=subprocess.STDOUT,
         stdin=subprocess.DEVNULL,
         env=env,
+        cwd=cwd,
         start_new_session=True,
     )
     fd = proc.stdout.fileno()
@@ -1039,24 +1187,26 @@ def _tail_lines(text, n=20):
     return "\n".join([line for line in lines if line.strip()][-n:])
 
 
-def _traj_cleanup(gro, xtc, tpr, outname="pbc", gmx_loc=""):
+def _traj_cleanup(gro, xtc, tpr, outname="pbc", gmx_loc="", run_dir=None):
     """
-    Remove water and fix PBC after running the production.
+    Remove water and fix PBC after running the production. Files are read
+    and written in `run_dir` (default: the current directory).
     """
+    run_dir = _run_dir(run_dir)
     with warnings.catch_warnings():
         warnings.filterwarnings(
             "ignore", message=r"Failed to guess the mass", category=UserWarning
         )
-        u = md.Universe(gro)
+        u = md.Universe(str(run_dir / gro))
     clean = u.select_atoms("not resname W ION NA CL")
-    clean.write("index_clean.ndx", mode="w", name="clean")
+    clean.write(str(run_dir / "index_clean.ndx"), mode="w", name="clean")
     sel_in = "clean\n"
 
     env = os.environ.copy()
     env["GMX_MAXBACKUP"] = "-1"
     gmx = str(Path(gmx_loc) / "gmx") if gmx_loc else "gmx"
 
-    with open("gmx_traj_cleanup.log", "w") as log:
+    with open(run_dir / "gmx_traj_cleanup.log", "w") as log:
         # PBC-fixed trajectory
         _run(
             [
@@ -1076,6 +1226,7 @@ def _traj_cleanup(gro, xtc, tpr, outname="pbc", gmx_loc=""):
             log=log,
             env=env,
             input_text=sel_in,
+            cwd=run_dir,
         )
 
         # First frame PDB w/ connects
@@ -1102,32 +1253,35 @@ def _traj_cleanup(gro, xtc, tpr, outname="pbc", gmx_loc=""):
             log=log,
             env=env,
             input_text=sel_in,
+            cwd=run_dir,
         )
 
     # Remove ENDMDL
-    pdb_path = Path(f"{outname}.pdb")
+    pdb_path = run_dir / f"{outname}.pdb"
     lines = pdb_path.read_text().splitlines(True)
     pdb_path.write_text("".join(l for l in lines if "ENDMDL" not in l))
 
 
-def _clean_old_files():
+def _clean_old_files(run_dir=None):
     """
-    Small function to clean old simulation files from previous iterations.
+    Delete the previous run's files in `run_dir` (default: the current
+    directory).
     """
+    run_dir = _run_dir(run_dir)
     for pattern in ("m.*", "r.*", "p.*", "pbc.*", "step*", "crash*"):
-        for f in glob.glob(pattern):
-            if os.path.isfile(f):
-                os.remove(f)
+        for f in run_dir.glob(pattern):
+            if f.is_file():
+                f.unlink()
 
 
-def _checkpoint(mapping=None, itp_glob="*.itp", keep_last=-1):
+def _checkpoint(mapping=None, itp_glob="*.itp", keep_last=-1, run_dir=None, itps=None):
     """
     Save a snapshot of the just-completed run into a new iteration folder in
-    the current working directory, then prune old iterations beyond
-    `keep_last`.
+    `run_dir` (default: the current directory), then prune old iterations
+    beyond `keep_last`.
 
     Snapshots `pbc.pdb`/`pbc.xtc` (written by `_traj_cleanup`) and any
-    `.itp` file(s) matching `itp_glob` into `./iter_<N>_<timestamp>/`, where
+    `.itp` file(s) matching `itp_glob` into `iter_<N>_<timestamp>/`, where
     `N` is one more than the highest existing iteration index (see
     `list_iterations`). If `pbc.pdb`/`pbc.xtc` are not present (e.g.
     `cleanTraj=False`), nothing is saved.
@@ -1138,8 +1292,8 @@ def _checkpoint(mapping=None, itp_glob="*.itp", keep_last=-1):
         SHAKER mapping dictionary to save as `mapping.json` alongside the
         snapshot. Skipped if None.
     itp_glob : str, optional
-        Glob pattern (relative to the working directory) used to find the
-        solute `.itp` file(s) to snapshot. Default is "*.itp".
+        Glob pattern (relative to `run_dir`) used to find the solute `.itp`
+        file(s) to snapshot. Default is "*.itp".
     keep_last : int or None, optional
         Controls whether/how many iterations are retained:
 
@@ -1147,6 +1301,11 @@ def _checkpoint(mapping=None, itp_glob="*.itp", keep_last=-1):
         - -1 (default) — keep every iteration, no pruning.
         - a positive integer N — after saving this snapshot, delete the
           oldest iteration folders so that at most N remain.
+    run_dir : str or Path, optional
+        Run folder. Default: the current directory.
+    itps : dict, optional
+        {file name: bytes} to save instead of the current `itp_glob` files
+        (`runSim` passes the itps its production stage read).
 
     Returns
     -------
@@ -1168,31 +1327,33 @@ def _checkpoint(mapping=None, itp_glob="*.itp", keep_last=-1):
             "keep_last must be None (disable), -1 (keep all), or a positive integer."
         )
 
-    cwd = Path.cwd()
-    pbc_pdb = cwd / "pbc.pdb"
-    pbc_xtc = cwd / "pbc.xtc"
+    run_dir = _run_dir(run_dir)
+    pbc_pdb = run_dir / "pbc.pdb"
+    pbc_xtc = run_dir / "pbc.xtc"
     if not (pbc_pdb.exists() and pbc_xtc.exists()):
         return None
 
-    existing = list_iterations(cwd)
+    existing = list_iterations(run_dir)
     next_idx = _iteration_index(existing[-1]) + 1 if existing else 0
 
     stamp = time.strftime("%Y%m%d_%H%M%S")  # local time
-    iter_dir = cwd / f"iter_{next_idx}_{stamp}"
+    iter_dir = run_dir / f"iter_{next_idx}_{stamp}"
     iter_dir.mkdir()
 
     shutil.copy2(pbc_pdb, iter_dir / "pbc.pdb")
     shutil.copy2(pbc_xtc, iter_dir / "pbc.xtc")
 
-    for itp in cwd.glob(itp_glob):
-        shutil.copy2(itp, iter_dir / itp.name)
+    if itps is None:
+        itps = _read_itps(run_dir, itp_glob)
+    for name, data in itps.items():
+        (iter_dir / name).write_bytes(data)
 
     if mapping is not None:
         with open(iter_dir / "mapping.json", "w") as f:
             json.dump(mapping, f, indent=2)
 
     if keep_last != -1:
-        all_iters = list_iterations(cwd)
+        all_iters = list_iterations(run_dir)
         n_to_delete = max(0, len(all_iters) - keep_last)
         for old_dir in all_iters[:n_to_delete]:
             shutil.rmtree(old_dir)

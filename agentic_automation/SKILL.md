@@ -139,9 +139,17 @@ get values for new terms (list just those in its targets), and paste them into
 ### 4. Build and run
 - Write the itp. `shaker.write_initial_CGitp()` writes an initial .itp. You can apply further changes
   manually by opening and editing the file.
-- Build the water box once, then run `runSim()`. Every run is checkpointed to `CG_WAT/iter_N_<stamp>/`.
-  Keep all of them: don't pass `keep_last` (the default, -1, keeps everything) and never delete an
-  `iter_*` folder. Their `metrics.json` files are the iteration history (step 5).
+- Build the water box once (`shaker.prepare_setup_water(..., run_dir="CG_WAT")`), then run
+  `run = shaker.runSim(run_dir="CG_WAT")`. Always pass `run_dir` and never `os.chdir` for a run:
+  `runSim` deletes the previous run's files in that folder first, and it refuses to start (deleting
+  nothing) if `memion_2.gro` or `topol.top` isn't there. Relative paths in the other arguments are
+  taken from `run_dir`.
+- Every run is checkpointed to `CG_WAT/iter_N_<stamp>/`. Keep all of them: don't pass `keep_last`
+  (the default, -1, keeps everything) and never delete an `iter_*` folder. Their `run.json`
+  (stability, written by `runSim`) and `metrics.json` (scores, step 5) are the iteration history.
+- `run` holds the result: `run["ok"]` (every stage ✓), `run["stages"]` (per stage: finished,
+  steps, LINCS warnings, stopped early, crash files, flags) and `run["itp_sha256"]` (the itp the
+  production read, also saved in the `iter_*` folder). Don't edit the itp while a run is going.
 - **Before each run**, check the close non-neighbour pairs from step 3 against the itp: any pair
   closer than ~5.5 Å that is neither bonded nor spanned by an angle feels full LJ. In iteration 1
   that's expected; include those pairs in the comparison targets and check them first.
@@ -189,8 +197,8 @@ the file first; that discards all hand edits (earlier versions stay in `CG_WAT/i
 
 ### 6. Stop and report
 Stop when all of these hold, or after **10 iterations** (then report what's left):
-- every stage line of the last `runSim` (in `CG_WAT/runSim.status`) ends in ✓: no LINCS warnings, no
-  early stop, and no crash files (`ls CG_WAT/step*.pdb CG_WAT/crash*` finds nothing);
+- every stage line of the last `runSim` (in `CG_WAT/runSim.status`) ends in ✓, i.e. `run["ok"]`: no
+  LINCS warnings, no early stop and no crash files;
 - CG SASA ideally ✓ (within 5 % of AA), at most ⚠ (within 10 %). ⚠ is acceptable **only** once you
   have seen that no further change to the bonded parameters improves SASA while still following
   every other rule in this skill and in `martini_rules.md` (stages, caps, no dihedral without its
