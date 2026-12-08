@@ -29,7 +29,7 @@ from shaker.overlap import (
     _compute_overlap_matrix,
     _measure_intra_bead_distances,
 )
-from shaker.plot import _bonded_summary, _hist_stats, describe_distribution
+from shaker.plot import _hist_stats, compare_bonded, describe_distribution
 
 sys.path.insert(0, str(Path(__file__).parent))
 import extras
@@ -104,7 +104,7 @@ def run_snapshot(run_dir, footer_text, order, u_aa, A, tgts):
     u = mda.Universe(f"{run_dir}/pbc.pdb", f"{run_dir}/pbc.xtc")
     C = shaker.measure_bonded_terms(u, RES, *tgts)
     comp = {}
-    for t in _bonded_summary(A, C):
+    for t in compare_bonded(A, C):
         comp[t["term"]] = {
             k: (round(v, 3) if isinstance(v, float) else v)
             for k, v in t.items()

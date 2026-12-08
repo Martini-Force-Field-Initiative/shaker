@@ -16,6 +16,7 @@ __all__ = [
     "assess_overlap_matrix",
     "bead_neighbours",
     "bonded_estimator",
+    "compare_bonded",
     "describe_distribution",
     "dihedral_fitting",
     "estimator",
@@ -72,7 +73,12 @@ from .mapper import bead_neighbours, map_aa2cg
 from .measurer import measure_bonded_terms
 from .options import set_options
 from .overlap import assess_overlap_matrix
-from .plot import describe_distribution, plot_bonded_distributions, plot_sasa_dir
+from .plot import (
+    compare_bonded,
+    describe_distribution,
+    plot_bonded_distributions,
+    plot_sasa_dir,
+)
 from .render import render_connely_surface, render_ensemble, render_mapping
 from .render_2d import render_2dMapping
 from .sasa import run_SASA

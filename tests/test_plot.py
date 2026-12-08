@@ -10,7 +10,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 
-from shaker import plot_bonded_distributions, plot_sasa_dir, set_options
+from shaker import compare_bonded, plot_bonded_distributions, plot_sasa_dir, set_options
 from shaker.plot import _distance_xlim, _finish_figure, describe_distribution
 
 
@@ -107,6 +107,70 @@ def test_bonded_report_lists_reference_peak_positions(capsys):
     out = capsys.readouterr().out
     assert re.search(r"A-B-C-D .*✗ mean-off  multimodal \(-121, \+121\)", out)
     assert "multimodal (peak positions) = two or more clear peaks" in out
+
+
+_DIHEDRAL_BINS = np.arange(-179, 180, 2.0)
+
+
+def _dihedral_dict(*mus, x=_DIHEDRAL_BINS):
+    """Dihedral-only bonded dict: one sd-15° peak per term at each of `mus`."""
+
+    def peak(mu):
+        h = np.exp(-0.5 * (((x - mu + 180) % 360 - 180) / 15) ** 2)
+        return h / h.sum() / 2
+
+    empty = {"targets": [], "bins": x, "hist": np.empty((0, x.size))}
+    targets = [["A", "B", "C", str(i)] for i in range(len(mus))]
+    hists = np.array([peak(mu) for mu in mus])
+    dih = {"targets": targets, "bins": x, "hist": hists}
+    return {"distances": empty, "angles": empty, "dihedrals": dih}
+
+
+class TestCompareBonded:
+    # Statuses vs ref -- CG: ✓ ⚠ ✗ ✓; Prev. CG: ✗ ✓ ⚠ ✓.
+    ref = _dihedral_dict(-60, 60, 180, 0)
+    cg = _dihedral_dict(-60, 70, -120, 0)
+    prev = _dihedral_dict(0, 60, -170, 0)
+
+    def test_records(self):
+        rows = compare_bonded(self.ref, self.cg)
+
+        assert [t["status"] for t in rows] == ["✓", "⚠", "✗", "✓"]
+        assert rows[1]["type"] == "dihedral" and rows[1]["term"] == "A-B-C-1"
+        assert rows[1]["delta"] == pytest.approx(10, abs=0.1)
+        assert [t["mean_off"] for t in rows] == [False, False, True, False]
+        assert "change" not in rows[0]
+
+    def test_prev_says_better_or_worse(self):
+        rows = compare_bonded(self.ref, self.cg, self.prev)
+        prev_rows = compare_bonded(self.ref, self.prev)
+
+        assert [t["prev_status"] for t in rows] == ["✗", "✓", "⚠", "✓"]
+        assert [t["change"] for t in rows] == ["better", "worse", "worse", "same"]
+        assert [t["prev_oc"] for t in rows] == [t["oc"] for t in prev_rows]
+
+    def test_report_lists_the_same_changes(self, capsys):
+        labels = ["AA", "CG", "Prev. CG"]
+        plot_bonded_distributions(
+            self.ref, self.cg, self.prev, labels=labels, outfile=None, show=False
+        )
+        out = capsys.readouterr().out
+
+        assert re.search(r"CG worse:  A-B-C-1 ✓→⚠ \(OC .*\), A-B-C-2 ⚠→✗", out)
+        assert re.search(
+            r"CG better: A-B-C-0 ✗→✓ \(OC [\d.]+→[\d.]+\)$", out, re.MULTILINE
+        )
+
+    def test_mismatched_dicts_raise(self):
+        other_bins = _dihedral_dict(0, 0, 0, 0, x=_DIHEDRAL_BINS + 1)
+        fewer_terms = _dihedral_dict(0, 0, 0)
+
+        with pytest.raises(ValueError, match="'dihedrals' bins between ref and other"):
+            compare_bonded(self.ref, other_bins)
+        with pytest.raises(
+            ValueError, match="'dihedrals' targets between ref and prev"
+        ):
+            compare_bonded(self.ref, self.cg, fewer_terms)
 
 
 def test_distance_xlim_keeps_4A_window_around_peaks():

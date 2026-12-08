@@ -111,7 +111,7 @@ def reaches_140(bins, hist):
 
 
 def extra_tags(cat, sd):
-    """Tags from the review that Shaker's _term_hints doesn't produce."""
+    """Tags from the review that Shaker's report hints (describe_distribution flags) don't produce."""
     tags = []
     if cat == "angles" and sd <= STIFF_ANGLE_SD:
         tags.append("stiff_enough")

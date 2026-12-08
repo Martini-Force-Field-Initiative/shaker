@@ -476,6 +476,7 @@ def plot_bonded_distributions(
 
         Each further dataset (e.g. Prev. CG) gets only its count line
         and the terms whose mark differs from the second dataset's.
+        :func:`shaker.compare_bonded` returns the same numbers as data.
 
         Units are Å for distances and degrees for angles and dihedrals.
         Printed regardless of the value of `show`.
@@ -508,20 +509,8 @@ def plot_bonded_distributions(
     # Check that all dictionaries share the same targets and bins (the
     # metrics compare histograms bin by bin).
     ref = bonded_dicts[0]
-    for cat in categories:
-        ref_targets = ref[cat]["targets"]
-        for idx, bonded in enumerate(bonded_dicts[1:], start=1):
-            if bonded[cat]["targets"] != ref_targets:
-                raise ValueError(
-                    f"Mismatch in '{cat}' targets between input 0 and input {idx}."
-                )
-            if ref_targets and not np.array_equal(
-                bonded[cat]["bins"], ref[cat]["bins"]
-            ):
-                raise ValueError(
-                    f"Mismatch in '{cat}' bins between input 0 and input {idx}; "
-                    "measure both with the same bins_* arguments."
-                )
+    for idx, bonded in enumerate(bonded_dicts[1:], start=1):
+        _check_same_terms(ref, bonded, categories, ("input 0", f"input {idx}"))
 
     # Labels
     if labels is None:
@@ -552,7 +541,7 @@ def plot_bonded_distributions(
         {
             (cat, i): row
             for cat in active_categories
-            for i, row in enumerate(_bonded_summary(ref, other, [cat]))
+            for i, row in enumerate(compare_bonded(ref, other, categories=[cat]))
         }
         for other in bonded_dicts[1:]
     ]
@@ -911,14 +900,60 @@ def _basins(x, w, s, tops, periodic):
     ]
 
 
-def _bonded_summary(ref, other, categories=("distances", "angles", "dihedrals")):
+def compare_bonded(
+    ref, other, prev=None, categories=("distances", "angles", "dihedrals")
+):
     """
-    Compare two `measure_bonded_terms` dicts term by term, `ref` being the
-    reference. Returns one dict per term with keys: type, term, ref_mean,
-    ref_sd, mean, sd, delta (wrapped to ±180 for dihedrals), oc, w, status
-    ("✓"/"⚠"/"✗" from OC), mean_off (|delta| > ref_sd), and hints and peaks
-    (flags and peak positions of the reference, from `describe_distribution`).
+    Compare bonded distributions term by term against a reference, as data.
+
+    This is the comparison behind `plot_bonded_distributions`' report and
+    `record_iteration`'s counts, without a figure or printing.
+
+    Parameters
+    ----------
+    ref : dict
+        Reference dict from `measure_bonded_terms` (e.g. the mapped AA).
+    other : dict
+        Dict to compare (e.g. the current CG), measured with the same
+        targets and bins as `ref`.
+    prev : dict or None, optional
+        An earlier dict (e.g. the previous CG iteration), same targets and
+        bins. If given, each term also says whether `other` got better or
+        worse than `prev`.
+    categories : sequence of str, optional
+        Which of "distances", "angles", "dihedrals" to compare. Default all.
+
+    Returns
+    -------
+    list of dict
+        One dict per term, by category then target order, with keys:
+
+        - type: "distance", "angle" or "dihedral".
+        - term: the target's beads joined by "-", e.g. "PYR1-PYR3-THA1".
+        - ref_mean, ref_sd, mean, sd: of `ref` and `other` (circular for
+          dihedrals). Å for distances, degrees otherwise.
+        - delta: mean - ref_mean (wrapped to ±180 for dihedrals).
+        - oc, w: overlap coefficient and Wasserstein distance against `ref`.
+        - status: "✓" (OC ≥ 0.80), "⚠" (≥ 0.65) or "✗".
+        - mean_off: |delta| > ref_sd.
+        - hints, peaks: flags and peak positions of the `ref` distribution
+          (see `describe_distribution`).
+
+        With `prev`, also prev_oc and prev_status (of `prev` against `ref`)
+        and change: "better", "worse" or "same", by status (✓ < ⚠ < ✗).
+
+    Raises
+    ------
+    ValueError
+        If the targets or bins of a category differ between the dicts.
+
+    Examples
+    --------
+    >>> flagged = [t for t in compare_bonded(AA, CG) if t["status"] != "✓"]
     """
+    _check_same_terms(ref, other, categories, ("ref", "other"))
+    if prev is not None:
+        _check_same_terms(ref, prev, categories, ("ref", "prev"))
     summary = []
     for cat in categories:
         periodic = cat == "dihedrals"
@@ -949,7 +984,37 @@ def _bonded_summary(ref, other, categories=("distances", "angles", "dihedrals"))
                     "peaks": [p["position"] for p in ref_shape["peaks"]],
                 }
             )
+    if prev is not None:
+        for t, p in zip(summary, compare_bonded(ref, prev, categories=categories)):
+            t["prev_oc"], t["prev_status"] = p["oc"], p["status"]
+            t["change"] = _change(t["status"], p["status"])
     return summary
+
+
+def _check_same_terms(ref, other, categories, names):
+    """Raise if `other` has different targets or bins than `ref` in a category;
+    `names` = how the two are called in the message."""
+    for cat in categories:
+        if other[cat]["targets"] != ref[cat]["targets"]:
+            raise ValueError(
+                f"Mismatch in '{cat}' targets between {names[0]} and {names[1]}."
+            )
+        if ref[cat]["targets"] and not np.array_equal(
+            other[cat]["bins"], ref[cat]["bins"]
+        ):
+            raise ValueError(
+                f"Mismatch in '{cat}' bins between {names[0]} and {names[1]}; "
+                "measure both with the same bins_* arguments."
+            )
+
+
+_STATUS_RANK = {"✓": 0, "⚠": 1, "✗": 2}
+
+
+def _change(status, prev_status):
+    """'better', 'worse' or 'same': `status` against `prev_status` (✓ < ⚠ < ✗)."""
+    d = _STATUS_RANK[status] - _STATUS_RANK[prev_status]
+    return "worse" if d > 0 else "better" if d < 0 else "same"
 
 
 _CATEGORY_HEADINGS = {
@@ -962,7 +1027,7 @@ _CATEGORY_HEADINGS = {
 def _bonded_report(summaries, labels, only_flagged=False):
     """
     Text report for `plot_bonded_distributions`. `summaries` holds one
-    `_bonded_summary` result (a dict in term order) per comparison dataset.
+    `compare_bonded` result (a dict in term order) per comparison dataset.
 
     The first comparison (the current model, e.g. CG) gets a full table:
     one line per term under category headings, then a count line. Each
@@ -1009,15 +1074,13 @@ def _bonded_report(summaries, labels, only_flagged=False):
     lines.append(_status_counts(summary))
 
     # Further comparisons: counts, plus what changed relative to `main`.
-    rank = {"✓": 0, "⚠": 1, "✗": 2}
     for other, label in zip(summaries[1:], labels[2:]):
         lines += ["", f"{label} vs {ref}: {_status_counts(other.values())}"]
         changes = {"worse": [], "better": []}
         for key, t in summaries[0].items():
             o = other[key]
             if t["status"] != o["status"]:
-                kind = "worse" if rank[t["status"]] > rank[o["status"]] else "better"
-                changes[kind].append(
+                changes[_change(t["status"], o["status"])].append(
                     f"{t['term']} {o['status']}→{t['status']} "
                     f"(OC {o['oc']:.2f}→{t['oc']:.2f})"
                 )
@@ -1046,7 +1109,7 @@ def _peak_list(t):
 
 
 def _status_counts(summary):
-    """'5 terms: 2 ✓  1 ⚠  2 ✗, 2 mean-off' for a `_bonded_summary`."""
+    """'5 terms: 2 ✓  1 ⚠  2 ✗, 2 mean-off' for a `compare_bonded` result."""
     summary = list(summary)
     n = {mark: sum(t["status"] == mark for t in summary) for mark in "✓⚠✗"}
     off = sum(t["mean_off"] for t in summary)

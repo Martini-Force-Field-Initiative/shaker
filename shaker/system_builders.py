@@ -21,7 +21,7 @@ import MDAnalysis as md
 import numpy as np
 
 from .options import _resolve
-from .plot import _SASA_OK, _SASA_WARN, _bonded_summary, _table
+from .plot import _SASA_OK, _SASA_WARN, _table, compare_bonded
 
 _ITER_RE = re.compile(r"^iter_(\d+)_\d{8}_\d{6}$")
 # runSim stage prefixes (-deffnm) and their display names.
@@ -606,13 +606,7 @@ def record_iteration(
     if overlap is not None:
         metrics["overlap_mean_oc"] = float(np.nanmean(overlap["overlaps"]))
     if bonded is not None:
-        ref, cg = bonded
-        for cat in ("distances", "angles", "dihedrals"):
-            if ref[cat]["targets"] and not np.array_equal(
-                ref[cat]["bins"], cg[cat]["bins"]
-            ):
-                raise ValueError(f"'{cat}' bins differ between the two bonded dicts.")
-        summary = _bonded_summary(ref, cg)
+        summary = compare_bonded(*bonded)
         metrics["bonded"] = {m: sum(t["status"] == m for t in summary) for m in "✓⚠✗"}
         metrics["bonded"]["mean_off"] = sum(t["mean_off"] for t in summary)
     if sasa is not None:
