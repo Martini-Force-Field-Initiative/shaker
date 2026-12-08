@@ -1,6 +1,7 @@
 """Map AA/QM trajectories to CG representations."""
 
 import warnings
+from itertools import combinations
 from pathlib import Path
 
 import MDAnalysis as md
@@ -291,18 +292,15 @@ def map_aa2cg(
 
 def bead_neighbours(structure, mapping, resname, verbose=None):
     """
-    Find which CG beads are bonded to each other, from the AA bonds.
+    Find which CG beads are bonded and how, from the AA bonds, as data.
 
-    Two beads are neighbours if an atom of one is bonded to an atom of the
-    other, directly or through atoms that belong to no bead, or if they
-    share an atom. AA bonds are guessed by MDAnalysis from interatomic
-    distances, on the first residue named `resname` in `structure`.
-
-    The printed summary also lists bead rings: cycles of bonded beads (up
-    to 8 beads) with no shortcut through them. These usually, but not
-    always, follow chemical rings, e.g. three beads bonded to the same
-    unmapped atom form a bead ring. For Martini the bead ring is what
-    matters: a 3-bead ring is a triangle of bonds or constraints.
+    This is what choosing the bonded terms starts from: which beads are
+    bonded and how, the bead rings, and the candidate angles and
+    dihedrals. Two beads are neighbours if an atom of one is bonded to an
+    atom of the other, directly or through atoms that belong to no bead,
+    or if they share an atom. AA bonds are guessed by MDAnalysis from
+    interatomic distances, on the first residue named `resname` in
+    `structure`.
 
     Parameters
     ----------
@@ -313,14 +311,38 @@ def bead_neighbours(structure, mapping, resname, verbose=None):
     resname : str
         Residue name of the mapped molecule.
     verbose : bool or None, optional
-        Whether to print each bead's neighbours, the number of bonded pairs
-        and the bead rings. None (default) uses the SHAKER-wide setting (see
-        `set_options`), which is True unless changed.
+        Whether to print each bead's neighbours, the bead rings, how the
+        pairs are linked (naming the beads joined through unmapped atoms)
+        and the number of candidate terms. None (default) uses the
+        SHAKER-wide setting (see `set_options`), which is True unless
+        changed.
 
     Returns
     -------
     dict
-        ``{bead: [neighbouring beads]}``, in mapping order.
+        - neighbours: ``{bead: [neighbouring beads]}``, in mapping order.
+        - links: one dict per neighbouring pair: beads ``(a, b)``; kinds,
+          from "shared_atom" (an atom in both beads), "direct" (an AA bond
+          between atoms of the two beads) and "via_unmapped" (bonded
+          through atoms that belong to no bead); linker_atoms, the shared
+          atoms and the unmapped atoms joining the two.
+        - rings: bead rings, cycles of up to 8 bonded beads with no
+          shortcut through them. These usually, but not always, follow
+          chemical rings. For Martini the bead ring is what matters: a
+          3-bead ring is a triangle of bonds or constraints, unless its
+          sides are all "via_unmapped" through the same atoms (beads
+          around one unmapped group).
+        - angles: chain angles ``(a, b, c)``, paths of three neighbouring
+          beads.
+        - dihedrals: chain dihedrals ``(a, b, c, d)``, paths of four
+          different neighbouring beads.
+        - skip_angles: skip-bead angles ``(a, b, c)``: each consecutive pair
+          one or two neighbour steps apart, at least one pair two, and
+          neither outer bead the bead in between the other pair (the angle
+          would fold back on itself).
+
+        Pairs and paths come once each, with the first bead before the last
+        in mapping order, and lists are sorted by mapping order.
 
     Warns
     -----
@@ -333,11 +355,25 @@ def bead_neighbours(structure, mapping, resname, verbose=None):
     ValueError
         If `resname` is not in `structure` or `mapping`, or if bonds cannot
         be guessed (e.g. atom types cannot be inferred from atom names).
+
+    Examples
+    --------
+    >>> survey = bead_neighbours("AA.pdb", mapping, "MOL")
+    >>> [l["beads"] for l in survey["links"] if "via_unmapped" in l["kinds"]]
     """
+    survey = _survey(structure, mapping, resname)
+    if _resolve(verbose, "verbose"):
+        print(_neighbours_report(survey, mapping[resname], resname))
+    return survey
+
+
+def _survey(structure, mapping, resname):
+    """`bead_neighbours`' result, without printing (warnings point at the caller)."""
     if resname not in mapping:
         raise ValueError(f"No mapping found for resname '{resname}'")
     beads = mapping[resname]
     order = list(beads)
+    rank = {b: i for i, b in enumerate(order)}
 
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message=r"Element information is missing")
@@ -374,7 +410,7 @@ def bead_neighbours(structure, mapping, resname, verbose=None):
             f"Atom names in the mapping are absent from residue '{resname}' "
             f"in {structure}: {details}",
             UserWarning,
-            stacklevel=2,
+            stacklevel=3,  # the public function's caller
         )
     local = {a.index: k for k, a in enumerate(atoms)}
     bonded = [set() for _ in names]
@@ -383,26 +419,109 @@ def bead_neighbours(structure, mapping, resname, verbose=None):
             bonded[local[a]].add(local[b])
             bonded[local[b]].add(local[a])
 
-    # From every mapped atom, walk through unmapped atoms only; each mapped
-    # atom reached links the two atoms' beads.
-    adj = {bead: set() for bead in order}
-    for start, own in enumerate(atom_beads):
-        for bead in own:  # beads sharing an atom
-            adj[bead] |= own - {bead}
-        stack, seen = [start] if own else [], {start}
-        while stack:
-            for n in bonded[stack.pop()] - seen:
-                seen.add(n)
-                if atom_beads[n]:
-                    for bead in own:
-                        adj[bead] |= atom_beads[n] - {bead}
-                else:
-                    stack.append(n)
-    neighbours = {b: sorted(adj[b], key=order.index) for b in order}
+    links = {}  # (a, b) in mapping order → kinds and linker atom indices
 
-    if _resolve(verbose, "verbose"):
-        print(_neighbours_report(neighbours, beads, resname))
-    return neighbours
+    def link(a, b, kind, linker=()):
+        rec = links.setdefault(
+            tuple(sorted((a, b), key=rank.get)), {"kinds": set(), "atoms": set()}
+        )
+        rec["kinds"].add(kind)
+        rec["atoms"].update(linker)
+
+    for k, own in enumerate(atom_beads):
+        for a, b in combinations(own, 2):
+            link(a, b, "shared_atom", [k])
+        for n in bonded[k]:
+            for a in own:
+                for b in atom_beads[n] - {a}:
+                    link(a, b, "direct")
+    # Atoms in no bead, in bonded groups: every two beads bonded to the same
+    # group are linked through it.
+    grouped = set()
+    for start, own in enumerate(atom_beads):
+        if own or start in grouped:
+            continue
+        group, stack = {start}, [start]
+        while stack:
+            for n in bonded[stack.pop()]:
+                if not atom_beads[n] and n not in group:
+                    group.add(n)
+                    stack.append(n)
+        grouped |= group
+        touching = set().union(*(atom_beads[n] for k in group for n in bonded[k]))
+        for a, b in combinations(touching, 2):
+            link(a, b, "via_unmapped", group)
+
+    neighbours = {b: [] for b in order}
+    for a, b in links:
+        neighbours[a].append(b)
+        neighbours[b].append(a)
+    neighbours = {b: sorted(n, key=rank.get) for b, n in neighbours.items()}
+    return {
+        "neighbours": neighbours,
+        "links": [
+            {
+                "beads": pair,
+                "kinds": sorted(rec["kinds"]),
+                "linker_atoms": [names[k] for k in sorted(rec["atoms"])],
+            }
+            for pair, rec in sorted(links.items(), key=lambda kv: _ranks(kv[0], rank))
+        ],
+        "rings": _bead_rings(neighbours),
+        **_bead_paths(neighbours),
+    }
+
+
+def _ranks(beads, rank):
+    return [rank[b] for b in beads]
+
+
+def _bead_paths(neighbours):
+    """Chain angles, chain dihedrals and skip-bead angles (see `bead_neighbours`)."""
+    rank = {b: i for i, b in enumerate(neighbours)}
+
+    def once(path):  # first bead before the last in mapping order
+        return path if rank[path[0]] < rank[path[-1]] else path[::-1]
+
+    def by_rank(paths):
+        return sorted(paths, key=lambda p: _ranks(p, rank))
+
+    angles = {
+        once((a, b, c)) for b in neighbours for a, c in combinations(neighbours[b], 2)
+    }
+    dihedrals = {
+        once((a, b, c, d))
+        for b in neighbours
+        for c in neighbours[b]
+        for a in neighbours[b]
+        for d in neighbours[c]
+        if len({a, b, c, d}) == 4
+    }
+    # Beads two steps from each bead, with the bead(s) in between.
+    between = {
+        b: {
+            x: set(neighbours[b]) & set(neighbours[x])
+            for m in neighbours[b]
+            for x in neighbours[m]
+            if x != b and x not in neighbours[b]
+        }
+        for b in neighbours
+    }
+    skip = set()
+    for b in neighbours:
+        near = [*neighbours[b], *between[b]]
+        for a, c in combinations(near, 2):
+            two_a, two_c = a in between[b], c in between[b]
+            if not (two_a or two_c):
+                continue  # a chain angle
+            if (two_a and c in between[b][a]) or (two_c and a in between[b][c]):
+                continue  # folds back on itself
+            skip.add(once((a, b, c)))
+    return {
+        "angles": by_rank(angles),
+        "dihedrals": by_rank(dihedrals),
+        "skip_angles": by_rank(skip),
+    }
 
 
 def _bead_rings(neighbours, max_size=8):
@@ -433,8 +552,9 @@ def _bead_rings(neighbours, max_size=8):
     return rings
 
 
-def _neighbours_report(neighbours, beads, resname):
+def _neighbours_report(survey, beads, resname):
     """Text block printed by `bead_neighbours`."""
+    neighbours = survey["neighbours"]
     labels = {
         b: f"{b} ({info['type']})" if "type" in info else b for b, info in beads.items()
     }
@@ -443,7 +563,24 @@ def _neighbours_report(neighbours, beads, resname):
     lines += [
         f"  {labels[b]:<{width}} : {' '.join(n) or '-'}" for b, n in neighbours.items()
     ]
-    n_pairs = sum(map(len, neighbours.values())) // 2
-    rings = ", ".join("-".join(r) for r in _bead_rings(neighbours)) or "none"
-    lines.append(f"{n_pairs} bonded pairs; bead rings: {rings}")
+    rings = ", ".join("-".join(r) for r in survey["rings"]) or "none"
+    lines.append(f"{len(survey['links'])} bonded pairs; bead rings: {rings}")
+    via = [l for l in survey["links"] if l["kinds"] == ["via_unmapped"]]
+    lines.append(
+        f"links: {len(survey['links']) - len(via)} direct or through a shared atom, "
+        f"{len(via)} only through unmapped atoms"
+    )
+    groups = {}  # unmapped atoms → beads joined through them
+    for l in via:
+        groups.setdefault(tuple(l["linker_atoms"]), set()).update(l["beads"])
+    order = list(beads)
+    for atoms, joined in groups.items():
+        lines.append(
+            f"  through {'+'.join(atoms)}: " + " ".join(sorted(joined, key=order.index))
+        )
+    lines.append(
+        f"candidates: {len(survey['angles'])} chain angles, "
+        f"{len(survey['dihedrals'])} chain dihedrals, "
+        f"{len(survey['skip_angles'])} skip-bead angles"
+    )
     return "\n".join(lines)

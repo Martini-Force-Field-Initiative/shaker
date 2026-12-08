@@ -68,11 +68,16 @@ Run the SASA cell. `plot_sasa_dir` prints each entry vs AA with a mark: ✓ with
 The mapping is the user's (see above): report the problem, don't change the mapping yourself.
 
 ### 3. Survey and choose the bonds
-Run `shaker.bead_neighbours(GRO, mapping, resname)`. Its neighbours are the candidate bonds; paths of
-three and four neighbouring beads are the candidate angles and dihedrals for later iterations; bead
-rings of three are triangles (bonds/constraints on all three sides).
+Run `survey = shaker.bead_neighbours(GRO, mapping, resname)`. It returns:
+- `neighbours`: the candidate bonds.
+- `links`: how each neighbouring pair is joined. `kinds` lists `direct` (an AA bond between the two
+  beads), `shared_atom` and `via_unmapped` (through atoms in no bead, named in `linker_atoms`).
+- `rings`: bead rings. A 3-bead ring is a triangle (bonds/constraints on all three sides), except as
+  below.
+- `angles`, `dihedrals`, `skip_angles`: the candidate angles and dihedrals for later iterations.
 
-Beads joined through the same unmapped atom all appear as mutual neighbours (and as 3-bead rings).
+Beads joined only through the same unmapped atoms (`kinds == ["via_unmapped"]`; the printout names
+them per atom group) all appear as mutual neighbours, and as a 3-bead ring that is not a triangle.
 That is expected with a deliberate mapping; don't bond every such pair. Pick the pairs that reflect
 the chemistry (usually each bead to the one it hangs from), and check the rest in the comparison.
 
@@ -94,10 +99,10 @@ one `runSim` and its analysis.
    - Exception: a fused rigid unit (see `martini_rules.md`, "Rigid and fused systems") is built in full
      now: frame constraints, virtual sites, the generator's exclusions and, for a 4-bead hinge frame,
      its improper.
-2. **After iteration 1: survey angles and dihedrals.** List the candidate angles (paths of 3) and
-   dihedrals (paths of 4) from the `bead_neighbours` output, plus skip-bead angles: triplets whose
-   consecutive beads are at most two neighbour steps apart (measured now, added no earlier than
-   iteration 3). Measure them on both the mapped AA and the CG trajectory with
+2. **After iteration 1: survey angles and dihedrals.** Take the candidate angles (paths of 3) and
+   dihedrals (paths of 4) from the survey's `angles` and `dihedrals`, plus its `skip_angles`:
+   triplets whose consecutive beads are one or two neighbour steps apart (measured now, added no
+   earlier than iteration 3). Measure them on both the mapped AA and the CG trajectory with
    `measure_bonded_terms`. For each AA histogram, `shaker.describe_distribution(bins, hist[i], kind)`
    (`kind` = `"angle"` or `"dihedral"`) gives its sd, peaks and flags; note them per term. The flags
    are `multimodal` (two or more peaks, positions in `peaks`), `near-linear` (angle mean > 150° or

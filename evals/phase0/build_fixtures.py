@@ -24,7 +24,6 @@ import numpy as np
 
 import shaker
 from shaker.helper import _BINS_DIST
-from shaker.mapper import _bead_rings
 from shaker.overlap import (
     _compute_overlap_matrix,
     _measure_intra_bead_distances,
@@ -60,31 +59,6 @@ SOURCES = {
         "later_footer": str(PE / "TPP_v2/footer_full.txt"),
     },
 }
-
-
-def candidates(order, nb):
-    """All bead pairs; chain angle paths a-b-c; chain dihedral paths a-b-c-d (each listed once)."""
-    rank = {b: i for i, b in enumerate(order)}
-    pairs = [(a, b) for i, a in enumerate(order) for b in order[i + 1 :]]
-    angles = sorted(
-        {
-            (a, b, c) if rank[a] < rank[c] else (c, b, a)
-            for b in order
-            for a in nb[b]
-            for c in nb[b]
-            if a != c
-        },
-        key=lambda t: [rank[x] for x in t],
-    )
-    diheds = set()
-    for b in order:
-        for c in nb[b]:
-            for a in nb[b]:
-                for d in nb[c]:
-                    if len({a, b, c, d}) == 4:
-                        t = (a, b, c, d)
-                        diheds.add(t if rank[a] < rank[d] else t[::-1])
-    return pairs, angles, sorted(diheds, key=lambda t: [rank[x] for x in t])
 
 
 def describe(meas, cat, i):
@@ -174,10 +148,14 @@ def build(mol):
         mp = json.load(fh)
     order = list(mp[RES])
     pdb = base / f"{mol}_AA.pdb"
-    nb = shaker.bead_neighbours(pdb, mp, RES, verbose=False)
-    prov = extras.link_provenance(pdb, mp, RES, nb)
-    rings = _bead_rings(nb)
-    pairs, angles, diheds = candidates(order, nb)
+    survey = shaker.bead_neighbours(pdb, mp, RES, verbose=False)
+    nb, rings = survey["neighbours"], survey["rings"]
+    prov = {  # linker atoms sorted by name, as in the frozen fixtures
+        l["beads"]: {"kinds": l["kinds"], "linker_atoms": sorted(l["linker_atoms"])}
+        for l in survey["links"]
+    }
+    pairs = [(a, b) for i, a in enumerate(order) for b in order[i + 1 :]]
+    angles, diheds = survey["angles"], survey["dihedrals"]
     u_aa = mda.Universe(str(base / "cg_mapped.gro"), str(base / "cg_mapped.xtc"))
     tgts = (pairs, angles, diheds)
     A = shaker.measure_bonded_terms(u_aa, RES, *tgts)

@@ -1,16 +1,13 @@
 """What Phase 0 needs that Shaker doesn't return yet. Everything else comes from Shaker itself.
 
-Temporary: each item names where it moves.
-- link_provenance        -> Shaker Phase 1, S1 (`survey_beads`); `bead_neighbours` computes it and discards it
+Temporary: each item names where it moves. (link_provenance moved to `shaker.bead_neighbours`, S1.)
 - support / reaches_140  -> Shaker Phase 1, S3 (`describe_distribution`); estimator has the 140 deg test inline
 - parse_estimator        -> Shaker Phase 1, S4 (estimator term records instead of itp text)
 - thresholds, extra_tags -> policy engine, Phase 2 (values from plans/rule-classification.md)
 """
 
 import re
-import warnings
 
-import MDAnalysis as mda
 import numpy as np
 
 # Review thresholds not present in Shaker (plans/rule-classification.md, Q-answers).
@@ -21,72 +18,6 @@ STIFF_ANGLE_SD, STIFF_DIHEDRAL_SD = 25.0, 40.0  # S08, Q12
 SHARP_DIHEDRAL_SD, FLAT_DIHEDRAL_SD = 40.0, 60.0  # R24, Q9
 CLOSE_PAIR_A = 5.5  # S04, Q11
 REPRODUCED_OC = 0.80  # S06
-
-
-def link_provenance(structure, mapping, resname, neighbours):
-    """For each neighbour pair from `shaker.bead_neighbours`: how the two beads are linked.
-
-    Returns {(a, b): {"kinds": [...], "linker_atoms": [...]}} with kinds from
-    "shared_atom", "direct" (an AA bond between atoms of the two beads) and
-    "via_unmapped" (a path through atoms in no bead). Same walk as bead_neighbours.
-    """
-    beads = mapping[resname]
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        u = mda.Universe(str(structure))
-        atoms = u.select_atoms(f"resname {resname}").residues[0].atoms
-        atoms.guess_bonds()
-    names = list(atoms.names)
-    owner = [{b for b, info in beads.items() if n in info["atoms"]} for n in names]
-    local = {a.index: k for k, a in enumerate(atoms)}
-    bonded = [set() for _ in names]
-    for i, j in atoms.bonds.indices:
-        if i in local and j in local:
-            bonded[local[i]].add(local[j])
-            bonded[local[j]].add(local[i])
-    out = {}
-
-    def add(a, b, kind, linkers=()):
-        key = tuple(sorted((a, b), key=list(beads).index))
-        rec = out.setdefault(key, {"kinds": set(), "linker_atoms": set()})
-        rec["kinds"].add(kind)
-        rec["linker_atoms"].update(linkers)
-
-    for k, own in enumerate(owner):
-        for a in own:
-            for b in own - {a}:
-                add(a, b, "shared_atom", [names[k]])
-        if not own:
-            continue
-        for n in bonded[k]:  # direct bonds
-            for a in own:
-                for b in owner[n] - {a}:
-                    add(a, b, "direct")
-        stack, seen, path = [n for n in bonded[k] if not owner[n]], {k}, set()
-        seen.update(stack)
-        path.update(stack)
-        while stack:  # walk through unmapped atoms
-            for n in bonded[stack.pop()] - seen:
-                seen.add(n)
-                if owner[n]:
-                    for a in own:
-                        for b in owner[n] - {a}:
-                            add(a, b, "via_unmapped", [names[p] for p in path])
-                else:
-                    stack.append(n)
-                    path.add(n)
-    pairs = {
-        tuple(sorted((a, b), key=list(beads).index))
-        for a in neighbours
-        for b in neighbours[a]
-    }
-    assert set(out) == pairs, (
-        f"provenance pairs differ from bead_neighbours: {set(out) ^ pairs}"
-    )
-    return {
-        k: {"kinds": sorted(v["kinds"]), "linker_atoms": sorted(v["linker_atoms"])}
-        for k, v in out.items()
-    }
 
 
 def support(bins, hist):

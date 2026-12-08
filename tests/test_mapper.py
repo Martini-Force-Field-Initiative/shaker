@@ -172,7 +172,7 @@ class TestBeadNeighbours:
         assert "bead 'B1': C99" in message
         assert "bead 'B2': C98, C99" in message
         assert "bead 'B3': C97" in message
-        assert result == {"B1": ["B2"], "B2": ["B1"], "B3": []}
+        assert result["neighbours"] == {"B1": ["B2"], "B2": ["B1"], "B3": []}
 
     def test_no_missing_atom_warning_for_complete_mapping(self, two_atom_gro_xtc):
         gro, _ = two_atom_gro_xtc
@@ -183,6 +183,111 @@ class TestBeadNeighbours:
         assert not any(
             "Atom names in the mapping are absent" in str(warning.message)
             for warning in recorded
+        )
+
+
+# ---------------------------------------------------------------------------
+# Links, rings and candidate angles and dihedrals
+# ---------------------------------------------------------------------------
+
+# Three arms of two carbons around C0, 1.5 Å bonds (nm in the file):
+# C2-C1-C0-C3-C4 and C0-C5-C6.
+_STAR_ATOMS = {
+    "C0": (0.0, 0.0),
+    "C1": (0.15, 0.0),
+    "C2": (0.3, 0.0),
+    "C3": (-0.075, 0.13),
+    "C4": (-0.15, 0.26),
+    "C5": (-0.075, -0.13),
+    "C6": (-0.15, -0.26),
+}
+
+
+@pytest.fixture
+def star_gro(tmp_path):
+    lines = [
+        f"{1:>5}{'MOL':<5}{name:>5}{i:>5}{x:8.3f}{y:8.3f}{0.0:8.3f}"
+        for i, (name, (x, y)) in enumerate(_STAR_ATOMS.items(), start=1)
+    ]
+    gro = tmp_path / "star.gro"
+    gro.write_text(
+        "Star\n"
+        f"{len(lines):>5}\n" + "\n".join(lines) + "\n   5.00000   5.00000   5.00000\n"
+    )
+    return str(gro)
+
+
+def _mol(**beads):
+    return {"MOL": {b: {"type": "SC3", "atoms": atoms} for b, atoms in beads.items()}}
+
+
+class TestBeadLinksAndPaths:
+    def test_beads_around_unmapped_atom(self, star_gro):
+        mapping = _mol(A=["C1", "C2"], B=["C3", "C4"], C=["C5", "C6"])
+        survey = bead_neighbours(star_gro, mapping, "MOL", verbose=False)
+
+        assert survey["neighbours"] == {
+            "A": ["B", "C"],
+            "B": ["A", "C"],
+            "C": ["A", "B"],
+        }
+        assert survey["links"] == [
+            {"beads": pair, "kinds": ["via_unmapped"], "linker_atoms": ["C0"]}
+            for pair in [("A", "B"), ("A", "C"), ("B", "C")]
+        ]
+        assert survey["rings"] == [["A", "B", "C"]]
+        assert survey["angles"] == [("A", "B", "C"), ("A", "C", "B"), ("B", "A", "C")]
+        assert survey["dihedrals"] == []
+        assert survey["skip_angles"] == []
+
+    def test_direct_bonds_and_shared_atom(self, star_gro):
+        mapping = _mol(A=["C0", "C1", "C2"], B=["C3", "C4"], C=["C5", "C6"])
+        survey = bead_neighbours(star_gro, mapping, "MOL", verbose=False)
+        assert survey["links"] == [
+            {"beads": ("A", "B"), "kinds": ["direct"], "linker_atoms": []},
+            {"beads": ("A", "C"), "kinds": ["direct"], "linker_atoms": []},
+        ]
+        assert survey["rings"] == []
+        assert survey["angles"] == [("B", "A", "C")]
+        assert survey["skip_angles"] == []
+
+        # C0 in both beads. C5-C6 go in A: left unmapped, they would also
+        # link A and B through C0's bond to C5 ("via_unmapped").
+        shared = _mol(A=["C0", "C1", "C5", "C6"], B=["C0", "C3"])
+        (link,) = bead_neighbours(star_gro, shared, "MOL", verbose=False)["links"]
+        assert link == {
+            "beads": ("A", "B"),
+            "kinds": ["direct", "shared_atom"],
+            "linker_atoms": ["C0"],
+        }
+
+    def test_chain_paths_and_skip_angles(self, star_gro):
+        # P-Q-R-S along C2-C1-C0-C3; C4 and C5-C6 are unmapped but each
+        # touches a single bead, so they link nothing.
+        mapping = _mol(P=["C2"], Q=["C1"], R=["C0"], S=["C3"])
+        survey = bead_neighbours(star_gro, mapping, "MOL", verbose=False)
+
+        assert [l["beads"] for l in survey["links"]] == [
+            ("P", "Q"),
+            ("Q", "R"),
+            ("R", "S"),
+        ]
+        assert survey["angles"] == [("P", "Q", "R"), ("Q", "R", "S")]
+        assert survey["dihedrals"] == [("P", "Q", "R", "S")]
+        # (Q, P, R) would fold back: R is two steps from P through Q.
+        assert survey["skip_angles"] == [("P", "Q", "S"), ("P", "R", "S")]
+
+    def test_report_names_unmapped_linkers(self, star_gro, capsys):
+        mapping = _mol(A=["C1", "C2"], B=["C3", "C4"], C=["C5", "C6"])
+        bead_neighbours(star_gro, mapping, "MOL", verbose=True)
+        out = capsys.readouterr().out
+        assert "bead rings: A-B-C" in out
+        assert (
+            "links: 0 direct or through a shared atom, 3 only through unmapped" in out
+        )
+        assert "  through C0: A B C" in out
+        assert (
+            "candidates: 3 chain angles, 0 chain dihedrals, 0 skip-bead angles" in out
         )
 
 

@@ -10,7 +10,7 @@ Reference topologies are never used as answers (M4/M5).
 | file | what it is |
 |---|---|
 | `build_fixtures.py` | Freezes one JSON per test molecule from the AA reference and existing CG runs. Uses Shaker for neighbours, rings, measurements, hints, comparisons, overlap, SASA and the estimator. |
-| `extras.py` | The few things Shaker doesn't return yet (link provenance, "reaches 140°", estimator values as data, review thresholds). Each item names where it moves (Phase 1 S1/S3/S4, Phase 2 policy). |
+| `extras.py` | The few things Shaker doesn't return yet ("reaches 140°", estimator values as data, review thresholds). Each item names where it moves (Phase 1 S3/S4, Phase 2 policy). Link provenance, neighbours, rings and chain paths now come from `shaker.bead_neighbours` (S1). |
 | `fixtures/*.json` | 1MNA, GPC, TPP: candidates (pairs, chain angles, chain dihedrals) with AA statistics and tags, plus two snapshots: `iteration1` (bonds only) and `later` (estimator topology for the reference's term list; TPP with the new type-10 rule). |
 | `scenarios.py` | 25 scenarios: digest shown to the model, output schema, semantic validation, acceptance check, and the D3 policy checker. |
 | `prompts/` | System prompt and one instruction file per decision point; `*_raw.md` variants state the thresholds instead of showing code tags. |
