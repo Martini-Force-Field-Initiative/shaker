@@ -135,8 +135,76 @@ def plot_sasa_dir(
         fig, ax = _plot_sasa_violin(entries)
     _finish_figure(fig, outfile, transparent, show)
     if _resolve(verbose, "verbose"):
-        print(_sasa_report(items))
+        print(_sasa_report(_sasa_records(items)))
     return fig, ax, items
+
+
+def sasa_summary(root="./SASA", reference="AA", xvg="SASA.xvg", verbose=None):
+    """
+    SASA of each entry under `root` and how far it is from `reference`, as data.
+
+    Reads the same per-frame files as `plot_sasa_dir` (written by
+    `run_SASA`), without plotting. Marks use the same thresholds as its
+    report and bands: ✓ within 5 % of the reference, ⚠ within 10 %, ✗
+    beyond.
+
+    Parameters
+    ----------
+    root : str or Path, optional
+        Directory holding one subdirectory per entry. Default "./SASA".
+    reference : str, optional
+        Entry the others are compared against. Default "AA".
+    xvg : str, optional
+        Per-frame SASA file in each subdirectory. Default "SASA.xvg".
+    verbose : bool or None, optional
+        Whether to print `plot_sasa_dir`'s report. None (default) uses the
+        SHAKER-wide setting (see `set_options`), which is True unless
+        changed.
+
+    Returns
+    -------
+    list of dict
+        One per subdirectory, sorted by name: name, mean and sd (nm², over
+        all frames), and, compared with `reference`, delta (nm²), pct (the
+        mean as a percentage of the reference's) and status (✓ / ⚠ / ✗).
+        These three are None for the reference itself, and for every entry
+        if `reference` is absent.
+
+    Raises
+    ------
+    ValueError
+        If no subdirectory of `root` holds `xvg`.
+
+    Examples
+    --------
+    >>> {s["name"]: s["status"] for s in sasa_summary("SASA")}
+    """
+    entries = _load_sasa(Path(root), xvg)
+    items = [(name, float(vals.mean()), float(vals.std())) for name, vals in entries]
+    records = _sasa_records(items, reference)
+    if _resolve(verbose, "verbose"):
+        print(_sasa_report(records, reference))
+    return records
+
+
+def _sasa_status(rel):
+    """Mark for a SASA `rel`ative deviation from the reference (a fraction)."""
+    return "✓" if abs(rel) <= _SASA_OK else "⚠" if abs(rel) <= _SASA_WARN else "✗"
+
+
+def _sasa_records(items, reference="AA"):
+    """`sasa_summary`'s records from `(name, mean, sd)` items."""
+    ref = {name: mean for name, mean, _ in items}.get(reference)
+    records = []
+    for name, mean, sd in items:
+        rec = {"name": name, "mean": mean, "sd": sd}
+        rec["delta"] = rec["pct"] = rec["status"] = None
+        if ref is not None and name != reference:
+            rec["delta"] = mean - ref
+            rec["pct"] = 100 * mean / ref
+            rec["status"] = _sasa_status((mean - ref) / ref)
+        records.append(rec)
+    return records
 
 
 def _load_sasa(root, xvg):
@@ -151,30 +219,27 @@ def _load_sasa(root, xvg):
     return entries
 
 
-def _sasa_report(items, reference="AA"):
+def _sasa_report(records, reference="AA"):
     """
-    Text report for `plot_sasa_dir`: one line per entry, with the difference
-    from `reference` (if present) in nm² and %, e.g.::
+    Text report for `plot_sasa_dir` and `sasa_summary`: one line per entry,
+    with the difference from `reference` (if present) in nm² and %, e.g.::
 
         SASA (nm²)       mean ± std   vs AA
           AA           5.12 ± 0.08
           CG_Mapped    4.98 ± 0.10   -0.14 nm²  (-2.7%)  ✓
     """
     title = "SASA (nm²)"
-    width = max(len(title), *(len(name) for name, _, _ in items))
-    ref = {name: mean for name, mean, _ in items}.get(reference)
+    width = max(len(title), *(len(r["name"]) for r in records))
+    ref = {r["name"]: r["mean"] for r in records}.get(reference)
     lines = [
         f"{title:<{width + 2}}  {'mean ± std':>13}"
         + (f"   vs {reference}" if ref is not None else "")
     ]
-    for name, mean, std in items:
-        line = f"  {name:<{width}}  {mean:6.2f} ± {std:4.2f}"
-        if ref is not None and name != reference:
-            rel = (mean - ref) / ref
-            mark = (
-                "✓" if abs(rel) <= _SASA_OK else "⚠" if abs(rel) <= _SASA_WARN else "✗"
-            )
-            line += f"   {mean - ref:+.2f} nm²  ({rel:+.1%})  {mark}"
+    for r in records:
+        line = f"  {r['name']:<{width}}  {r['mean']:6.2f} ± {r['sd']:4.2f}"
+        if r["status"] is not None:
+            rel = r["delta"] / ref
+            line += f"   {r['delta']:+.2f} nm²  ({rel:+.1%})  {r['status']}"
         lines.append(line)
     return "\n".join(lines)
 

@@ -22,7 +22,7 @@ import numpy as np
 
 from .options import _resolve
 from .overlap import _bead_means
-from .plot import _SASA_OK, _SASA_WARN, _table, compare_bonded
+from .plot import _sasa_status, _table, compare_bonded
 
 _ITER_RE = re.compile(r"^iter_(\d+)_\d{8}_\d{6}$")
 # runSim stage prefixes (-deffnm) and their display names.
@@ -692,9 +692,10 @@ def record_iteration(
         the same targets and bins. Recorded: the counts of terms marked
         ✓ / ⚠ / ✗ and mean-off (as in `plot_bonded_distributions`' report),
         and the per-term records of `compare_bonded`.
-    sasa : list of tuple, optional
-        The `items` returned by `plot_sasa_dir`; the SASA of `sasa_name` is
-        recorded as a percentage of `reference`'s.
+    sasa : list, optional
+        The records of `sasa_summary`, or the `items` returned by
+        `plot_sasa_dir`; the SASA of `sasa_name` is recorded as a percentage
+        of `reference`'s.
     sasa_name : str, optional
         SASA entry for this iteration's CG simulation. Default
         "CG_Simulated", as in the tutorial.
@@ -746,7 +747,9 @@ def record_iteration(
         metrics["bonded"]["mean_off"] = sum(t["mean_off"] for t in summary)
         metrics["terms"] = summary
     if sasa is not None:
-        means = {name: mean for name, mean, _ in sasa}
+        means = dict(
+            (s["name"], s["mean"]) if isinstance(s, dict) else s[:2] for s in sasa
+        )
         if sasa_name in means and reference in means:
             metrics["sasa_pct"] = 100 * means[sasa_name] / means[reference]
             metrics["sasa_reference"] = reference
@@ -829,9 +832,7 @@ def _iteration_table(run_dir):
         if sasa is None:
             sasa_cell = "–"
         else:
-            dev = abs(sasa - 100) / 100
-            mark = "✓" if dev <= _SASA_OK else "⚠" if dev <= _SASA_WARN else "✗"
-            sasa_cell = f"{sasa:.1f} {mark}"
+            sasa_cell = f"{sasa:.1f} {_sasa_status((sasa - 100) / 100)}"
         rows.append(
             (
                 str(m["iteration"]),

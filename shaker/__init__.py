@@ -46,6 +46,7 @@ __all__ = [
     "runSim",
     "run_SASA",
     "sasa",
+    "sasa_summary",
     "set_options",
     "system_builders",
     "vsites",
@@ -79,6 +80,7 @@ from .plot import (
     describe_distribution,
     plot_bonded_distributions,
     plot_sasa_dir,
+    sasa_summary,
 )
 from .render import render_connely_surface, render_ensemble, render_mapping
 from .render_2d import render_2dMapping

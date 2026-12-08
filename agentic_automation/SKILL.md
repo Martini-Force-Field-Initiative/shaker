@@ -57,7 +57,7 @@ deliberate. Don't write checks for them. Run the 2D render cell for the human (i
 
 ### 2. SASA of the mapped model
 Run the SASA cell. `plot_sasa_dir` prints each entry vs AA with a mark: ✓ within 5 %, ⚠ within
-10 %, ✗ beyond. This checks the mapping itself, before any bonded term exists:
+10 %, ✗ beyond (`shaker.sasa_summary()` returns the same as data, one `status` per entry). This checks the mapping itself, before any bonded term exists:
 - **✓ (within 5 %)**: proceed.
 - **⚠ (5–10 %)**: proceed, and mention it in the report. Bonded terms can't add much SASA back, so
   the simulated model will likely land near this value too.

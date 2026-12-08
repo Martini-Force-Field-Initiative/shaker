@@ -10,7 +10,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 
-from shaker import compare_bonded, plot_bonded_distributions, plot_sasa_dir, set_options
+from shaker import (
+    compare_bonded,
+    plot_bonded_distributions,
+    plot_sasa_dir,
+    sasa_summary,
+    set_options,
+)
 from shaker.plot import _distance_xlim, _finish_figure, describe_distribution
 
 
@@ -60,6 +66,53 @@ def test_plot_sasa_dir_reports_difference_from_aa(tmp_path, capsys):
     assert (
         "CG            5.40 ± 0.00   +0.40 nm²  (+8.0%)  ⚠" in capsys.readouterr().out
     )
+
+
+def _sasa_dirs(root, **values):
+    for name, value in values.items():
+        (root / name).mkdir()
+        (root / name / "SASA.xvg").write_text(f"@ header\n0 {value}\n1 {value}\n")
+
+
+class TestSasaSummary:
+    def test_records_and_marks_vs_reference(self, tmp_path):
+        _sasa_dirs(tmp_path, AA=5.0, CG_a=5.2, CG_b=4.6, CG_c=5.6)
+
+        summary = sasa_summary(tmp_path, verbose=False)
+
+        assert [s["name"] for s in summary] == ["AA", "CG_a", "CG_b", "CG_c"]
+        assert summary[0] == {
+            "name": "AA",
+            "mean": 5.0,
+            "sd": 0.0,
+            "delta": None,
+            "pct": None,
+            "status": None,
+        }
+        assert [s["status"] for s in summary[1:]] == ["✓", "⚠", "✗"]
+        assert summary[1]["delta"] == pytest.approx(0.2)
+        assert summary[2]["pct"] == pytest.approx(92.0)
+        assert not plt.get_fignums()  # no figure
+
+    def test_without_reference_and_other_reference(self, tmp_path):
+        _sasa_dirs(tmp_path, CG_a=5.0, CG_b=5.6)
+
+        assert {s["status"] for s in sasa_summary(tmp_path, verbose=False)} == {None}
+        other = sasa_summary(tmp_path, reference="CG_a", verbose=False)
+        assert other[1]["status"] == "✗" and other[1]["pct"] == pytest.approx(112.0)
+
+    def test_report_is_plot_sasa_dirs(self, tmp_path, capsys):
+        _sasa_dirs(tmp_path, AA=5.0, CG=5.4)
+
+        sasa_summary(tmp_path, verbose=True)
+        summary_out = capsys.readouterr().out
+        plot_sasa_dir(tmp_path, outfile=None, show=False, verbose=True)
+        assert summary_out == capsys.readouterr().out
+        assert "+0.40 nm²  (+8.0%)  ⚠" in summary_out
+
+    def test_missing_files_raise(self, tmp_path):
+        with pytest.raises(ValueError, match="No 'SASA.xvg' files"):
+            sasa_summary(tmp_path, verbose=False)
 
 
 def test_bonded_report_wraps_dihedrals_and_filters(capsys):

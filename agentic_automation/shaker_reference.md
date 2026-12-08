@@ -24,7 +24,8 @@ shaker.set_options(
 - Default histogram bins: distances 0–50 Å (0.2 Å), angles 0–180° (2°), dihedrals ±180° (2°).
   Values outside the bins trigger a warning naming the term; pass `bins_dist=` etc. to widen.
 - Quality marks (bonded, overlap): ✓ OC ≥ 0.80, ⚠ ≥ 0.65, ✗ below. SASA: ✓ within 5 % of AA,
-  ⚠ within 10 %, ✗ beyond. Marks are judged on the 2-decimal value shown.
+  ⚠ within 10 %, ✗ beyond. OC marks are judged on the 2-decimal value shown; SASA marks on the
+  exact deviation, so a value shown as 5.0 % can be ⚠.
 
 ## Functions (notebook order)
 | call | does | returns / writes | notes |
@@ -35,6 +36,7 @@ shaker.set_options(
 | `render_mapping`, `render_connely_surface`, `render_ensemble` | nglview widgets | widget | for the human only; skip |
 | `run_SASA(name, gro, xtc, resname, isCG=, mapping=)` | `gmx sasa` into `./SASA/<name>/` | files; gmx output in `gmx_sasa.log` | slow on long AA trajectories. Fails with the log tail in the error |
 | `plot_sasa_dir()` | reads `./SASA/*/SASA.xvg` | `(fig, ax, [(name, mean_nm2, sd), ...])` sorted by folder name; saves `SASABar.svg`; **prints a report** | look values up by name, not position |
+| `sasa_summary(root="./SASA", reference="AA")` | the same numbers and marks, no figure | list of dicts sorted by folder name: name, mean, sd (nm²), delta (nm²), pct (% of the reference), status (✓/⚠/✗); delta, pct, status are None for the reference and when it is absent; **prints** `plot_sasa_dir`'s report | `record_iteration(sasa=...)` takes these records or `plot_sasa_dir`'s items |
 | `bonded_estimator(u, resname, dist_tgts, ang_tgts, harm_dihed_tgts, imp_dihed_tgts, use_indices=True)` | Boltzmann-inversion estimates | **str** (itp sections) | rules below. Saves one `dihedral_fit_<B1-B2-B3-B4>.svg` per proper dihedral; `outfile=None` to skip |
 | `write_initial_CGitp(resname, mapping, filename="initial_CG.itp", header=, footer=)` | writes the itp | file (overwrites) | the stock notebook guards it with `if not exists` |
 | `prepare_setup_water(cg_gro, n_mols=1, box_size=4, run_dir=)` | insert, solvate, neutralise, NaCl | `topol.top`, `memion_2.gro` in `run_dir` (default cwd; created if missing); gmx output in `gmx_setup_water.log` there | run once. Relative paths (`cg_gro`, `structure_itp="initial_CG.itp"`) are taken from `run_dir`; raises if either file is missing. `topol.top` `#include`s the itp by absolute path |
@@ -113,7 +115,7 @@ Prev. CG vs AA: 5 terms: 3 ✓  2 ⚠  0 ✗, 0 mean-off
 Overlap (`assess_overlap_matrix`): mean OC, pair counts, per-bead mean OC (worst first), up to 5
 worst non-✓ pairs. Beads with low mean OC point at where the 3D shape is off.
 
-SASA (`plot_sasa_dir`): mean ± std per folder, and vs `AA`: Δ nm², %, mark.
+SASA (`plot_sasa_dir`, `sasa_summary`): mean ± std per folder, and vs `AA`: Δ nm², %, mark.
 
 ## Iterating
 1. Edit the itp in the run folder (numbers in nm / degrees / kJ mol⁻¹).

@@ -262,6 +262,15 @@ class TestRecordIteration:
             "dihedrals": empty,
         }
 
+    def test_sasa_from_summary_records(self, tmp_path):
+        (tmp_path / "iter_0_20260101_000000").mkdir()
+        records = [
+            {"name": "AA", "mean": 5.0, "sd": 0.1},
+            {"name": "CG_Simulated", "mean": 5.3, "sd": 0.1},
+        ]
+        path = record_iteration(tmp_path, sasa=records, verbose=False)
+        assert json.loads(path.read_text())["sasa_pct"] == pytest.approx(106.0)
+
     def test_writes_latest_and_prints_history(self, tmp_path, capsys):
         (tmp_path / "iter_0_20260101_000000").mkdir()
         latest = tmp_path / "iter_1_20260101_000100"
