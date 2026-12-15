@@ -155,6 +155,16 @@ whose relative torsion has to be controlled, as in linked aromatic rings. [Aless
   which it leaves out of the neighbours. Don't add or remove dummies: the mapping is the user's. If
   two rigid fragments are joined by a rotatable bond and the mapping has no dummies, build them with
   ordinary terms and say in the report that this construction would need them.
+- **Check that the dummies fit before building anything.** This construction takes one dummy per
+  fragment, at its centre: each dummy's frame is exactly the beads of one fragment (a 3-bead ring in
+  `rings`, or a unit from `rigid_units`), and no bead is in two dummies' frames. Any other dummy needs
+  a construction these rules don't cover. One example is a dummy on the linking atom of ring systems
+  joined through an sp² carbon, the paper's "molecular turn": there the rotation axis runs through one
+  ring system's centre and that atom, not through both centres [Alessandri 2022]. Then **stop before
+  any bonded work and tell the user**. The dummies can't be dropped (the mapping is the user's), and
+  they can't be left out of every construction either, because GROMACS refuses a massless particle
+  that isn't a virtual site. The user can give a mapping without dummies (the rule above then
+  applies) or build the construction by hand.
 - Build each fragment on its own: a 3-bead ring as a triangle (constraints by the threshold, as usual),
   a fused unit as a hinge (above).
 - Build each dummy as a `virtual_sitesn` site of its frame (`generate_virtual_sitesN` with the dummy's

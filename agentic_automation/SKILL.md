@@ -77,7 +77,8 @@ Run `survey = shaker.bead_neighbours(GRO, mapping, resname)`. It returns:
 - `angles`, `dihedrals`, `skip_angles`: the candidate angles and dihedrals for later iterations.
 - `dummies`, `dummy_links`: dummy beads (type U, virtual sites with no interactions) with their frames,
   and the links between two dummies' frames. Dummies and those links are left out of everything above;
-  they mean a divide-and-conquer construction (`martini_rules.md`; iteration 1 below).
+  they mean a divide-and-conquer construction (`martini_rules.md`; iteration 1 below), but only if
+  each sits at the centre of one fragment. Otherwise stop and tell the user (iteration 1 below).
 
 Beads joined only through the same unmapped atoms (`kinds == ["via_unmapped"]`; the printout names
 them per atom group) all appear as mutual neighbours, and as a 3-bead ring that is not a triangle.
@@ -140,8 +141,13 @@ one `runSim` and its analysis.
         (GROMACS refuses that).
      5. Write the itp from `itp_mapping` with `footer=[footer, *vs_lines]`.
    - Exception: dummies (`survey["dummies"]`) mean a divide-and-conquer construction (see
-     `martini_rules.md`), also built in full now. For each dummy `D` with frame `fr =
-     survey["dummies"][D]`:
+     `martini_rules.md`), also built in full now. First check that they fit: each dummy's frame is
+     exactly the beads of one fragment (a 3-bead ring in `survey["rings"]` or a unit from
+     `rigid_units`), and no bead is in two dummies' frames. If not (for example, a dummy on the linking
+     atom of ring systems joined through an sp² carbon, the paper's "molecular turn"), **stop before
+     any bonded work and tell the user** that the mapping needs a construction these rules don't
+     cover. They can give a mapping without dummies or build it by hand. For each dummy `D` with frame
+     `fr = survey["dummies"][D]`:
      1. Align on the frame (`align_selection="name " + " ".join(fr)`, as above), then `lines, _ =
         shaker.generate_virtual_sitesN(avg, fr, selection="name " + " ".join([*fr, D]),
         include_exclusions=False)` builds the dummy. No mass split: the dummy is written with mass 0,

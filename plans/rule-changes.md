@@ -144,3 +144,27 @@ bithiophene, which also populates syn-gauche: the CG torsion inherits that.
 For comparison only (M4): the paper's 2T.itp has the same dummies, bond, angle triplets, torsion
 quadruplet and exclusions, no impropers, and its link values from the polythiophene model (0.380 nm,
 k 50 000; 160°, k 180; dihedral k 1.8 and −9.5).
+
+## RC3. Dummies that don't fit divide and conquer: stop (2026-12-15, M22)
+
+**What changed** (`martini_rules.md` divide-and-conquer section, `SKILL.md` survey notes and
+iteration-1 exception). Before building divide and conquer, the agent checks that each dummy's frame is
+exactly the beads of one fragment (a 3-bead ring in `rings` or a unit from `rigid_units`) and that no
+bead is in two dummies' frames. If not, it stops before any bonded work and tells the user. Before: every
+dummy was taken to be at a fragment's centre.
+
+**Why** (Martini literature, GROMACS). Divide and conquer puts the rotation axis through the two
+fragments' centres (Alessandri et al. 2022, Construction 2). For ring systems linked through an sp²
+carbon the paper adds a third dummy on that carbon, because the axis runs through one ring system's
+centre and the linking atom (Construction 3, "molecular turn"). Building such a mapping as divide and
+conquer would put the axis in the wrong place. The dummies can't be dropped (the mapping is the user's)
+or left without a construction (GROMACS refuses a massless particle that isn't a virtual site), so
+stopping is the only safe outcome until Construction 3 is built (O11).
+
+**Test set / hold-out.** Only 2T has dummies: U4 is built from S1 R2 R3 and U8 from S5 R6 R7, each
+exactly one of its bead rings, with no bead shared, so it passes and is unchanged. 1MNA, GPC, TPP, NAPH,
+LTRP and the hold-out molecules have no type-U bead and are unaffected. No runs were needed, because
+nothing that was built before changes.
+
+A dummy at the centre of a fused unit of more than 4 beads passes this guard, but `generate_virtual_sitesN`
+refuses a frame of more than 4 beads, so iteration 1 stops with an error instead (O12).
