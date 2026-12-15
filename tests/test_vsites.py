@@ -7,21 +7,30 @@ virtual-site weights are exact and easy to predict by hand. Alignment tests
 use small multi-residue GRO/XTC fixtures written to tmp_path.
 """
 
+import copy
 from typing import ClassVar
 
 import MDAnalysis as mda
 import numpy as np
 import pytest
 from conftest import make_universe
+from MDAnalysis.coordinates.memory import MemoryReader
+from MDAnalysis.lib.distances import calc_dihedrals
+from scipy.spatial.transform import Rotation
 
+from shaker.mapper import _bead_paths, _bead_rings
 from shaker.vsites import (
     _add_masses_to_mapping,
     _atom_label,
+    _bead_coordinates,
+    _dihedrals_deg,
     _resolve_frame_atoms,
     _solve_vsiten_weights,
     align_mol_to_single_traj,
     generate_virtual_sites3,
     generate_virtual_sitesN,
+    rigid_units,
+    vsite_frames,
 )
 
 pytestmark = [
@@ -575,10 +584,64 @@ class TestAddMassesToMapping:
         assert updated["MOL"]["B"]["mass"] == pytest.approx(total / 2)
         assert updated["MOL"]["V"]["mass"] == 0.0
 
-    def test_modifies_in_place(self):
+    def test_sites_mass_added_in_equal_shares(self):
+        # Mixed sizes: each frame bead keeps its own mass plus an equal share
+        # of the sites' (Alessandri et al. 2022, naphthalene)
+        types = {"A": "TC5", "B": "SC1", "C": "C1", "V": "TC4", "W": "SC3"}
+        mapping = {"MOL": {b: {"type": t} for b, t in types.items()}}
+        updated = _add_masses_to_mapping(
+            mapping, "MOL", list(types), ["A", "B", "C"], "equal"
+        )["MOL"]
+        share = (36.0 + 54.0) / 3
+        assert updated["A"]["mass"] == pytest.approx(36.0 + share)
+        assert updated["B"]["mass"] == pytest.approx(54.0 + share)
+        assert updated["C"]["mass"] == pytest.approx(72.0 + share)
+        assert updated["V"]["mass"] == updated["W"]["mass"] == 0.0
+        assert sum(b["mass"] for b in updated.values()) == pytest.approx(252.0)
+
+    def test_dummy_site_adds_no_mass(self):
+        types = {"A": "TC5", "B": "TC5", "C": "TC5", "U1": "U"}
+        mapping = {"MOL": {b: {"type": t} for b, t in types.items()}}
+        updated = _add_masses_to_mapping(
+            mapping, "MOL", list(types), ["A", "B", "C"], "equal"
+        )["MOL"]
+        assert [updated[b]["mass"] for b in types] == [36.0, 36.0, 36.0, 0.0]
+
+    def test_returns_a_copy(self):
         mapping = {"MOL": {"A": {"type": "SC3"}, "B": {"type": "SC3"}}}
+        original = copy.deepcopy(mapping)
         updated = _add_masses_to_mapping(mapping, "MOL", ["A", "B"], ["A"], "equal")
-        assert updated is mapping
+        assert mapping == original
+        assert updated["MOL"]["A"]["mass"] == pytest.approx(108.0)
+        assert updated["MOL"]["B"]["mass"] == 0.0
+
+    def test_beads_outside_selection_unchanged(self):
+        mapping = {
+            "MOL": {
+                "A": {"type": "SC3"},
+                "B": {"type": "SC3"},
+                "X": {"type": "TC4", "mass": 40.0},
+                "Y": {"type": "TC4"},
+            }
+        }
+        updated = _add_masses_to_mapping(mapping, "MOL", ["A", "B"], ["A"], "equal")
+        assert updated["MOL"]["X"] == {"type": "TC4", "mass": 40.0}
+        assert updated["MOL"]["Y"] == {"type": "TC4"}
+
+    def test_generators_leave_the_mapping_alone(self):
+        mapping = {
+            "MOL": {n: {"type": "SC3", "atoms": []} for n in ("A", "B", "C", "D", "E")}
+        }
+        original = copy.deepcopy(mapping)
+        u = make_universe(
+            [(0, 0, 0), (10, 0, 0), (0, 10, 0), (3, 4, 0), (2, 3, 5)],
+            ["A", "B", "C", "D", "E"],
+        )
+        _, updated = generate_virtual_sites3(
+            u, ["A", "B", "C"], mass_split="equal", mapping=mapping, resname="MOL"
+        )
+        assert mapping == original
+        assert updated["MOL"]["D"]["mass"] == 0.0
 
     def test_missing_bead_in_mapping_raises(self):
         mapping = {"MOL": {"A": {"type": "SC3"}}}
@@ -761,3 +824,459 @@ class TestAlignMolToSingleTrajErrors:
                 output_gro=str(tmp_path / "o.gro"),
                 return_average=False,
             )
+
+
+# ---------------------------------------------------------------------------
+# rigid_units / vsite_frames
+# ---------------------------------------------------------------------------
+
+# Two triangles sharing bead C, flat in xy (Å); F hangs from A, outside the unit.
+_GEOMETRY = {
+    "A": (0.0, 0.0, 0.0),
+    "B": (4.0, 0.0, 0.0),
+    "C": (2.0, 2.5, 0.0),
+    "D": (0.0, 6.0, 0.0),
+    "E": (4.0, 6.0, 0.0),
+}
+_NEIGHBOURS = {
+    "A": ["B", "C", "F"],
+    "B": ["A", "C"],
+    "C": ["A", "B", "D", "E"],
+    "D": ["C", "E"],
+    "E": ["C", "D"],
+    "F": ["A"],
+}
+
+
+def _survey(neighbours=_NEIGHBOURS, via=None):
+    """A `bead_neighbours`-style survey; `via` maps pairs to unmapped linker atoms."""
+    via = via or {}
+    order = list(neighbours)
+    pairs = sorted(
+        {tuple(sorted((a, b), key=order.index)) for a in order for b in neighbours[a]},
+        key=lambda p: [order.index(x) for x in p],
+    )
+    links = [
+        {
+            "beads": p,
+            "kinds": ["via_unmapped"] if p in via else ["direct"],
+            "linker_atoms": list(via.get(p, [])),
+        }
+        for p in pairs
+    ]
+    return {
+        "neighbours": neighbours,
+        "links": links,
+        "rings": _bead_rings(neighbours),
+        **_bead_paths(neighbours),
+    }
+
+
+def _trajectory(geometry, n_frames=400, noise=None, seed=0, dimensions=None):
+    """
+    Rigid-body copies of `geometry` (randomly rotated and moved), plus bead F
+    4 Å from A in a random direction, plus Gaussian noise per bead
+    (`noise`: {bead: sd per coordinate, Å}). One residue named MOL.
+    """
+    rng = np.random.default_rng(seed)
+    names = [*geometry, "F"]
+    base = np.array(list(geometry.values()))
+    frames = []
+    for rot in Rotation.random(n_frames, random_state=seed):
+        f = rng.normal(size=3)
+        f = base[0] + 4.0 * f / np.linalg.norm(f)
+        xyz = rot.apply(np.vstack([base, f])) + rng.uniform(5, 15, 3)
+        for bead, sd in (noise or {}).items():
+            xyz[names.index(bead)] += rng.normal(0, sd, 3)
+        frames.append(xyz)
+    u = mda.Universe.empty(
+        n_atoms=len(names), n_residues=1, atom_resindex=np.zeros(len(names), int)
+    )
+    u.add_TopologyAttr("name", names)
+    u.add_TopologyAttr("resname", ["MOL"])
+    u.add_TopologyAttr("resid", [1])
+    u.load_new(
+        np.array(frames, dtype=np.float32), format=MemoryReader, dimensions=dimensions
+    )
+    return u
+
+
+def _average(geometry):
+    return make_universe(list(geometry.values()), list(geometry))
+
+
+class TestGenerateVirtualSitesNConstraints:
+    @staticmethod
+    def _constraints(lines):
+        start = lines.index("[ constraints ]") + 1
+        rows = [l.split() for l in lines[start : lines.index("", start)]]
+        assert all(r[2] == "1" for r in rows)
+        return [(r[0], r[1]) for r in rows], [float(r[3]) for r in rows]
+
+    def test_hinge_writes_its_five_pairs(self):
+        # Hinge A [B D] E: every pair but A-E, in nm
+        lines, _ = generate_virtual_sitesN(
+            _average(_GEOMETRY),
+            ["A", "B", "D", "E"],
+            output="name",
+            include_constraints=True,
+        )
+        pairs, dists = self._constraints(lines)
+        assert pairs == [("A", "B"), ("A", "D"), ("B", "D"), ("B", "E"), ("D", "E")]
+        assert dists == pytest.approx([0.4, 0.6, np.hypot(0.4, 0.6), 0.6, 0.4])
+        assert lines.index("[ constraints ]") < lines.index("[ virtual_sitesn ]")
+
+    def test_three_frame_atoms_write_every_pair(self):
+        lines, _ = generate_virtual_sitesN(
+            _average(_GEOMETRY),
+            ["A", "B", "D"],
+            selection="name A B C D",
+            output="name",
+            include_constraints=True,
+        )
+        pairs, _ = self._constraints(lines)
+        assert pairs == [("A", "B"), ("A", "D"), ("B", "D")]
+
+    def test_no_constraints_by_default(self):
+        lines, _ = generate_virtual_sitesN(
+            _average(_GEOMETRY), ["A", "B", "D", "E"], output="name"
+        )
+        assert "[ constraints ]" not in lines
+
+
+class TestBeadCoordinates:
+    def test_molecule_made_whole_across_the_box(self):
+        u = _trajectory(_GEOMETRY, n_frames=1)
+        pos = u.atoms.positions
+        pos[:] = [
+            (19.0, 10, 10),
+            (21.5, 10, 10),
+            (1, 1, 1),
+            (2, 2, 2),
+            (3, 3, 3),
+            (4, 4, 4),
+        ]
+        u.atoms.positions = pos
+        u.dimensions = [20, 20, 20, 90, 90, 90]
+        u.atoms.wrap()
+        xyz = _bead_coordinates(u, "MOL", ["A", "B"])
+        assert np.linalg.norm(xyz[0, 1] - xyz[0, 0]) == pytest.approx(2.5, abs=1e-4)
+
+    def test_one_sample_per_residue_and_frame(self, two_residue_gro_xtc):
+        gro, xtc, _ = two_residue_gro_xtc
+        u = mda.Universe(gro, xtc)
+        xyz = _bead_coordinates(u, "MOL", ["A", "B", "C"])
+        assert xyz.shape == (len(u.trajectory) * 2, 3, 3)
+
+    def test_missing_bead_raises(self):
+        with pytest.raises(ValueError, match="appears 0 times"):
+            _bead_coordinates(_trajectory(_GEOMETRY, 1), "MOL", ["A", "Z"])
+
+    def test_unknown_residue_raises(self):
+        with pytest.raises(ValueError, match="No residues named"):
+            _bead_coordinates(_trajectory(_GEOMETRY, 1), "XXX", ["A"])
+
+
+class TestRigidUnits:
+    def test_fused_rings_found_and_rigid(self):
+        u = _trajectory(_GEOMETRY, noise=dict.fromkeys(_GEOMETRY, 0.02))
+        (unit,) = rigid_units(u, "MOL", _survey(), verbose=False)
+        assert unit["beads"] == ["A", "B", "C", "D", "E"]
+        assert unit["rings"] == [["A", "B", "C"], ["C", "D", "E"]]
+        assert unit["status"] == "rigid"
+        assert unit["max_sd"] < 0.10
+        assert len(unit["pair_sd"]) == 10
+        (att,) = unit["attached"]
+        assert (att["bead"], att["to"], att["status"]) == ("F", ["A"], "flexible")
+
+    def test_inside_terms_are_those_within_the_unit(self):
+        survey = _survey()
+        (unit,) = rigid_units(_trajectory(_GEOMETRY), "MOL", survey, verbose=False)
+        inside = unit["inside_terms"]
+        for key in ("angles", "dihedrals", "skip_angles"):
+            expected = [t for t in survey[key] if "F" not in t]
+            assert [tuple(t) for t in inside[key]] == [tuple(t) for t in expected]
+        assert ("A", "C", "D") in [tuple(t) for t in inside["angles"]]
+
+    @pytest.mark.parametrize(
+        ("sd", "status"), [(0.125, "borderline"), (0.3, "flexible")]
+    )
+    def test_one_loose_bead_sets_the_status(self, sd, status):
+        u = _trajectory(_GEOMETRY, n_frames=2000, noise={"E": sd})
+        (unit,) = rigid_units(u, "MOL", _survey(), verbose=False)
+        assert unit["status"] == status
+        worst = max(unit["pair_sd"], key=unit["pair_sd"].get)
+        assert "E" in worst.split("-")
+        assert unit["max_sd"] == pytest.approx(sd, rel=0.1)
+
+    def test_thresholds_are_parameters(self):
+        u = _trajectory(_GEOMETRY, n_frames=2000, noise={"E": 0.125})
+        (unit,) = rigid_units(u, "MOL", _survey(), sd_rigid=0.2, verbose=False)
+        assert unit["status"] == "rigid"
+
+    def test_a_single_ring_is_not_a_unit(self):
+        neighbours = {
+            "A": ["B", "C"],
+            "B": ["A", "C"],
+            "C": ["A", "B", "D"],
+            "D": ["C"],
+        }
+        geometry = {k: _GEOMETRY[k] for k in "ABCD"}
+        u = _trajectory(geometry)
+        assert rigid_units(u, "MOL", _survey(neighbours), verbose=False) == []
+
+    def test_ring_around_one_unmapped_group_is_not_a_triangle(self):
+        group = ["X1", "X2"]
+        via = {("C", "D"): group, ("C", "E"): group, ("D", "E"): group}
+        u = _trajectory(_GEOMETRY)
+        assert rigid_units(u, "MOL", _survey(via=via), verbose=False) == []
+
+    def test_beads_measures_the_given_group(self):
+        u = _trajectory(_GEOMETRY, noise=dict.fromkeys(_GEOMETRY, 0.02))
+        (unit,) = rigid_units(
+            u, "MOL", _survey(), beads=["F", "A", "B", "C"], verbose=False
+        )
+        assert unit["beads"] == ["A", "B", "C", "F"]
+        assert unit["rings"] == [["A", "B", "C"]]
+        assert unit["status"] == "flexible"
+        assert [a["bead"] for a in unit["attached"]] == ["D", "E"]
+
+    def test_beads_not_in_the_survey_raise(self):
+        with pytest.raises(ValueError, match="not in the survey"):
+            rigid_units(_trajectory(_GEOMETRY), "MOL", _survey(), beads=["A", "B", "Z"])
+
+    def test_report(self, capsys):
+        rigid_units(_trajectory(_GEOMETRY), "MOL", _survey(), verbose=True)
+        out = capsys.readouterr().out
+        assert "A B C D E   rigid" in out
+        assert "rings: A-B-C, C-D-E" in out
+        assert "attached: F → A" in out
+        assert "inside the unit" in out
+
+    def test_report_without_units(self, capsys):
+        neighbours = {"A": ["B"], "B": ["A"]}
+        rigid_units(
+            _trajectory({k: _GEOMETRY[k] for k in "AB"}), "MOL", _survey(neighbours)
+        )
+        assert "none (no two 3-bead rings share a bead)" in capsys.readouterr().out
+
+
+class TestVsiteFrames:
+    BEADS: ClassVar = ["A", "B", "C", "D", "E"]
+
+    @pytest.fixture
+    def exact(self):
+        """Exactly rigid unit: every buildable frame rebuilds every site."""
+        return vsite_frames(
+            _trajectory(_GEOMETRY, n_frames=50),
+            "MOL",
+            self.BEADS,
+            _average(_GEOMETRY),
+            survey=_survey(),
+            verbose=False,
+        )
+
+    @staticmethod
+    def _find(frames, kind, frame):
+        return next(f for f in frames if f["kind"] == kind and f["frame"] == frame)
+
+    def test_every_frame_scored(self, exact):
+        assert sum(f["kind"] == "triangle" for f in exact) == 10  # C(5, 3)
+        assert sum(f["kind"] == "hinge" for f in exact) == 30  # C(5, 4) x 6 edges
+
+    def test_rigid_unit_rebuilt_exactly(self, exact):
+        for f in exact:
+            if f["buildable"]:
+                assert f["worst_max"] < 1e-3, f["frame"]
+
+    def test_hinge_buildable_only_with_sites_inside(self, exact):
+        inside = self._find(exact, "hinge", ["A", "B", "D", "E"])
+        assert inside["buildable"]
+        assert inside["sites"] == ["C"]
+        assert inside["constraints"] == [
+            ["A", "B"],
+            ["A", "D"],
+            ["B", "D"],
+            ["B", "E"],
+            ["D", "E"],
+        ]
+        assert inside["improper"] == ["A", "B", "D", "E"]
+        outside = self._find(exact, "hinge", ["A", "B", "C", "D"])
+        assert not outside["buildable"]
+        assert "'E'" in outside["problem"]
+
+    def test_buildable_agrees_with_the_generator(self, exact):
+        avg = _average(_GEOMETRY)
+        for f in exact:
+            if f["kind"] != "hinge":
+                continue
+            try:
+                generate_virtual_sitesN(avg, f["frame"])
+                accepted = True
+            except ValueError:
+                accepted = False
+            assert accepted == f["buildable"], f["frame"]
+
+    def test_triangle_inside_count_and_shape(self, exact):
+        f = self._find(exact, "triangle", ["A", "B", "D"])
+        assert f["sites"] == ["C", "E"]
+        assert f["inside"] == 1  # C inside, E outside
+        assert f["funct"] == {"C": 1, "E": 1}  # flat unit: no out-of-plane part
+        assert f["equilateral"] == pytest.approx(4 / np.hypot(4, 6))
+        assert f["max_angle"] == pytest.approx(90.0)
+        assert f["constraints"] == [["A", "B"], ["A", "D"], ["B", "D"]]
+        assert f["improper"] is None and f["fold"] is None
+
+    def test_out_of_plane_site_and_c_cutoff(self):
+        geometry = {**_GEOMETRY, "C": (2.0, 2.5, 0.5)}
+        args = (_trajectory(geometry, 20), "MOL", self.BEADS, _average(geometry))
+        # c = 0.05 nm / (2 x 0.12 nm²) ≈ 0.21: type 4 by default, exact
+        f = self._find(vsite_frames(*args, verbose=False), "triangle", ["A", "B", "D"])
+        assert f["funct"]["C"] == 4
+        assert f["error"]["C"]["average"] < 1e-4
+        # above the cutoff it is written in-plane (type 1): off by its height
+        f = self._find(
+            vsite_frames(*args, c_cutoff=0.5, verbose=False),
+            "triangle",
+            ["A", "B", "D"],
+        )
+        assert f["funct"]["C"] == 1
+        assert f["error"]["C"]["average"] == pytest.approx(0.5, abs=1e-4)
+        assert f["error"]["C"]["max"] == pytest.approx(0.5, abs=1e-3)
+
+    def test_fold_of_a_flat_hinge(self, exact):
+        # shared edge B-D is a diagonal: wings on opposite sides (trans)
+        trans = self._find(exact, "hinge", ["A", "B", "D", "E"])
+        assert abs(trans["fold"]["mean"]) == pytest.approx(180.0, abs=0.1)
+        # shared edge B-E is a side: wings on the same side (cis)
+        cis = self._find(exact, "hinge", ["A", "B", "E", "D"])
+        assert cis["fold"]["mean"] == pytest.approx(0.0, abs=0.1)
+        assert cis["fold"]["sd"] < 0.1
+
+    def test_dihedrals_match_mdanalysis(self):
+        xyz = np.random.default_rng(1).normal(size=(100, 4, 3))
+        expected = np.degrees(calc_dihedrals(*(xyz[:, i] for i in range(4))))
+        assert np.allclose(_dihedrals_deg(xyz), expected, atol=1e-6)
+
+    def test_diagonal_flag(self, exact):
+        # Rectangle A-B-E-D with C inside: diagonals B-D and A-E
+        on_abde = [
+            f["frame"]
+            for f in exact
+            if f["kind"] == "hinge" and set(f["frame"]) == {"A", "B", "D", "E"}
+        ]
+        diagonal = [f["frame"] for f in exact if f["kind"] == "hinge" and f["diagonal"]]
+        assert len(on_abde) == 6
+        assert sorted(f for f in diagonal if f in on_abde) == [
+            ["A", "B", "D", "E"],
+            ["B", "A", "E", "D"],
+        ]
+        assert all(f["diagonal"] is None for f in exact if f["kind"] == "triangle")
+
+    def test_order_buildable_hinge_diagonal_then_error_then_sds(self):
+        noise = {"A": 0.03, "B": 0.03, "C": 0.08, "D": 0.03, "E": 0.03}
+        frames = vsite_frames(
+            _trajectory(_GEOMETRY, 300, noise=noise),
+            "MOL",
+            self.BEADS,
+            _average(_GEOMETRY),
+            verbose=False,
+        )
+        keys = [
+            (
+                not f["buildable"],
+                f["kind"] != "hinge",
+                f["diagonal"] is False,
+                round(f["worst_p95"], 3),
+                f["max_side_sd"],
+                f["mean_side_sd"],
+            )
+            for f in frames
+        ]
+        assert keys == sorted(keys)
+        assert frames[0]["kind"] == "hinge" and frames[0]["diagonal"]
+        assert frames[0]["buildable"] and not frames[-1]["buildable"]
+        assert frames[0]["worst_p95"] > 0.01  # noise shows up in the error
+        buildable = [f["kind"] for f in frames if f["buildable"]]
+        assert buildable == sorted(buildable)  # every hinge before any triangle
+
+    def test_floppier_diagonal_left_free(self):
+        # Both diagonal hinges rebuild C the same way; the one leaving A-E
+        # (with the loose bead E) unconstrained has the sharper sides
+        frames = vsite_frames(
+            _trajectory(_GEOMETRY, 300, noise={"E": 0.1}),
+            "MOL",
+            self.BEADS,
+            _average(_GEOMETRY),
+            verbose=False,
+        )
+        first, second = frames[:2]
+        assert first["frame"] == ["A", "B", "D", "E"]
+        assert second["frame"] == ["B", "A", "E", "D"]
+        assert first["worst_p95"] == pytest.approx(second["worst_p95"], abs=1e-6)
+        assert first["mean_side_sd"] < second["mean_side_sd"]
+
+    def test_attachments(self, exact):
+        on = self._find(exact, "hinge", ["A", "B", "D", "E"])
+        assert on["attachments_on_frame"] == ["A"]
+        assert on["attachments_as_sites"] == []
+        off = self._find(exact, "triangle", ["B", "D", "E"])
+        assert off["attachments_on_frame"] == []
+        assert off["attachments_as_sites"] == ["A"]
+
+    def test_no_attachments_without_survey(self):
+        frames = vsite_frames(
+            _trajectory(_GEOMETRY, 5),
+            "MOL",
+            self.BEADS,
+            _average(_GEOMETRY),
+            verbose=False,
+        )
+        assert all(not f["attachments_on_frame"] for f in frames)
+
+    def test_kinds(self):
+        frames = vsite_frames(
+            _trajectory(_GEOMETRY, 5),
+            "MOL",
+            self.BEADS,
+            _average(_GEOMETRY),
+            kinds=("triangle",),
+            verbose=False,
+        )
+        assert {f["kind"] for f in frames} == {"triangle"}
+
+    @pytest.mark.parametrize(
+        ("beads", "kinds", "match"),
+        [
+            (["A", "A", "B"], ("triangle",), "repeated"),
+            (["A", "B"], ("triangle",), "at least 3"),
+            (["A", "B", "C"], ("square",), "Unknown frame kinds"),
+        ],
+    )
+    def test_bad_input_raises(self, beads, kinds, match):
+        with pytest.raises(ValueError, match=match):
+            vsite_frames(
+                _trajectory(_GEOMETRY, 2),
+                "MOL",
+                beads,
+                _average(_GEOMETRY),
+                kinds=kinds,
+            )
+
+    def test_report(self, capsys):
+        vsite_frames(
+            _trajectory(_GEOMETRY, 5),
+            "MOL",
+            self.BEADS,
+            _average(_GEOMETRY),
+            survey=_survey(),
+            top=2,
+            verbose=True,
+        )
+        out = capsys.readouterr().out
+        assert "Virtual-site frames for A B C D E" in out
+        assert "hinge (best 2 of 6 buildable; 24 not buildable)" in out
+        assert "triangle (best 2 of 10 buildable" in out
+        line = next(l for l in out.splitlines() if "A [B D] E" in l)
+        assert " diag " in line
+        assert "A on frame" in out

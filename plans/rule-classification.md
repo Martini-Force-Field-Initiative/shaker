@@ -4,8 +4,8 @@ Reviewed 2026-12-04: review questions answered (see end); rows reviewed by the m
 The **src** column says where each rule comes from: `rules` = `martini_rules.md`,
 `skill N` = `SKILL.md` workflow step N, `skill` = `SKILL.md` outside the steps.
 Row IDs: R = from `martini_rules.md` sections, S = SKILL.md-specific, X = rigid units. Roadmap context: `shaker-agent-roadmap.md`
-sections 5.2, 6 and 6b. Decisions M1–M11 apply (skill wins over reference
-topologies; no virtual sites in v1).
+sections 5.2, 6 and 6b. Decisions M1–M11 and M21 apply (skill wins over reference
+topologies; rigid units are built with virtual sites from iteration 1, M21, which supersedes M2).
 
 ## How to review
 
@@ -18,7 +18,7 @@ Each rule gets one or more classes:
 | **T** tag | code labels candidates (e.g. `obvious`, `near_linear`, `flat`); the model chooses among tagged candidates | survey / comparison code |
 | **J** judgement | stays in the decision prompt; the model decides and writes a reason | per-decision prompt |
 | **G** gate / stop criterion | already specified in roadmap 6b (G1–G3, C1–C5) | policy code |
-| **X** out of scope v1 | virtual sites / rigid units (M2); v1 only detects | Phase 7 |
+| **X** out of scope v1 | virtual sites / rigid units (M2); no row uses it since M21 (2026-12-08) | — |
 | **N** notebook only | applies to the Claude Code + Jupyter skill, not agent mode | SKILL.md only |
 
 Thresholds in the "how in code" column come from the rule text or from the
@@ -30,9 +30,9 @@ review answers at the end.
 |---|---|---|---|---|---|
 | R01 | `nrexcl = 1` | rules | I | renderer always writes 1; no action can change it | |
 | R02 | Explicit `[ exclusions ]` are a last resort: none in iterations 1–2, later only when a bond/constraint/angle can't fix the pair; justify each | rules, skill 5 | I + J | I: no exclusion before iteration 3; an exclusion for pair i-k needs journal evidence that an angle spanning it **and** a 1-3 bond/constraint were tried and the pair stayed ✗ or `mean-off`. J: the reason text | No count cap; evidence per exclusion only (Q13) |
-| R03 | Exclusions within a rigid unit go in from iteration 1 | rules | X | v1 never builds rigid units (G2 stops) | |
+| R03 | Exclusions within a rigid unit go in from iteration 1 | rules | C + I | C: the generator writes the unit's exclusions; I: the iteration-1 stage gate admits them with the unit (X02) | M21 |
 | R04 | Bead order and itp indices follow the mapping dict | rules | C | topology model indexes from the mapping; renderer writes it | |
-| R05 | Terms in stages: iteration 1 bonds/constraints only; iteration 2 obvious angles; iteration 3+ other angles and dihedrals, only where the CG run shows need | rules, skill 3 | I | stage gate on the action set per iteration: iteration 1 = bonds/constraints; 2 = angles tagged `obvious`; 3+ = all kinds | Exception for rigid units is X |
+| R05 | Terms in stages: iteration 1 bonds/constraints only; iteration 2 obvious angles; iteration 3+ other angles and dihedrals, only where the CG run shows need | rules, skill 3 | I | stage gate on the action set per iteration: iteration 1 = bonds/constraints; 2 = angles tagged `obvious`; 3+ = all kinds | Exception for rigid units: X02 (built in iteration 1) |
 | R06 | One logical change (group) per iteration where possible | rules, skill 3, skill 5 | J | the D3 prompt asks for one *logical group* per iteration (terms acting on the same bead or on beads within one bond of each other, or one kind of fix applied together, e.g. type 10 on several angles of one chain) and for a reason when the model proposes more. Code doesn't reject; the journal records how many groups each iteration changed | Q5; changed I → J in review |
 
 ## Bonds and constraints
@@ -119,13 +119,16 @@ review answers at the end.
 | S13 | Itp written once from the footer, then edited by hand | skill 3, skill 5 | N | agent re-renders the itp from the topology model every iteration (roadmap 4b) | |
 | S14 | Operating rules 1–6 (Jupyter MCP, output size, SVG/PNG, long cells, cell order, scratch cells) | skill | N | | |
 
-## Rigid and fused systems (v1: detection only)
+## Rigid and fused systems (built in iteration 1, M21)
 
 | id | rule (short) | src | class | how in code | notes |
 |---|---|---|---|---|---|
-| X01 | Fused unit = 3-bead rings sharing an edge or vertex with every pair sd ≲ 0.1 Å (none > 0.15 Å) | rules | T → G2 | detector feeds G2 (`needs_review: rigid unit`) | Detection thresholds reused in Phase 7 |
-| X02 | Hinge frame + `virtual_sitesn`, or 3-bead triangle + `virtual_sites3`; mass on frame; exclusions in the unit | rules | X | Phase 7 | |
-| X03 | Large rigid cores: one triangle + `virtual_sites3`, triangle choice criteria | rules | X | Phase 7 | |
+| X01 | Fused unit = 3-bead rings sharing an edge or vertex with every pair sd ≲ 0.1 Å (none > 0.15 Å) | rules | T → G2 | `rigid_units` tags each unit `rigid` (≤ 0.10 Å), `borderline` (≤ 0.15 Å) or `flexible` from raw pair-distance sds; G2 builds rigid and borderline units (6b) | borderline counting: roadmap O5 |
+| X02 | Hinge frame + `virtual_sitesn`, or 3-bead triangle + `virtual_sites3`; mass on frame; exclusions in the unit | rules | T + J + C | T: `vsite_frames` scores every hinge and triangle (reconstruction error over the AA, frame-pair sds, shape, fold, inside count, attachment beads); J: the model picks the frame, with a reason; C: the generators compute sites, masses (on a mapping copy) and exclusions, the estimator a hinge's frame pairs and improper | no error limit yet: roadmap O5 |
+| X03 | Large rigid cores: one triangle + `virtual_sites3`, triangle choice criteria | rules | T + J | T: `vsite_frames(kinds=("triangle",))` gives each criterion (inside count, shortest/longest side, side sds, worst-case error, attachment bead on the frame); J: the choice, with a reason | |
+| X04 | No constraint involving a virtual site (GROMACS refuses it); a bond to a site stays a bond | rules | I + C | I: reject a constraint with a site; C: `bonded_estimator(virtual_sites=)` keeps the bond and caps k at the constraint threshold | cap: roadmap O7 |
+| X05 | A unit's own geometry gets only its frame's terms (constraints, a hinge's improper): no other bonds, angles or dihedrals entirely within the unit | rules | I | reject a term whose beads all lie in a built unit, unless it is a frame term | `inside_terms` lists the survey candidates this removes |
+| X06 | A large rigid core is everything except the flexible parts: attached beads join only if the enlarged group still counts, every pair included | rules | T + J | T: `rigid_units(..., beads=[...])` marks the enlarged group; J: which attached beads to add | |
 
 ## Review answers (2026-12-04)
 

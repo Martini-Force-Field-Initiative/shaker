@@ -1,14 +1,16 @@
-"""Virtual site generation and molecule alignment."""
+"""Rigid units, virtual-site frames, virtual site generation and molecule alignment."""
 
+import copy
 import itertools
 
 import MDAnalysis as md
 import numpy as np
 from MDAnalysis.analysis import align
+from MDAnalysis.lib.distances import minimize_vectors
 from scipy.optimize import lsq_linear
 
 from .helper import _bead_mass_from_type
-from .options import _progress
+from .options import _progress, _resolve
 
 
 def _atom_label(atom_group, i, output):
@@ -157,6 +159,64 @@ def _solve_vsiten_weights(
     w_full[w_full < weight_cutoff] = 0.0
     w_full /= w_full.sum()  # renormalize after zeroing
     return w_full
+
+
+def _vsites3_factors(pos, frame):
+    """
+    Coordinates of every position in the basis of a 3-bead frame, as used by
+    `generate_virtual_sites3`: ``r = a*v1 + b*v2 + c*(v1 x v2)`` with
+    ``v1 = r(frame[1]) - r(frame[0])`` and ``v2 = r(frame[2]) - r(frame[0])``.
+
+    Returns ``(factors, rel)``: the (a, b, c) of each position, shape (N, 3),
+    and the positions relative to ``frame[0]``. Raises ValueError if the
+    frame is (nearly) collinear.
+    """
+    rel = pos - pos[frame[0]]
+    v1, v2 = rel[frame[1]], rel[frame[2]]
+    basis = np.vstack((v1, v2, np.cross(v1, v2)))
+    if abs(np.linalg.det(basis)) < 1e-12:
+        raise ValueError(
+            "Chosen frame atoms are collinear or nearly collinear; "
+            "cannot define a virtual-site basis."
+        )
+    return rel @ np.linalg.inv(basis), rel
+
+
+def _vsitesn_solver(frame_pos, planar_tolerance):
+    """
+    Weight solver for sites built from `frame_pos` (nm), as in
+    `generate_virtual_sitesN`: returns ``solve(site, name, weight_cutoff,
+    reconstruction_cutoff) -> weights``.
+
+    Projection only matters for 4 frame atoms: with 2 or 3 the system is
+    overdetermined, and any out-of-span component is caught by the
+    reconstruction check. With 4 (nearly) coplanar atoms, each site is
+    projected onto their best-fit plane before solving.
+    """
+    centroid = normal = None
+    if len(frame_pos) == 4:
+        centroid = frame_pos.mean(axis=0)
+        _, sv, Vt = np.linalg.svd(frame_pos - centroid)
+        if sv[-1] < planar_tolerance * sv[0]:
+            normal = Vt[-1]
+    # System with sum=1 constraint appended: shape (4, N)
+    A = np.vstack([frame_pos.T, np.ones(len(frame_pos))])
+
+    def solve(site, name, weight_cutoff, reconstruction_cutoff):
+        target = (
+            site if normal is None else site - np.dot(site - centroid, normal) * normal
+        )
+        return _solve_vsiten_weights(
+            A,
+            frame_pos,
+            target=target,
+            original=site,
+            weight_cutoff=weight_cutoff,
+            reconstruction_cutoff=reconstruction_cutoff,
+            atom_name_for_error=name,
+        )
+
+    return solve
 
 
 def align_mol_to_single_traj(
@@ -312,9 +372,15 @@ def generate_virtual_sites3(
         the selected group from one another.
     mass_split : {None, "equal"}, optional
         Optional mass redistribution scheme. If ``None`` (default), no
-        mass handling is performed. If ``"equal"``, the total mass of the
-        beads defined in ``mapping[resname]`` is redistributed evenly among
-        the three frame beads and all other beads are assigned mass 0.0.
+        mass handling is performed. If ``"equal"``, the masses of the other
+        beads in `selection` (the sites) are added in equal shares to the
+        three frame beads, which keep their own, and the sites get mass
+        0.0, as for naphthalene in Alessandri et al. 2022. A dummy site
+        (type U) has no mass to add. Beads outside `selection` are left as
+        they are, so pass the rigid unit's beads as `selection` (the
+        default "all" would give every non-frame bead of the molecule mass
+        0). `mapping` itself is not modified: the masses are in the
+        returned copy.
     mapping : dict, optional
         Mapping dictionary describing bead types for the residue. Required
         if ``mass_split`` is not ``None``. The bead types are used to infer
@@ -333,8 +399,8 @@ def generate_virtual_sites3(
             [exclusions] topology sections.
 
         mapping : dict or None
-            Updated mapping dictionary containing bead masses if
-            ``mass_split`` was applied, otherwise ``None``.
+            A copy of `mapping` with the bead masses if ``mass_split`` was
+            applied, otherwise ``None``.
 
     Notes
     -----
@@ -364,24 +430,8 @@ def generate_virtual_sites3(
 
     frame, frame_set, _, frame_labels = _resolve_frame_atoms(cgats, frame_names, output)
 
-    # Work entirely in nm
-    pos = cgats.positions.copy() * 0.1
-
-    # Put first frame atom at the origin
-    pos -= pos[frame[0]]
-    v1 = pos[frame[1]]
-    v2 = pos[frame[2]]
-    cross = np.cross(v1, v2)
-    basis = np.vstack((v1, v2, cross))
-    det = np.linalg.det(basis)
-    if abs(det) < 1e-12:
-        raise ValueError(
-            "Chosen frame atoms are collinear or nearly collinear; "
-            "cannot define a virtual-site basis."
-        )
-
-    inv_basis = np.linalg.inv(basis)
-    factors = pos @ inv_basis
+    # Work entirely in nm, first frame atom at the origin
+    factors, pos = _vsites3_factors(cgats.positions.copy() * 0.1, frame)
 
     lines = []
     frame_txt = "  ".join(frame_labels)
@@ -442,6 +492,7 @@ def generate_virtual_sitesN(
     frame_names,
     selection="all",
     output="index",
+    include_constraints=False,
     include_exclusions=True,
     weight_cutoff=1e-6,
     reconstruction_cutoff=1e-3,
@@ -478,6 +529,12 @@ def generate_virtual_sitesN(
     output : {"index", "name"}, optional
         Whether to label atoms using 1-based atom indices ("index") or
         atom names ("name") in the generated topology entries.
+    include_constraints : bool, optional
+        Whether to write a [constraints] section for the frame, at the
+        distances in `universe`. With 4 frame atoms ``a, b, c, d`` (a hinge:
+        two triangles sharing the edge ``b-c``, as `vsite_frames` gives
+        them) these are the five pairs a-b, a-c, b-c, b-d and c-d; with 2
+        or 3, every frame pair. Default False.
     include_exclusions : bool, optional
         Whether to include an [exclusions] section excluding all atoms in
         the selected group from one another.
@@ -495,9 +552,15 @@ def generate_virtual_sitesN(
         ``len(frame_names) == 4``.
     mass_split : {None, "equal"}, optional
         Optional mass redistribution scheme. If ``None`` (default), no
-        mass handling is performed. If ``"equal"``, the total mass of the
-        beads defined in ``mapping[resname]`` is redistributed evenly among
-        the N frame beads and all other beads are assigned mass 0.0.
+        mass handling is performed. If ``"equal"``, the masses of the other
+        beads in `selection` (the sites) are added in equal shares to the N
+        frame beads, which keep their own, and the sites get mass 0.0, as
+        for naphthalene in Alessandri et al. 2022. A dummy site (type U)
+        has no mass to add. Beads outside `selection` are left as they
+        are, so pass the rigid unit's beads as `selection` (the default
+        "all" would give every non-frame bead of the molecule mass 0).
+        `mapping` itself is not modified: the masses are in the returned
+        copy.
     mapping : dict, optional
         Mapping dictionary describing bead types for the residue. Required
         if ``mass_split`` is not ``None``.
@@ -511,12 +574,12 @@ def generate_virtual_sitesN(
         A 2-tuple containing:
 
         topology_lines : list of str
-            Lines for the generated [virtual_sitesn] and [exclusions]
-            topology sections.
+            Lines for the generated [constraints] (if requested),
+            [virtual_sitesn] and [exclusions] topology sections.
 
         mapping : dict or None
-            Updated mapping dictionary containing bead masses if
-            ``mass_split`` was applied, otherwise ``None``.
+            A copy of `mapping` with the bead masses if ``mass_split`` was
+            applied, otherwise ``None``.
 
     Raises
     ------
@@ -576,26 +639,22 @@ def generate_virtual_sitesN(
 
     # Work in nm
     pos = cgats.positions.copy() * 0.1
-    frame_pos = pos[frame]  # shape (N, 3)
-
-    # Determine whether projection should be applied.
-    # Only relevant for N=4: N<=3 systems are overdetermined and any
-    # out-of-span component is naturally caught by the reconstruction check.
-    apply_projection = False
-    frame_centroid = None
-    plane_normal = None
-
-    if len(frame_names) == 4:
-        frame_centroid = frame_pos.mean(axis=0)
-        _, sv, Vt = np.linalg.svd(frame_pos - frame_centroid)
-        if sv[-1] < planar_tolerance * sv[0]:
-            apply_projection = True
-            plane_normal = Vt[-1]
-
-    # System with sum=1 constraint appended: shape (4, N)
-    A = np.vstack([frame_pos.T, np.ones(len(frame_pos))])
+    solve = _vsitesn_solver(pos[frame], planar_tolerance)
 
     lines = []
+    if include_constraints:
+        pairs = list(itertools.combinations(frame, 2))
+        if len(frame) == 4:  # a hinge: a and d are not constrained
+            pairs.remove((frame[0], frame[3]))
+        lines.append("[ constraints ]")
+        for i, j in pairs:
+            dist_nm = np.linalg.norm(pos[i] - pos[j])
+            lines.append(
+                f"{_atom_label(cgats, i, output):>6} "
+                f"{_atom_label(cgats, j, output):>6}   1  {dist_nm:.5f}"
+            )
+        lines.append("")
+
     lines.append("[ virtual_sitesn ]")
     lines.append(
         "; site   funct   constructing_atom_1  weight_1  constructing_atom_2  weight_2 ..."
@@ -605,23 +664,7 @@ def generate_virtual_sitesN(
         if i in frame_set:
             continue
 
-        if apply_projection:
-            # Remove out-of-plane noise before solving
-            site_target = (
-                pos[i] - np.dot(pos[i] - frame_centroid, plane_normal) * plane_normal
-            )
-        else:
-            site_target = pos[i]
-
-        w_full = _solve_vsiten_weights(
-            A,
-            frame_pos,
-            target=site_target,
-            original=pos[i],
-            weight_cutoff=weight_cutoff,
-            reconstruction_cutoff=reconstruction_cutoff,
-            atom_name_for_error=cgats.names[i],
-        )
+        w_full = solve(pos[i], cgats.names[i], weight_cutoff, reconstruction_cutoff)
 
         pairs_str = "  ".join(f"{lbl}  {w:.5f}" for lbl, w in zip(frame_labels, w_full))
         lines.append(f"{_atom_label(cgats, i, output):>6}   3   {pairs_str}")
@@ -655,13 +698,14 @@ def generate_virtual_sitesN(
 
 def _add_masses_to_mapping(mapping, resname, selected_names, frame_names, mass_split):
     """
-    Add bead masses to the selected beads in ``mapping[resname]`` according
-    to the chosen scheme.
+    A copy of `mapping` with masses on the selected beads of
+    ``mapping[resname]``, according to the chosen scheme. Beads outside
+    `selected_names` keep what they had; `mapping` itself is not modified.
 
     Parameters
     ----------
     mapping : dict
-        Mapping dictionary. Modified in-place.
+        Mapping dictionary.
     resname : str
         Residue name key in ``mapping``.
     selected_names : sequence of str
@@ -674,14 +718,10 @@ def _add_masses_to_mapping(mapping, resname, selected_names, frame_names, mass_s
     Returns
     -------
     dict
-        Updated mapping dictionary (same object as input, modified in-place).
-
-    Notes
-    -----
-    The mapping dictionary is modified in-place and also returned for
-    convenience. If you need to preserve the original, pass a deep copy.
+        The updated copy of `mapping`.
     """
 
+    mapping = copy.deepcopy(mapping)
     bead_map = mapping[resname]
     selected_names = set(selected_names)
     frame_names = set(frame_names)
@@ -703,12 +743,667 @@ def _add_masses_to_mapping(mapping, resname, selected_names, frame_names, mass_s
     }
 
     if mass_split == "equal":
-        total_mass = sum(base_masses.values())
-        frame_mass = total_mass / len(frame_names)
+        # Each frame bead keeps its own mass plus an equal share of the
+        # sites' masses (Alessandri et al. 2022, naphthalene).
+        share = sum(m for b, m in base_masses.items() if b not in frame_names)
+        share /= len(frame_names)
 
         for bead in selected_names:
-            bead_map[bead]["mass"] = frame_mass if bead in frame_names else 0.0
+            bead_map[bead]["mass"] = (
+                base_masses[bead] + share if bead in frame_names else 0.0
+            )
     else:
         raise ValueError("Unsupported mass_split type")
 
     return mapping
+
+
+# ---------------------------------------------------------------------------
+# Rigid units and the frames that can build them
+# ---------------------------------------------------------------------------
+
+
+def _bead_coordinates(universe, resname, names, start=0, stop=None, stride=1):
+    """
+    Positions (Å) of the beads `names` in every residue named `resname`, one
+    sample per residue and frame: array of shape (samples, len(names), 3).
+
+    Each residue is made whole by putting every bead at its minimum-image
+    position from the first bead, when the trajectory has a box.
+    """
+    residues = universe.select_atoms(f"resname {resname}").residues
+    if len(residues) == 0:
+        raise ValueError(f"No residues named {resname!r}")
+    index = []
+    for res in residues:
+        where = {}
+        for atom in res.atoms:
+            where.setdefault(atom.name, []).append(atom.index)
+        row = []
+        for name in names:
+            found = where.get(name, [])
+            if len(found) != 1:
+                raise ValueError(
+                    f"Bead {name!r} appears {len(found)} times in residue "
+                    f"{res.resname} {res.resid} (expected once)"
+                )
+            row.append(found[0])
+        index.append(row)
+    index = np.asarray(index)
+
+    samples = []
+    for ts in universe.trajectory[start:stop:stride]:
+        pos = universe.atoms.positions[index].astype(float)
+        rel = pos - pos[:, :1]
+        box = ts.dimensions
+        if box is not None and np.all(box[:3] > 0):
+            rel = minimize_vectors(rel.reshape(-1, 3), box).reshape(rel.shape)
+        samples.append(pos[:, :1] + rel)
+    if not samples:
+        raise ValueError("No frames selected (check start, stop, stride)")
+    return np.concatenate(samples)
+
+
+def _rigidity(max_sd, sd_rigid, sd_max):
+    if max_sd <= sd_rigid:
+        return "rigid"
+    return "borderline" if max_sd <= sd_max else "flexible"
+
+
+def rigid_units(
+    universe,
+    resname,
+    survey,
+    beads=None,
+    sd_rigid=0.10,
+    sd_max=0.15,
+    start=0,
+    stop=None,
+    stride=1,
+    verbose=None,
+):
+    """
+    Find the fused rigid units of a molecule, as data: groups of 3-bead
+    rings that share a bead, and how rigid they are in the reference.
+    With `beads`, measure that group instead.
+
+    This is the detection step of martini_rules.md ("Rigid and fused
+    systems"): two or more 3-bead rings from `bead_neighbours` sharing an
+    edge or a vertex form one unit, which counts as rigid only if every pair
+    distance within it is sharp in the mapped trajectory. A 3-bead ring
+    whose sides are all "via_unmapped" through the same atoms (beads around
+    one unmapped group) is not a triangle and is left out. Single rings are
+    not units.
+
+    Parameters
+    ----------
+    universe : MDAnalysis.Universe
+        The mapped reference trajectory (e.g. ``cg_mapped.gro`` and
+        ``cg_mapped.xtc``). Every residue named `resname` is used, each
+        made whole (PBC) before measuring.
+    resname : str
+        Residue name of the mapped molecule.
+    survey : dict
+        What `bead_neighbours` returned for this molecule.
+    beads : sequence of str, optional
+        Measure these beads as one unit instead of finding the units, e.g.
+        a unit plus the attached beads that would join it. The result has
+        the same form (one unit); its rings are the 3-bead rings within it.
+    sd_rigid, sd_max : float, optional
+        Pair-distance standard deviations in Å: a unit is "rigid" if every
+        pair is at most `sd_rigid` (default 0.10), "borderline" if the
+        largest is at most `sd_max` (default 0.15), else "flexible". The
+        same marks apply to each attached bead's distances to the unit.
+    start, stop, stride : int or None, optional
+        Frames to use. Default: all.
+    verbose : bool or None, optional
+        Whether to print the units found. None (default) uses the
+        SHAKER-wide setting (see `set_options`).
+
+    Returns
+    -------
+    list of dict
+        One per unit, by mapping order of its first bead:
+
+        - beads: unit beads, in mapping order;
+        - rings: the 3-bead rings it is made of;
+        - status: "rigid", "borderline" or "flexible" (see `sd_rigid`);
+        - max_sd: the largest pair-distance sd within the unit (Å);
+        - pair_sd: ``{"A-B": sd}`` for every pair of unit beads (Å);
+        - attached: beads outside the unit bonded to it, one dict each:
+          bead, to (the unit beads it is bonded to), max_sd (the largest
+          sd of its distances to the unit beads, Å) and status;
+        - inside_terms: the survey's angles, dihedrals and skip_angles with
+          every bead in the unit. A unit built from a frame and virtual
+          sites fixes these, so they get no terms.
+
+        Pair sds come from the raw distances, not histograms, which would
+        widen sds this small.
+    """
+    order = list(survey["neighbours"])
+    rank = {b: i for i, b in enumerate(order)}
+    links = {tuple(link["beads"]): link for link in survey["links"]}
+
+    def side(a, b):
+        return links[tuple(sorted((a, b), key=rank.get))]
+
+    def is_triangle(ring):
+        sides = [side(a, b) for a, b in itertools.combinations(ring, 2)]
+        around_one_group = all(s["kinds"] == ["via_unmapped"] for s in sides) and (
+            len({tuple(s["linker_atoms"]) for s in sides}) == 1
+        )
+        return not around_one_group
+
+    triangles = [list(r) for r in survey["rings"] if len(r) == 3 and is_triangle(r)]
+    groups = []  # each: [set of beads, list of rings]
+    if beads is None:
+        for ring in triangles:
+            members, rings = set(ring), [ring]
+            for g in [g for g in groups if g[0] & members]:
+                members |= g[0]
+                rings = g[1] + rings
+                groups.remove(g)
+            groups.append([members, rings])
+        groups = [g for g in groups if len(g[1]) >= 2]
+        groups.sort(key=lambda g: min(rank[b] for b in g[0]))
+    else:
+        unknown = sorted(set(beads) - set(order))
+        if unknown:
+            raise ValueError(f"Beads not in the survey: {unknown}")
+        chosen = set(beads)
+        if len(chosen) < 3:
+            raise ValueError("A rigid unit needs at least 3 beads")
+        groups = [[chosen, [r for r in triangles if set(r) <= chosen]]]
+
+    units = []
+    if groups:
+        names = sorted(
+            set().union(
+                *(
+                    g[0] | {n for b in g[0] for n in survey["neighbours"][b]}
+                    for g in groups
+                )
+            ),
+            key=rank.get,
+        )
+        col = {b: i for i, b in enumerate(names)}
+        xyz = _bead_coordinates(universe, resname, names, start, stop, stride)
+
+        def sd(a, b):
+            return float(np.linalg.norm(xyz[:, col[a]] - xyz[:, col[b]], axis=1).std())
+
+        for members, rings in groups:
+            members = sorted(members, key=rank.get)
+            pair_sd = {
+                f"{a}-{b}": sd(a, b) for a, b in itertools.combinations(members, 2)
+            }
+            max_sd = max(pair_sd.values())
+            attached = []
+            for n in order:
+                if n in members:
+                    continue
+                to = [b for b in members if n in survey["neighbours"][b]]
+                if to:
+                    worst = max(sd(n, b) for b in members)
+                    attached.append(
+                        {
+                            "bead": n,
+                            "to": to,
+                            "max_sd": worst,
+                            "status": _rigidity(worst, sd_rigid, sd_max),
+                        }
+                    )
+            inside = set(members)
+            units.append(
+                {
+                    "beads": members,
+                    "rings": sorted(rings, key=lambda r: [rank[b] for b in r]),
+                    "status": _rigidity(max_sd, sd_rigid, sd_max),
+                    "max_sd": max_sd,
+                    "pair_sd": pair_sd,
+                    "attached": attached,
+                    "inside_terms": {
+                        key: [t for t in survey[key] if set(t) <= inside]
+                        for key in ("angles", "dihedrals", "skip_angles")
+                    },
+                }
+            )
+        n_samples = len(xyz)
+    else:
+        n_samples = 0
+
+    if _resolve(verbose, "verbose"):
+        print(
+            _rigid_units_report(
+                units, resname, n_samples, sd_rigid, sd_max, given=beads is not None
+            )
+        )
+    return units
+
+
+def _rigid_units_report(units, resname, n_samples, sd_rigid, sd_max, given=False):
+    """Text block printed by `rigid_units`."""
+    if not units:
+        return f"Rigid units ({resname}): none (no two 3-bead rings share a bead)"
+    source = "beads as given" if given else "fused 3-bead rings"
+    header = (
+        f"Rigid units ({resname}; {source}; pair-distance sd over {n_samples} "
+        f"samples; rigid ≤ {sd_rigid:.2f} Å, flexible > {sd_max:.2f} Å):"
+    )
+    lines = [header]
+    for unit in units:
+        worst = max(unit["pair_sd"], key=unit["pair_sd"].get)
+        lines.append(
+            f"  {' '.join(unit['beads'])}   {unit['status']} "
+            f"(largest pair sd {unit['max_sd']:.3f} Å: {worst})"
+        )
+        rings = ", ".join("-".join(r) for r in unit["rings"]) or "none"
+        lines.append(f"    rings: {rings}")
+        above = [
+            f"{pair} {sd:.3f}"
+            for pair, sd in sorted(unit["pair_sd"].items(), key=lambda kv: -kv[1])
+            if sd > sd_rigid
+        ]
+        if above:
+            lines.append(f"    pairs above {sd_rigid:.2f} Å: " + ", ".join(above))
+        for a in unit["attached"]:
+            lines.append(
+                f"    attached: {a['bead']} → {' '.join(a['to'])} "
+                f"(largest sd to the unit {a['max_sd']:.2f} Å, {a['status']})"
+            )
+        inside = unit["inside_terms"]
+        lines.append(
+            f"    inside the unit (fixed by the construction, no terms): "
+            f"{len(inside['angles'])} chain angles, {len(inside['dihedrals'])} "
+            f"chain dihedrals, {len(inside['skip_angles'])} skip-bead angles"
+        )
+    return "\n".join(lines)
+
+
+def _angle_deg(u, v):
+    cos = np.dot(u, v) / (np.linalg.norm(u) * np.linalg.norm(v))
+    return float(np.degrees(np.arccos(np.clip(cos, -1.0, 1.0))))
+
+
+def _triangle_shape(p):
+    """(min side / max side, largest angle in degrees) of a triangle (3, 3)."""
+    sides = [np.linalg.norm(p[i] - p[j]) for i, j in ((0, 1), (1, 2), (0, 2))]
+    angles = [
+        _angle_deg(p[(i + 1) % 3] - p[i], p[(i + 2) % 3] - p[i]) for i in range(3)
+    ]
+    return float(min(sides) / max(sides)), max(angles)
+
+
+def _dihedrals_deg(xyz):
+    """Dihedral a-b-c-d in degrees for each sample of xyz (samples, 4, 3)."""
+    b0 = xyz[:, 0] - xyz[:, 1]
+    b1 = xyz[:, 2] - xyz[:, 1]
+    b2 = xyz[:, 3] - xyz[:, 2]
+    b1 = b1 / np.linalg.norm(b1, axis=1, keepdims=True)
+    v = b0 - np.sum(b0 * b1, axis=1, keepdims=True) * b1
+    w = b2 - np.sum(b2 * b1, axis=1, keepdims=True) * b1
+    x = np.sum(v * w, axis=1)
+    y = np.sum(np.cross(b1, v) * w, axis=1)
+    return np.degrees(np.arctan2(y, x))
+
+
+def _circular_mean_sd(deg):
+    z = np.exp(1j * np.radians(deg)).mean()
+    r = min(abs(z), 1.0)
+    sd = np.degrees(np.sqrt(-2.0 * np.log(r))) if r > 0 else float("inf")
+    return float(np.degrees(np.angle(z))), float(sd)
+
+
+def vsite_frames(
+    universe,
+    resname,
+    beads,
+    average,
+    survey=None,
+    kinds=("hinge", "triangle"),
+    c_cutoff=0.1,
+    reconstruction_cutoff=1e-3,
+    planar_tolerance=1e-2,
+    weight_cutoff=1e-6,
+    start=0,
+    stop=None,
+    stride=1,
+    top=5,
+    verbose=None,
+):
+    """
+    Score every frame that could build a rigid unit with virtual sites, as
+    data, by the criteria in martini_rules.md ("Rigid and fused systems").
+
+    Two kinds of frame, each with every other unit bead as a virtual site:
+
+    - "hinge": 4 beads ``a, b, c, d`` forming two triangles that share the
+      edge ``b-c``: frame pairs a-b, a-c, b-c, b-d, c-d (constraints),
+      improper a-b-c-d (the fold), sites as `virtual_sitesn`
+      (`generate_virtual_sitesN`);
+    - "triangle": 3 beads, constrained, sites as `virtual_sites3`
+      (`generate_virtual_sites3`).
+
+    Alessandri et al. 2022 build fused rings as a hinge whose shared edge
+    is a diagonal of the four beads (the two triangles side by side) and
+    advise against a fully rigid 3-bead body, so those hinges come first.
+
+    Each site's parameters come from `average` with the same maths as the
+    generators, then the site is rebuilt from the frame in every sample of
+    `universe`, and compared with where it actually is: the reconstruction
+    error. Nothing is written.
+
+    Parameters
+    ----------
+    universe : MDAnalysis.Universe
+        The mapped reference trajectory (e.g. ``cg_mapped.gro/.xtc``).
+    resname : str
+        Residue name of the mapped molecule.
+    beads : sequence of str
+        The unit's beads (e.g. ``rigid_units(...)[0]["beads"]``).
+    average : MDAnalysis.Universe
+        The average structure the generators will use (e.g.
+        ``md.Universe("average_molecule.gro")`` from
+        `align_mol_to_single_traj`).
+    survey : dict, optional
+        `bead_neighbours`' result. If given, each frame lists which unit
+        beads with a bonded bead outside the unit (attachment beads) are
+        frame beads and which are sites.
+    kinds : sequence of {"hinge", "triangle"}, optional
+        Frame kinds to score. Default both.
+    c_cutoff : float, optional
+        As in `generate_virtual_sites3`: a site with ``|c| < c_cutoff`` is
+        written as type 1 (in the frame's plane), which the error includes.
+    reconstruction_cutoff, planar_tolerance, weight_cutoff : float, optional
+        As in `generate_virtual_sitesN`. A hinge is buildable only if
+        `generate_virtual_sitesN` accepts every site (error at the average
+        structure ≤ `reconstruction_cutoff` nm), i.e. every site lies
+        within the frame.
+    start, stop, stride : int or None, optional
+        Frames of `universe` to use. Default: all.
+    top : int, optional
+        Frames printed per kind. Default 5.
+    verbose : bool or None, optional
+        Whether to print the best frames of each kind. None (default) uses
+        the SHAKER-wide setting (see `set_options`).
+
+    Returns
+    -------
+    list of dict
+        One per frame: buildable ones first; then hinges before triangles,
+        and hinges sharing a diagonal before the others; then by worst_p95
+        (to 0.001 Å), max_side_sd and mean_side_sd:
+
+        - kind: "hinge" or "triangle";
+        - frame: beads to pass as `frame_names` to the generator (hinge:
+          ``[a, b, c, d]``, shared edge b-c);
+        - sites: the other unit beads, built as virtual sites;
+        - constraints: frame pairs to hold (the generators write them:
+          `generate_virtual_sitesN(..., include_constraints=True)` for a
+          hinge, `generate_virtual_sites3` for a triangle);
+        - diagonal (hinge): whether the shared edge b-c is a diagonal of the
+          four beads, i.e. a and d lie on opposite sides of it (|fold| >
+          90°), so the two triangles sit side by side, as in the paper's
+          naphthalene. With a side as the shared edge the triangles
+          overlap. None for a triangle;
+        - improper: ``[a, b, c, d]`` for a hinge (its fold), else None;
+        - buildable, problem: whether the generator accepts the frame, and
+          why not;
+        - error: ``{site: {"average", "mean", "p95", "max"}}``, the
+          reconstruction error in Å at the average structure and over the
+          samples (95th percentile, maximum);
+        - worst_p95, worst_max: the worst site's p95 and maximum (0 with no
+          sites);
+        - side_sd: ``{"A-B": sd}`` of the frame pairs in the samples (Å);
+          max_side_sd, mean_side_sd: the largest and the mean;
+        - equilateral: shortest / longest side of the triangle (hinge: of
+          its less regular triangle), 1 for equilateral; max_angle: its
+          largest angle (degrees), at the average structure;
+        - inside (triangle): how many sites project inside the triangle,
+          so they are interpolated rather than extrapolated; None for a
+          hinge (every site of a buildable hinge is within the frame);
+        - funct (triangle): ``{site: 1 or 4}`` as the generator will write;
+        - fold (hinge): ``{"mean", "sd"}`` of the improper a-b-c-d in the
+          samples (degrees);
+        - attachments_on_frame, attachments_as_sites: attachment beads that
+          are frame beads / sites (empty without `survey`).
+    """
+    beads = list(beads)
+    if len(set(beads)) != len(beads):
+        raise ValueError("beads has repeated names")
+    if len(beads) < 3:
+        raise ValueError("A rigid unit needs at least 3 beads")
+    unknown = set(kinds) - {"hinge", "triangle"}
+    if unknown:
+        raise ValueError(f"Unknown frame kinds {sorted(unknown)}")
+
+    avg = _bead_coordinates(average, resname, beads)[0] * 0.1  # nm
+    xyz = _bead_coordinates(universe, resname, beads, start, stop, stride) * 0.1
+    attach = set()
+    if survey is not None:
+        inside = set(beads)
+        attach = {
+            b for b in beads if any(n not in inside for n in survey["neighbours"][b])
+        }
+
+    def pair_sd(i, j):
+        return float(np.linalg.norm(xyz[:, i] - xyz[:, j], axis=1).std() * 10)
+
+    def errors(sites, rebuilt_avg, rebuilt):
+        out = {}
+        for k, s in enumerate(sites):
+            e = np.linalg.norm(rebuilt[:, k] - xyz[:, s], axis=1) * 10
+            out[beads[s]] = {
+                "average": float(np.linalg.norm(rebuilt_avg[k] - avg[s]) * 10),
+                "mean": float(e.mean()),
+                "p95": float(np.percentile(e, 95)),
+                "max": float(e.max()),
+            }
+        return out
+
+    def record(kind, frame, sites, pairs, err, **extra):
+        p95 = [e["p95"] for e in err.values()]
+        mx = [e["max"] for e in err.values()]
+        side_sd = {f"{beads[i]}-{beads[j]}": pair_sd(i, j) for i, j in pairs}
+        names = [beads[i] for i in frame]
+        rec = {
+            "kind": kind,
+            "frame": names,
+            "sites": [beads[s] for s in sites],
+            "constraints": [[beads[i], beads[j]] for i, j in pairs],
+            "improper": None,
+            "buildable": True,
+            "problem": None,
+            "error": err,
+            "worst_p95": max(p95, default=0.0),
+            "worst_max": max(mx, default=0.0),
+            "side_sd": side_sd,
+            "max_side_sd": max(side_sd.values()),
+            "mean_side_sd": float(np.mean(list(side_sd.values()))),
+            "diagonal": None,
+            "inside": None,
+            "funct": None,
+            "fold": None,
+            "attachments_on_frame": [b for b in names if b in attach],
+            "attachments_as_sites": [beads[s] for s in sites if beads[s] in attach],
+        }
+        rec.update(extra)
+        return rec
+
+    frames = []
+    n = len(beads)
+    if "triangle" in kinds:
+        for frame in itertools.combinations(range(n), 3):
+            sites = [s for s in range(n) if s not in frame]
+            pairs = list(itertools.combinations(frame, 2))
+            ratio, max_angle = _triangle_shape(avg[list(frame)])
+            try:
+                factors, _ = _vsites3_factors(avg, list(frame))
+            except ValueError as err:
+                frames.append(
+                    record(
+                        "triangle",
+                        frame,
+                        sites,
+                        pairs,
+                        {},
+                        buildable=False,
+                        problem=str(err),
+                        equilateral=ratio,
+                        max_angle=max_angle,
+                    )
+                )
+                continue
+            a, b, c = factors[sites].T
+            funct = np.where(np.abs(c) < c_cutoff, 1, 4)
+            c = np.where(funct == 4, c, 0.0)
+
+            def build(pos, a=a, b=b, c=c, frame=frame):
+                o = pos[..., frame[0], :]
+                v1 = pos[..., frame[1], :] - o
+                v2 = pos[..., frame[2], :] - o
+                cross = np.cross(v1, v2)
+                return (
+                    o[..., None, :]
+                    + a[:, None] * v1[..., None, :]
+                    + b[:, None] * v2[..., None, :]
+                    + c[:, None] * cross[..., None, :]
+                )
+
+            frames.append(
+                record(
+                    "triangle",
+                    frame,
+                    sites,
+                    pairs,
+                    errors(sites, build(avg), build(xyz)),
+                    equilateral=ratio,
+                    max_angle=max_angle,
+                    inside=int(np.sum((a >= 0) & (b >= 0) & (a + b <= 1))),
+                    funct={beads[s]: int(f) for s, f in zip(sites, funct)},
+                )
+            )
+
+    if "hinge" in kinds and n >= 4:
+        for quad in itertools.combinations(range(n), 4):
+            for edge in itertools.combinations(quad, 2):
+                wa, wd = [q for q in quad if q not in edge]
+                frame = (wa, edge[0], edge[1], wd)
+                a_, b_, c_, d_ = frame
+                sites = [s for s in range(n) if s not in quad]
+                pairs = [(a_, b_), (a_, c_), (b_, c_), (b_, d_), (c_, d_)]
+                shapes = [
+                    _triangle_shape(avg[[a_, b_, c_]]),
+                    _triangle_shape(avg[[b_, c_, d_]]),
+                ]
+                solve = _vsitesn_solver(avg[list(frame)], planar_tolerance)
+                weights, problem = [], None
+                for s in sites:
+                    try:
+                        w = solve(
+                            avg[s], beads[s], weight_cutoff, reconstruction_cutoff
+                        )
+                    except ValueError as err:
+                        problem = problem or str(err)
+                        w = solve(avg[s], beads[s], weight_cutoff, np.inf)
+                    weights.append(w)
+                weights = np.array(weights).reshape(len(sites), 4)
+                fold = _circular_mean_sd(_dihedrals_deg(xyz[:, list(frame)]))
+                frames.append(
+                    record(
+                        "hinge",
+                        frame,
+                        sites,
+                        pairs,
+                        errors(
+                            sites,
+                            weights @ avg[list(frame)],
+                            np.einsum("sk,nkx->nsx", weights, xyz[:, list(frame)]),
+                        ),
+                        improper=[beads[i] for i in frame],
+                        buildable=problem is None,
+                        problem=problem,
+                        equilateral=min(s[0] for s in shapes),
+                        max_angle=max(s[1] for s in shapes),
+                        fold={"mean": fold[0], "sd": fold[1]},
+                        diagonal=bool(abs(fold[0]) > 90),
+                    )
+                )
+
+    # The paper's construction first: a hinge, sharing a diagonal. Errors
+    # within 0.001 Å count as equal (one hinge's four beads build the sites
+    # the same way whatever the shared edge), then the sharper sides first.
+    frames.sort(
+        key=lambda f: (
+            not f["buildable"],
+            f["kind"] != "hinge",
+            f["diagonal"] is False,
+            round(f["worst_p95"], 3),
+            f["max_side_sd"],
+            f["mean_side_sd"],
+        )
+    )
+    if _resolve(verbose, "verbose"):
+        print(_vsite_frames_report(frames, beads, resname, len(xyz), kinds, top))
+    return frames
+
+
+def _vsite_frames_report(frames, beads, resname, n_samples, kinds, top):
+    """Text block printed by `vsite_frames`."""
+    header = (
+        f"Virtual-site frames for {' '.join(beads)} ({resname}; reconstruction "
+        f"error of the worst site over {n_samples} samples, Å):"
+    )
+    lines = [header]
+    for kind in ("hinge", "triangle"):
+        if kind not in kinds:
+            continue
+        of_kind = [f for f in frames if f["kind"] == kind]
+        ok = [f for f in of_kind if f["buildable"]]
+        if not of_kind:
+            lines.append(f"{kind}: none (needs at least 4 beads)")
+            continue
+        lines.append(
+            f"{kind} (best {min(top, len(ok))} of {len(ok)} buildable; "
+            f"{len(of_kind) - len(ok)} not buildable)"
+        )
+        if not ok:
+            continue
+        if kind == "hinge":
+            lines.append(
+                "  frame (a [b c] d)        sites          p95 / max    "
+                "side sd  fold (°)        edge  equil.  angle  attachments"
+            )
+        else:
+            lines.append(
+                "  frame               sites          p95 / max    "
+                "side sd  inside  equil.  angle  attachments"
+            )
+        for f in ok[:top]:
+            a, b, c, d = (f["frame"] + [None])[:4]
+            att = []
+            if f["attachments_on_frame"]:
+                att.append(" ".join(f["attachments_on_frame"]) + " on frame")
+            if f["attachments_as_sites"]:
+                att.append(" ".join(f["attachments_as_sites"]) + " as site")
+            common = (
+                f"{' '.join(f['sites']) or '-':<14} "
+                f"{f['worst_p95']:4.2f} / {f['worst_max']:4.2f}  "
+                f"{f['max_side_sd']:6.3f}  "
+            )
+            if kind == "hinge":
+                frame = f"{a} [{b} {c}] {d}"
+                fold = f"{f['fold']['mean']:7.1f} ± {f['fold']['sd']:4.1f}"
+                edge = "diag" if f["diagonal"] else "side"
+                lines.append(
+                    f"  {frame:<24} {common}{fold:<15} {edge:<5} "
+                    f"{f['equilateral']:5.2f}  {f['max_angle']:5.0f}  {'; '.join(att)}"
+                )
+            else:
+                frame = " ".join(f["frame"])
+                inside = f"{f['inside']}/{len(f['sites'])}"
+                lines.append(
+                    f"  {frame:<19} {common}{inside:<7} {f['equilateral']:5.2f}  "
+                    f"{f['max_angle']:5.0f}  {'; '.join(att)}"
+                )
+    return "\n".join(lines)

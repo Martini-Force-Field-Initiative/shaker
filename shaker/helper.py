@@ -8,7 +8,9 @@ import numpy as np
 
 _bead_sizes_dict = {"R": 0.264, "S": 0.230, "T": 0.191}
 
-_bead_masses_dict = {"R": 72.0, "S": 54.0, "T": 36.0}
+# U is the dummy type: a virtual site, written with mass 0 (the U atomtype in
+# martini_v3.0.0.itp has mass 24, which GROMACS would otherwise use).
+_bead_masses_dict = {"R": 72.0, "S": 54.0, "T": 36.0, "U": 0.0}
 
 _BEAD_RATIOS = {
     "regular": 4,
@@ -92,8 +94,11 @@ def _size_from_name(bead_types):
 
 def _bead_mass_from_type(bead_type):
     """
-    Function to convertbead types into a mass value.
+    Default Martini mass of a bead type: 72 (regular), 54 (S), 36 (T), or 0
+    for the dummy type U (a virtual site with no interactions or mass).
     """
+    if bead_type == "U":
+        return _bead_masses_dict["U"]
     if bead_type.startswith("S"):
         return _bead_masses_dict["S"]
     if bead_type.startswith("T"):

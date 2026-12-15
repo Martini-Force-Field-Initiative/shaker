@@ -340,6 +340,16 @@ def bead_neighbours(structure, mapping, resname, verbose=None):
           one or two neighbour steps apart, at least one pair two, and
           neither outer bead the bead in between the other pair (the angle
           would fold back on itself).
+        - dummies: ``{dummy: [frame beads]}`` for beads of type U (virtual
+          sites with no interactions, e.g. at a ring's centre): the beads
+          that share atoms with it, which it is built from. Dummies are
+          left out of everything above (no neighbours, rings or paths).
+        - dummy_links: one dict per link between the frames of two
+          different dummies: dummies ``(Da, Db)``, the linked beads
+          ``(a, b)`` (a in Da's frame) and the link kinds. These links are
+          left out of `neighbours` and `links`: the two frames are joined
+          through their dummies instead ("divide and conquer",
+          martini_rules.md).
 
         Pairs and paths come once each, with the first bead before the last
         in mapping order, and lists are sorted by mapping order.
@@ -389,18 +399,29 @@ def _survey(structure, mapping, resname):
             f"Could not guess AA bonds for '{resname}' in {structure}: {err}"
         ) from err
 
-    # Beads each atom belongs to (by atom name), and atom-atom bonds.
+    # Beads each atom belongs to (by atom name), and atom-atom bonds. Dummy
+    # beads (type U) are virtual sites with no interactions: they are kept
+    # out of the links and only recorded with the beads whose atoms they share.
     names = list(atoms.names)
     atom_names = set(names)
     missing_by_bead = {}
     atom_beads = [set() for _ in names]
+    dummy_atoms = {b: set() for b, info in beads.items() if info.get("type") == "U"}
     for bead, info in beads.items():
         missing = sorted(set(info["atoms"]) - atom_names)
         if missing:
             missing_by_bead[bead] = missing
         for name in info["atoms"]:
             if name in atom_names:
-                atom_beads[names.index(name)].add(bead)
+                k = names.index(name)
+                if bead in dummy_atoms:
+                    dummy_atoms[bead].add(k)
+                else:
+                    atom_beads[k].add(bead)
+    dummies = {
+        d: sorted(set().union(*(atom_beads[k] for k in ks)), key=rank.get)
+        for d, ks in dummy_atoms.items()
+    }
     if missing_by_bead:
         details = "; ".join(
             f"bead '{bead}': {', '.join(missing)}"
@@ -452,6 +473,28 @@ def _survey(structure, mapping, resname):
         for a, b in combinations(touching, 2):
             link(a, b, "via_unmapped", group)
 
+    # A link between the frames of two different dummies is left to the
+    # dummies (divide and conquer): out of the neighbours, into dummy_links.
+    dummy_links = []
+    for pair in sorted(links, key=lambda p: _ranks(p, rank)):
+        a, b = pair
+        joined = [
+            (da, db)
+            for da, fa in dummies.items()
+            for db, fb in dummies.items()
+            if da != db and a in fa and b in fb and a not in fb and b not in fa
+        ]
+        if joined:
+            da, db = joined[0]
+            first = rank[da] < rank[db]
+            dummy_links.append(
+                {
+                    "dummies": (da, db) if first else (db, da),
+                    "beads": pair if first else pair[::-1],
+                    "kinds": sorted(links.pop(pair)["kinds"]),
+                }
+            )
+
     neighbours = {b: [] for b in order}
     for a, b in links:
         neighbours[a].append(b)
@@ -469,6 +512,8 @@ def _survey(structure, mapping, resname):
         ],
         "rings": _bead_rings(neighbours),
         **_bead_paths(neighbours),
+        "dummies": dummies,
+        "dummy_links": dummy_links,
     }
 
 
@@ -559,10 +604,22 @@ def _neighbours_report(survey, beads, resname):
         b: f"{b} ({info['type']})" if "type" in info else b for b, info in beads.items()
     }
     width = max(map(len, labels.values()))
+    dummies = survey.get("dummies", {})
     lines = [f"Bonded bead neighbours ({resname}, from AA bonds):"]
     lines += [
-        f"  {labels[b]:<{width}} : {' '.join(n) or '-'}" for b, n in neighbours.items()
+        f"  {labels[b]:<{width}} : "
+        + (
+            f"dummy, built from {' '.join(dummies[b]) or '-'}"
+            if b in dummies
+            else " ".join(n) or "-"
+        )
+        for b, n in neighbours.items()
     ]
+    for l in survey.get("dummy_links", []):
+        lines.append(
+            f"dummy link: {'-'.join(l['dummies'])} (their frames are joined by "
+            f"{'-'.join(l['beads'])}, which is left to the dummies)"
+        )
     rings = ", ".join("-".join(r) for r in survey["rings"]) or "none"
     lines.append(f"{len(survey['links'])} bonded pairs; bead rings: {rings}")
     via = [l for l in survey["links"] if l["kinds"] == ["via_unmapped"]]

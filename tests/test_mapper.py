@@ -7,6 +7,7 @@ Positions are in nm in the GRO file; MDAnalysis exposes them in Å internally.
 
 import warnings
 from pathlib import Path
+from typing import ClassVar
 
 import MDAnalysis as mda
 import pytest
@@ -289,6 +290,68 @@ class TestBeadLinksAndPaths:
         assert (
             "candidates: 3 chain angles, 0 chain dihedrals, 0 skip-bead angles" in out
         )
+
+
+def _with_dummies(**beads):
+    """Like `_mol`, with a bead named D… typed as the dummy U."""
+    return {
+        "MOL": {
+            b: {"type": "U" if b.startswith("D") else "TC5", "atoms": atoms}
+            for b, atoms in beads.items()
+        }
+    }
+
+
+class TestDummies:
+    # Two fragments, P-Q along C0-C1-C2 and R-S along C3-C4, bonded through
+    # C0-C3; each has a dummy over its atoms (C5-C6 touch only P).
+    BEADS: ClassVar = {
+        "P": ["C0", "C1"],
+        "Q": ["C2"],
+        "D1": ["C0", "C1", "C2"],
+        "R": ["C3"],
+        "S": ["C4"],
+        "D2": ["C3", "C4"],
+    }
+
+    def test_dummies_left_out_and_their_link_recorded(self, star_gro):
+        survey = bead_neighbours(
+            star_gro, _with_dummies(**self.BEADS), "MOL", verbose=False
+        )
+        assert survey["dummies"] == {"D1": ["P", "Q"], "D2": ["R", "S"]}
+        assert survey["dummy_links"] == [
+            {"dummies": ("D1", "D2"), "beads": ("P", "R"), "kinds": ["direct"]}
+        ]
+        # P-R is left to the dummies; the dummies themselves have no links
+        assert survey["neighbours"] == {
+            "P": ["Q"],
+            "Q": ["P"],
+            "D1": [],
+            "R": ["S"],
+            "S": ["R"],
+            "D2": [],
+        }
+        assert [l["beads"] for l in survey["links"]] == [("P", "Q"), ("R", "S")]
+        assert survey["rings"] == [] and survey["angles"] == []
+
+    def test_link_kept_when_only_one_side_has_a_dummy(self, star_gro):
+        beads = {k: v for k, v in self.BEADS.items() if k != "D2"}
+        survey = bead_neighbours(star_gro, _with_dummies(**beads), "MOL", verbose=False)
+        assert survey["dummies"] == {"D1": ["P", "Q"]}
+        assert survey["dummy_links"] == []
+        assert ("P", "R") in [l["beads"] for l in survey["links"]]
+
+    def test_without_dummies_nothing_changes(self, star_gro):
+        mapping = _mol(A=["C0", "C1", "C2"], B=["C3", "C4"], C=["C5", "C6"])
+        survey = bead_neighbours(star_gro, mapping, "MOL", verbose=False)
+        assert survey["dummies"] == {} and survey["dummy_links"] == []
+
+    def test_report(self, star_gro, capsys):
+        bead_neighbours(star_gro, _with_dummies(**self.BEADS), "MOL", verbose=True)
+        out = capsys.readouterr().out
+        line = next(l for l in out.splitlines() if "D1 (U)" in l)
+        assert line.endswith(": dummy, built from P Q")
+        assert "dummy link: D1-D2 (their frames are joined by P-R" in out
 
 
 # ---------------------------------------------------------------------------

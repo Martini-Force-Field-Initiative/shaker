@@ -65,6 +65,9 @@ class TestBeadMassFromType:
         assert _bead_mass_from_type("TC4") == _bead_masses_dict["T"]
         assert _bead_mass_from_type("TC4") == 36.0
 
+    def test_dummy_has_no_mass(self):
+        assert _bead_mass_from_type("U") == 0.0
+
     def test_size_ordering(self):
         """Regular > Small > Tiny in mass."""
         assert _bead_mass_from_type("C1") > _bead_mass_from_type("SC3")

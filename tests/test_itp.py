@@ -53,6 +53,24 @@ class TestWriteInitialCGItp:
         assert "SC3" in content
         assert "TC4" in content
 
+    def test_dummy_written_with_mass_zero(self, itp_path):
+        mapping = {
+            "MOL": {
+                "B1": {"type": "TC5", "atoms": ["C1"]},
+                "D1": {"type": "U", "atoms": ["C1", "C2"]},
+                "B2": {"type": "TC5", "mass": 45.0, "atoms": ["C2"]},
+            }
+        }
+        write_initial_CGitp("MOL", mapping, filename=str(itp_path))
+        rows = {
+            l.split()[4]: l.split()
+            for l in itp_path.read_text().splitlines()
+            if l.split()[1:2] in (["TC5"], ["U"])
+        }
+        assert len(rows["B1"]) == 7  # no mass: GROMACS takes the type's
+        assert float(rows["D1"][7]) == 0.0
+        assert float(rows["B2"][7]) == 45.0
+
     def test_missing_type_uses_placeholder(self, itp_path):
         """B3 has no 'type' key — should fall back to 'TYPe'."""
         write_initial_CGitp("MOL", MAPPING, filename=str(itp_path))

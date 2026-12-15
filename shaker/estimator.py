@@ -54,6 +54,7 @@ def bonded_estimator(
     stride=1,
     use_indices=False,
     as_terms=False,
+    virtual_sites=None,
 ):
     """
     Measure bonded distributions from a mapped reference trajectory and estimate
@@ -130,6 +131,11 @@ def bonded_estimator(
         Bead names are kept as comments. Default is False.
     as_terms : bool, optional
         If True, return one record per term instead of text. Default False.
+    virtual_sites : sequence of str, optional
+        Beads built as virtual sites. A bond to one is never a constraint
+        (GROMACS can't constrain a virtual site): when its k is above
+        `constraint_threshold` it stays a bond, with k capped at the
+        threshold and a comment saying so.
 
     Returns
     -------
@@ -153,7 +159,8 @@ def bonded_estimator(
           increased by 10 % or 32 %); None for constraints;
         - ``k_estimated``: the Boltzmann-inversion estimate (harmonic units)
           before capping or the type-10 increase;
-        - ``capped_from``: ``k_estimated`` if the cap was applied, else None;
+        - ``capped_from``: ``k_estimated`` if a cap was applied (angles,
+          impropers, bonds to a virtual site), else None;
         - ``notes``: the explanatory comments written in the text;
         - ``fourier`` (proper dihedrals only): list of {"phase", "k", "mult"};
           ``ref``, ``k`` and ``k_estimated`` are None.
@@ -204,6 +211,7 @@ def bonded_estimator(
         bead_index=bead_index,
         use_indices=use_indices,
         as_terms=as_terms,
+        virtual_sites=virtual_sites,
     )
 
 
@@ -227,6 +235,7 @@ def _estimate_bonded_from_dict(
     bead_index=None,
     use_indices=False,
     as_terms=False,
+    virtual_sites=None,
 ):
     """
     Estimate initial bonded parameters from measured distributions and return
@@ -291,6 +300,8 @@ def _estimate_bonded_from_dict(
     as_terms : bool, optional
         If True, return the term records instead of text (see
         `bonded_estimator`). Default False.
+    virtual_sites : sequence of str, optional
+        Beads built as virtual sites (see `bonded_estimator`).
 
     Returns
     -------
@@ -332,11 +343,25 @@ def _estimate_bonded_from_dict(
                     return True
         return False
 
+    vsites = set(virtual_sites or ())
     terms = []
     for tgt in dist_tgts:
         bins, hist = _get_hist("distances", tgt)
         r0, k = _estimate_bond_params_from_hist(bins, hist, T=T, units=dist_units)
-        if k > constraint_threshold:
+        if k > constraint_threshold and vsites & set(tgt):
+            terms.append(
+                _term(
+                    "bond",
+                    tgt,
+                    1,
+                    r0,
+                    constraint_threshold,
+                    k,
+                    capped_from=k,
+                    notes=[f"kept as a bond (virtual site), capped from k={k:.1f}"],
+                )
+            )
+        elif k > constraint_threshold:
             terms.append(
                 _term(
                     "constraint",
@@ -508,7 +533,7 @@ def _format_terms(terms, bead_index=None, use_indices=False):
         kind = t["kind"]
         if kind == "bond":
             line = _build_comment(
-                f"{ids}   1   {t['ref']:8.3f}   {t['k']:10.1f}", comment
+                f"{ids}   1   {t['ref']:8.3f}   {t['k']:10.1f}", comment, *t["notes"]
             )
         elif kind == "constraint":
             line = _build_comment(f"{ids}   1   {t['ref']:8.3f}", comment, *t["notes"])

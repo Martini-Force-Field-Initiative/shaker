@@ -75,11 +75,29 @@ Run `survey = shaker.bead_neighbours(GRO, mapping, resname)`. It returns:
 - `rings`: bead rings. A 3-bead ring is a triangle (bonds/constraints on all three sides), except as
   below.
 - `angles`, `dihedrals`, `skip_angles`: the candidate angles and dihedrals for later iterations.
+- `dummies`, `dummy_links`: dummy beads (type U, virtual sites with no interactions) with their frames,
+  and the links between two dummies' frames. Dummies and those links are left out of everything above;
+  they mean a divide-and-conquer construction (`martini_rules.md`; iteration 1 below).
 
 Beads joined only through the same unmapped atoms (`kinds == ["via_unmapped"]`; the printout names
 them per atom group) all appear as mutual neighbours, and as a 3-bead ring that is not a triangle.
 That is expected with a deliberate mapping; don't bond every such pair. Pick the pairs that reflect
 the chemistry (usually each bead to the one it hangs from), and check the rest in the comparison.
+
+**Rigid units.** Then run `units = shaker.rigid_units(u_aa, resname, survey)` (`u_aa`: the mapped
+trajectory). It joins 3-bead rings that share a bead (an edge or a vertex) into units and marks each
+from the raw AA pair distances: `rigid` (every pair sd ≤ 0.10 Å), `borderline` (largest ≤ 0.15 Å)
+or `flexible` (some pair above 0.15 Å). Rigid and borderline units count as fused rigid units
+(`martini_rules.md`, "Rigid and fused systems"; the rules exclude only pairs above 0.15 Å); mention
+a borderline one in the report. A flexible unit doesn't count: its rings are ordinary triangles.
+For a unit that counts:
+- Its pairs get no bonds of their own: the frame and the virtual sites hold them (iteration 1 below).
+- `attached` lists the beads bonded to it, with the same marks for their distances to the unit. For a
+  large rigid core, only beads that aren't flexible may join it ("everything except the flexible
+  parts"); measure the enlarged group with `rigid_units(u_aa, resname, survey, beads=[...])`. It
+  must still count, every pair included.
+- `inside_terms` are its candidate angles and dihedrals, which the construction fixes. They never get
+  terms.
 
 Measure the candidate bonds on the mapped trajectory with `shaker.measure_bonded_terms`, and get
 stiffness estimates from a trial `bonded_estimator` run (its comments show k values and constraint
@@ -97,8 +115,49 @@ one `runSim` and its analysis.
    - Close non-neighbour pairs get no term yet; they are comparison targets only.
    - No angles, no dihedrals, no explicit `[ exclusions ]`.
    - Exception: a fused rigid unit (see `martini_rules.md`, "Rigid and fused systems") is built in full
-     now: frame constraints, virtual sites, the generator's exclusions and, for a 4-bead hinge frame,
-     its improper.
+     now: frame constraints, virtual sites, the generator's exclusions and, for a hinge, its improper.
+     1. With `unit` the unit's beads (`units[i]["beads"]`, plus any attached beads that joined it),
+        `shaker.align_mol_to_single_traj("cg_mapped.gro", "cg_mapped.xtc", selection=f"resname
+        {resname}", align_selection="name " + " ".join(unit))` writes `average_molecule.gro`
+        (`avg = md.Universe("average_molecule.gro")`).
+     2. `frames = shaker.vsite_frames(u_aa, resname, unit, avg, survey=survey)` scores every hinge
+        and triangle frame for the unit. For each it gives the worst site's reconstruction error
+        over the AA (p95 / max, Å), the sd of the frame pairs, the attachment beads on the frame or
+        as sites, and its shape: how equilateral it is and its largest angle. It also gives the
+        hinge fold and whether its shared edge is a diagonal, or how many sites fall inside a
+        triangle. The list puts buildable hinges first, those sharing a diagonal first among them,
+        then sorts by error and side sd: the first line is the rules' choice unless a criterion
+        there rules it out. `f = frames[k]`.
+     3. Generate with the unit as `selection`:
+        `vs_lines, itp_mapping = shaker.generate_virtual_sitesN(avg, f["frame"], selection="name " +
+        " ".join(unit), include_constraints=True, mass_split="equal", mapping=mapping,
+        resname=resname)` for a hinge (it writes the five frame constraints);
+        `generate_virtual_sites3` (same arguments, without `include_constraints`) for a triangle,
+        which writes the triangle's constraints. `itp_mapping` is a copy with the masses (each frame
+        bead keeps its own plus an equal share of the sites', sites get 0); `mapping` stays as it is.
+     4. Estimator: a hinge's `f["improper"]` goes in the improper targets; no pair inside the unit is
+        a target. Pass `virtual_sites=f["sites"]`, so no bond to a site becomes a constraint
+        (GROMACS refuses that).
+     5. Write the itp from `itp_mapping` with `footer=[footer, *vs_lines]`.
+   - Exception: dummies (`survey["dummies"]`) mean a divide-and-conquer construction (see
+     `martini_rules.md`), also built in full now. For each dummy `D` with frame `fr =
+     survey["dummies"][D]`:
+     1. Align on the frame (`align_selection="name " + " ".join(fr)`, as above), then `lines, _ =
+        shaker.generate_virtual_sitesN(avg, fr, selection="name " + " ".join([*fr, D]),
+        include_exclusions=False)` builds the dummy. No mass split: the dummy is written with mass 0,
+        the frame beads keep theirs. Collect the lines of all dummies into `vs_lines`.
+     2. For each `dummy_links` entry (dummies `Da, Db`, linking beads `a, b`), the estimator targets
+        are: the bond `Da-Db`; an angle `x-a-Db` and an angle `y-b-Da`, with `x` and `y` the frame
+        beads that make them closest to linear (measure the candidates); the impropers `p-x-a-Db` and
+        `q-y-b-Da`, which keep each dummy in the other frame's plane, with `p` the third bead of `a`'s
+        frame (in a larger frame, the bead making `p-x-a` closest to 90°) and `q` likewise; and, if
+        the AA torsion has clear minima, the dihedral `i-Da-Db-j`, with `i` and `j` the frame beads
+        whose angles `i-Da-Db` and `Da-Db-j` are closest to 90°. No other term between the two
+        frames, and no angles for the dihedral itself. Pass `virtual_sites=list(survey["dummies"])`.
+     3. Exclusions between every bead of one frame and every bead of the other go into `vs_lines` as
+        an `[ exclusions ]` section (one line per bead of one frame, listing the other frame's beads
+        by itp index).
+     The frames themselves are ordinary rings (triangles) or rigid units (above).
 2. **After iteration 1: survey angles and dihedrals.** Take the candidate angles (paths of 3) and
    dihedrals (paths of 4) from the survey's `angles` and `dihedrals`, plus its `skip_angles`:
    triplets whose consecutive beads are one or two neighbour steps apart (measured now, added no
@@ -108,7 +167,8 @@ one `runSim` and its analysis.
    are `multimodal` (two or more peaks, positions in `peaks`), `near-linear` (angle mean > 150° or
    p99 > 170°), `flat` (dihedral with no clear peak) and `planar` (one dihedral peak near 0/180°
    with sd < 20°); a term without `multimodal` is unimodal. Anything the CG run already
-   reproduces from bonds and non-bonded interactions needs no term.
+   reproduces from bonds and non-bonded interactions needs no term. Leave out a rigid unit's
+   `inside_terms`: the construction fixes them.
 3. **Iteration 2: the first angles.** Add the obvious angles among those the CG run misses: stiff
    (sd ≲ 15°), unimodal, along connected beads. A near-linear one is fine if no dihedral is planned
    through it. When two angles fix the same geometry, take the one further from 180° if either is
@@ -122,7 +182,9 @@ one `runSim` and its analysis.
    plane of two rigid parts. Measure such candidates with `measure_bonded_terms` before choosing.
 5. **No dihedral without its angles** (proper or improper). Before adding i-j-k-l, i-j-k and j-k-l
    must each be present as an angle term, **or** be replaced by a bond/constraint between the angle's
-   outer beads (i-k or j-l), which closes a triangle. No other substitute counts. A dihedral needing
+   outer beads (i-k or j-l), which closes a triangle. No other substitute counts, except in a
+   divide-and-conquer construction, whose torsion dihedral has none (the construction holds its
+   angles; `martini_rules.md`). A dihedral needing
    a near-linear angle gets type 10 on that angle, or a different quadruplet. The estimator sets type
    10 on any angle in a listed dihedral with at least 1 % of its AA distribution at ≥ 140°. That test
    is broader than the `near-linear` flag, so an angle can get type 10 without being flagged.
@@ -168,7 +230,10 @@ get values for new terms (list just those in its targets), and paste them into
 - After each run, re-measure AA and CG with the **comparison** targets (parameterized terms plus
   emergent observables such as end-to-end distances and unparameterized dihedrals). From iteration 1
   on, include all candidate angles and dihedrals so the next stage can be chosen from their CG
-  distributions.
+  distributions. For a rigid unit, also include its pairs and a hinge's improper (the fold). They
+  are fixed, so a ✗ or `mean-off` there points at the frame or at the unit itself, not at a missing
+  term. For a divide-and-conquer construction, include its terms, the torsion dihedral's two angles
+  (they must stay below 140°) and a few pairs between the two fragments.
 - Run `plot_bonded_distributions(AA_bonded, CG_bonded, prev_bonded, labels=["AA", "CG", "Prev. CG"])`
   and read its report: per term mean ± sd, Δ, OC, W, a ✓/⚠/✗ mark, `mean-off`, hints (with the AA
   peak positions for `multimodal`), and for Prev. CG which terms got better or worse.

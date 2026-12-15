@@ -245,6 +245,44 @@ class TestEstimateBondedFromDict:
         assert "[ constraints ]" in out
         assert "[ bonds ]" not in out
 
+    def _stiff_bond_dict(self):
+        bins = np.linspace(4.8, 5.2, 500)
+        hist = gaussian_hist(bins, loc=5.0, scale=0.005)  # k far above 25000
+        return _minimal_bonded_dict(
+            dist_bins=bins, dist_hist=hist, dist_tgts=[["B1", "B2"]]
+        )
+
+    def test_stiff_bond_to_virtual_site_stays_a_bond(self):
+        """GROMACS can't constrain a virtual site: bond, k capped at the threshold."""
+        d = self._stiff_bond_dict()
+        out = _estimate_bonded_from_dict(
+            d, dist_tgts=[["B1", "B2"]], T=T, virtual_sites=["B2"]
+        )
+        assert "[ constraints ]" not in out
+        line = out.splitlines()[2]
+        assert line.split(";")[0].split()[-1] == "25000.0"
+        assert "kept as a bond (virtual site), capped from k=" in line
+        (rec,) = _estimate_bonded_from_dict(
+            d, dist_tgts=[["B1", "B2"]], T=T, virtual_sites=["B2"], as_terms=True
+        )
+        assert rec["kind"] == "bond"
+        assert rec["k"] == 25000.0
+        assert rec["capped_from"] == rec["k_estimated"] > 25000
+
+    def test_virtual_sites_elsewhere_change_nothing(self):
+        d = self._stiff_bond_dict()
+        plain = _estimate_bonded_from_dict(d, dist_tgts=[["B1", "B2"]], T=T)
+        assert "[ constraints ]" in plain
+        assert plain == _estimate_bonded_from_dict(
+            d, dist_tgts=[["B1", "B2"]], T=T, virtual_sites=["B9"]
+        )
+        soft = self._bond_dict()
+        assert _estimate_bonded_from_dict(
+            soft, dist_tgts=[["B1", "B2"]], T=T
+        ) == _estimate_bonded_from_dict(
+            soft, dist_tgts=[["B1", "B2"]], T=T, virtual_sites=["B2"]
+        )
+
     def test_angle_cap_applied(self):
         """Very narrow angle distribution → k capped and 'capped' noted in output."""
         bins = np.linspace(115, 125, 500)

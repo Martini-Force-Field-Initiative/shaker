@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from .helper import _validate_bead_types
+from .helper import _bead_masses_dict, _validate_bead_types
 
 
 def write_initial_CGitp(
@@ -33,7 +33,9 @@ def write_initial_CGitp(
         Only `mapping[resname]` is used by this function.
         If a bead does not define a `"type"` entry, the placeholder `"TYPe"`
         is used. If a bead does not define a `"charge"` entry, the value `0`
-        is used.
+        is used. A `"mass"` entry is written as the mass column; without one
+        GROMACS takes the bead type's mass, except for the dummy type U (a
+        virtual site), which is always written with mass 0.
     filename : str or Path, optional
         Output filename of the generated `.itp` topology file.
         The file will be overwritten if it already exists.
@@ -78,6 +80,8 @@ def write_initial_CGitp(
             bead_type = bead_def.get("type", "TYPe")
             bead_charge = bead_def.get("charge", 0)
             bead_mass = bead_def.get("mass")
+            if bead_mass is None and bead_type == "U":
+                bead_mass = _bead_masses_dict["U"]  # dummy virtual site
 
             if bead_mass is None:
                 f.write(

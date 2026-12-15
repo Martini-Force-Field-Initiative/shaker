@@ -43,12 +43,14 @@ __all__ = [
     "render_connely_surface",
     "render_ensemble",
     "render_mapping",
+    "rigid_units",
     "runSim",
     "run_SASA",
     "sasa",
     "sasa_summary",
     "set_options",
     "system_builders",
+    "vsite_frames",
     "vsites",
     "write_initial_CGitp",
 ]
@@ -96,4 +98,6 @@ from .vsites import (
     align_mol_to_single_traj,
     generate_virtual_sites3,
     generate_virtual_sitesN,
+    rigid_units,
+    vsite_frames,
 )

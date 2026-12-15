@@ -18,8 +18,9 @@ Use existing topologies to see how others built a molecule, not as a reason to b
   cause of CG geometry that comes out too compact.
 - Shaker writes `nrexcl = 1`. Explicit `[ exclusions ]` are a last resort: none in the first
   iterations, and later only sparingly, when a bond/constraint can't fix the problem. Justify each one.
-  Exception: the exclusions within a rigid unit (see "Rigid and fused systems") belong to its
-  construction and go in from iteration 1.
+  Exceptions: the exclusions within a rigid unit (see "Rigid and fused systems") and between the
+  fragments of a divide-and-conquer construction belong to those constructions and go in from
+  iteration 1.
 - Bead order in `[ atoms ]` follows the mapping dict. All itp indices refer to it.
 - It is often beneficial to introduce bonded terms gradually and systematically, instead of all at
   once. This is particularly important for angles/dihedrals, to avoid introducing redundant or
@@ -35,8 +36,9 @@ Use existing topologies to see how others built a molecule, not as a reason to b
 - Use constraints for very stiff distances (k above ~25 000 kJ mol⁻¹ nm⁻²), typically aromatic ring
   triangles. Constraint triangles are fine with the default LINCS settings. Avoid very obtuse triangles.
 - Don't over-constrain. A pair becomes a constraint only by the k threshold above, ring or not; all
-  other pairs stay harmonic bonds. Never build a constraint network that fixes the same geometry
-  twice (it becomes rigid or singular).
+  other pairs stay harmonic bonds. The one exception is the frame of a rigid unit (see "Rigid and
+  fused systems"), whose pairs are constraints by construction. Never build a constraint network that
+  fixes the same geometry twice (it becomes rigid or singular).
 - Maximum number of constraints coming out of a bead is 4. The 5th will lead to a crash.
 - Avoid scaling bond lengths to improve SASA. Goal is to match bonded distribution.
 
@@ -63,7 +65,9 @@ Use existing topologies to see how others built a molecule, not as a reason to b
 - **No dihedral without its angles.** A dihedral i-j-k-l may only be added once both i-j-k and j-k-l
   are defined. This applies to proper and improper dihedrals alike. The only exception: an angle may
   be replaced by a bond/constraint between its outer beads (i-k for i-j-k, j-l for j-k-l). Together
-  with the two existing bonds, that 1-3 bond forms a triangle that fixes the angle. Nothing else counts.
+  with the two existing bonds, that 1-3 bond forms a triangle that fixes the angle. Nothing else counts,
+  except the torsion dihedral of a divide-and-conquer construction (see that section), whose angles the
+  construction holds.
 - **Impropers** (type 2, harmonic) keep substituents in the plane of a ring and hold rings planar.
   For |ξ0| ≈ 180°, use Shaker's estimator, which handles the wrap-around.
 - **Proper dihedrals** (type 9/1) only when the AA torsion has clear minima (circular sd below ~40–60°).
@@ -90,28 +94,46 @@ are non-obvious terms: never in iterations 1–2, only from iteration 3 onward.
   trajectory, and judged by the same tests (sd, unimodal, near-linear, flat).
 
 ## Rigid and fused systems
-- Fused rings or larger rigid groups (more than 3 beads in one rigid unit): use constraints on a
-  3–4-bead frame plus **virtual sites** for the rest (`virtual_sitesn` or `virtual_sites3`, via
-  `shaker.generate_virtual_sitesN/3`). Move the mass onto the frame beads (`mass_split="equal"`) and
-  exclude within the rigid unit. A 4-bead "hinge" (two triangles sharing an edge, with an improper) is
-  the standard for fused 6-6 rings. [Alessandri 2022]
+- Fused rings or larger rigid groups (more than 3 beads in one rigid unit): a constrained frame plus
+  **virtual sites** for the rest, instead of a network of constraints that LINCS struggles to satisfy.
+  [Alessandri 2022]
 - A fused unit is two or more 3-bead rings from `bead_neighbours` that share an **edge or a vertex**,
   where every pair distance within the unit is sharp in AA (sd ≲ 0.1 Å, roughly k ≳ 20 000). Rings
   that share beads but aren't rigid (any pair with sd > 0.15 Å) don't count. Build a fused unit in
-  iteration 1 as a constrained frame plus virtual sites, starting with `align_mol_to_single_traj`:
-  - a 4-bead hinge frame (two triangles sharing an edge) with the rest as `virtual_sitesn`
-    (`generate_virtual_sitesN`). Hold the hinge flat with an improper and check the fold in the
-    comparison; or
-  - a constrained 3-bead triangle with all other beads as `virtual_sites3` (`generate_virtual_sites3`).
-    The triangle is rigid by itself, so no hinge improper is needed.
+  iteration 1, starting with `align_mol_to_single_traj`, as a **hinge** [Alessandri 2022]:
+  - 4 frame beads forming two triangles that share a **diagonal** of the four, so the triangles sit
+    side by side rather than overlapping (`vsite_frames` marks these hinges `diagonal` and lists them
+    first). Its five frame pairs (the four sides and that diagonal; the other diagonal stays free) are
+    constraints, written by `generate_virtual_sitesN(..., include_constraints=True)`;
+  - every other unit bead as a `virtual_sitesn` site of the four;
+  - an improper over the four beads to keep the hinge flat (estimated from AA; check the fold in the
+    comparison);
+  - the sites' mass added in equal shares to the frame beads, which keep their own
+    (`mass_split="equal"`), and exclusions between all the beads of the unit (the generator writes
+    them).
 
-  Never constrain all triangles plus cross pairs.
+  The hinge is the default because it isn't fully rigid. Its one soft mode (the fold) acts as a shock
+  absorber, whereas in a fully rigid body a push at one end becomes a large displacement at the other.
+  Use a constrained 3-bead triangle with every other bead as `virtual_sites3`
+  (`generate_virtual_sites3`) only when no hinge is buildable (some bead lies outside or out of the
+  plane of every 4-bead frame), and say so in the report. Never constrain all triangles plus cross
+  pairs.
+- GROMACS can't constrain a virtual site: grompp stops ("virtual sites involved in constraints").
+  A bond from a real bead to a site stays a bond, even with k above the constraint threshold
+  (Shaker's estimator then caps k at the threshold). Bonds, angles and dihedrals through a site
+  are fine.
+- The frame and the sites fix the unit's own geometry. Between unit beads, use only the frame's own
+  terms (its constraints and a hinge's improper): no other bonds, and no angles or dihedrals entirely
+  within the unit (as with angles inside a constraint triangle). Terms between unit beads and beads
+  outside the unit are ordinary terms.
 - **Large rigid cores** (steroid-like, e.g. cholesterol). Only for cores that are rigid in AA: every pair
   distance within the core is sharp (sd ≲ 0.1 Å, none > 0.15 Å). If any pair flexes (puckering,
   hinge motion), this doesn't apply; parameterize those beads with ordinary terms. In a rigid core,
-  everything except the flexible parts (e.g. the alkyl tail) is one rigid unit. Build it as one constrained 3-bead triangle with every other core bead
-  as `virtual_sites3`; the flexible parts stay real beads with ordinary bonds and angles. Pick the
-  triangle so that:
+  everything except the flexible parts (e.g. the alkyl tail) is one rigid unit; the thresholds apply
+  to every pair in it (`shaker.rigid_units(..., beads=[...])` measures a candidate core). Build it like
+  a fused unit: a hinge if one is buildable, otherwise one constrained 3-bead triangle with every other
+  core bead as `virtual_sites3` (say so in the report). The flexible parts stay real beads with
+  ordinary bonds and angles. Pick a triangle so that:
   - most other core beads fall within its borders (projected onto its plane), so their positions are
     interpolated from the frame rather than extrapolated;
   - it is as close to equilateral as possible;
@@ -123,6 +145,44 @@ are non-obvious terms: never in iterations 1–2, only from iteration 3 onward.
 - `generate_virtual_sitesN` places each site as a weighted average of the frame beads, so it only works
   for sites inside the frame. If it fails the reconstruction check for a site, use
   `generate_virtual_sites3` with a 3-bead frame, which can also place sites outside or out of the plane.
+
+## Rigid fragments joined by a rotatable bond ("divide and conquer")
+Two or more rigid planar fragments (each a ring or a fused unit) joined by a single rotatable bond,
+whose relative torsion has to be controlled, as in linked aromatic rings. [Alessandri 2022]
+- It needs a **dummy site** at the centre of each fragment: a bead of type U, a virtual site with no
+  interactions and no mass. The mapping decides. `bead_neighbours` lists the dummies with their frames
+  (the beads each shares atoms with) and, in `dummy_links`, the link between two dummies' frames,
+  which it leaves out of the neighbours. Don't add or remove dummies: the mapping is the user's. If
+  two rigid fragments are joined by a rotatable bond and the mapping has no dummies, build them with
+  ordinary terms and say in the report that this construction would need them.
+- Build each fragment on its own: a 3-bead ring as a triangle (constraints by the threshold, as usual),
+  a fused unit as a hinge (above).
+- Build each dummy as a `virtual_sitesn` site of its frame (`generate_virtual_sitesN` with the dummy's
+  frame, the frame plus the dummy as selection, no exclusions, no mass split). It keeps mass 0.
+- Join the fragments **only through their dummies**, all in iteration 1. With the exclusions below
+  nothing else holds the fragments together, so there is nothing to stage:
+  - a bond between the two dummies (never a constraint: both are virtual sites);
+  - one angle per fragment at its linking bead (that fragment's bead in the `dummy_links` entry): from
+    the fragment bead that makes it closest to linear, through the linking bead, to the other
+    fragment's dummy;
+  - one improper per fragment that keeps the other fragment's dummy in this fragment's plane: p–x–a–Dⱼ,
+    with x–a–Dⱼ the angle above and p another fragment bead (in a 3-bead ring its third bead, otherwise
+    the one making p–x–a closest to 90°), estimated from AA like any improper. The angle alone leaves
+    Dⱼ free to swing out of the plane on a cone around the x–a axis, unless the angle is close to
+    180°; the paper adds the same impropers for rings linked through an sp² carbon [Alessandri 2022].
+    Its angles are p–x–a, held by the fragment, and x–a–Dⱼ, so the rule on dihedrals is met; the
+    estimator puts x–a–Dⱼ on type 10 if it reaches 140°;
+  - a proper dihedral i–Dᵢ–Dⱼ–j for the torsion if the AA torsion has clear minima (as for any proper
+    dihedral), with i and j the beads of the two fragments furthest off the dummy–dummy axis (angle
+    i–Dᵢ–Dⱼ closest to 90°). The rigid fragments, the angles at the linking beads and the impropers
+    hold the angles i–Dᵢ–Dⱼ and Dᵢ–Dⱼ–j, so the dihedral gets no angles of its own (check that both
+    stay below 140°). With the bond, the two angles and the two impropers, the torsion is the only
+    free motion between the fragments, as in AA;
+  - exclusions between every bead of one fragment and every bead of the other. The dihedral alone
+    then sets the torsion, and its AA profile needs no correction for non-bonded interactions between
+    the fragments.
+
+  No other bonds, angles or dihedrals between beads of the two fragments.
 
 ## Multimodal distributions
 A single harmonic term can't reproduce a distribution with several peaks. For a multimodal angle or

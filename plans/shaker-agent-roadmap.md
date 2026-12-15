@@ -10,7 +10,7 @@ M7). Last updated 2026-12-04.
 | # | decision | consequence for this plan |
 |---|---|---|
 | M1 | **SASA:** ideally within 5 % of AA (✓), at most 10 % (⚠). 10 % is acceptable only when no further bonded change improves SASA while following the other rules. If the *mapped* model is already beyond 10 %, tell the user a better mapping is needed. | Mapping gate before bonded work (6b, G1); SASA ⚠ needs a checkable justification (6b, C2). SASA is judged vs AA, not vs the mapped model (supersedes the earlier proposal in 3 and 4b). Skill updated. |
-| M2 | **Virtual sites / rigid units stay in a later phase.** | Phase 7 as before. v1 detects fused rigid units and stops with `needs_review`. Evaluation molecules must have no virtual sites. |
+| M2 | **Virtual sites / rigid units stay in a later phase.** Superseded by M21 (2026-12-08). | Phase 7 as before. v1 detects fused rigid units and stops with `needs_review`. Evaluation molecules must have no virtual sites. |
 | M3 | **Tolerated quality: mean OC of the overlap matrix (all bead pairs) ≥ 0.50.** | New stop criterion C4 (floor, not target). Skill updated. |
 | M4 | **The 3 references (1MNA, GPC, TPP) are tests and comparisons, not targets.** Don't bias rules to fit them. Mismatches with the references on the k > 25 000 rule, or on conventions the skill doesn't state, are fine. | Evaluation scores the skill's own acceptance criteria, not term-by-term similarity (7b). Over-fitting guard with a held-out molecule. |
 | M5 | **When the skill rules and the references disagree, the skill wins.** | The angle cap (250), constraint threshold and type-10 rule stay as written. 4b findings about disagreements become documentation, not policy changes. Stated in `martini_rules.md`. |
@@ -29,6 +29,8 @@ M7). Last updated 2026-12-04.
 | M18 | **Type 10 needs at least 1 % of the AA angle distribution at ≥ 140° (2026-12-07)**, not any population, so a few stray frames or a longer trajectory don't switch the type. | `bonded_estimator(res_bend_fraction=0.01)`; the itp note now gives the fraction. Same types and values on 1MNA/GPC/TPP (every flagged angle has ≥ 1.3 %). rule-classification R16/Q1/Q4, SKILL.md and the Phase 0 `reaches_140` tag updated. A CG-based check (switch when the CG angle approaches 180° with a dihedral through it) is a candidate for the Phase 2 policy, not the estimator. |
 | M19 | **Two near-linear definitions stay (2026-12-08).** The bonded report's `near-linear` hint (mean > 150° or p99 > 170°) and the estimator's type-10 switch (at least 1 % of the AA angle at ≥ 140°, M18) are different tests, on purpose. | Unifying them regressed TPP either way, and a TPP regression is not acceptable: (a) estimator follows the hint → PYR2-PYR3-THA1, THA2-C1-P1 and C1-P1-P2 become type 1 again, the setup that crashed in 4 of 5 runs (section 4b); (b) hint follows the type-10 test → both angles of TPP's R21 pair are near-linear, and R21 (M17) picks the broad PYR2-PYR3-THA1 again. Both changes were tried and reverted; the estimator output is byte-identical to before. **Known incongruity:** 11 AA angles of the test molecules pass the type-10 test without the hint (1MNA CO1-ARO1-ARO2; GPC NC3-C1-P1, C1-P1-ALC1, P1-ALC1-ALC2; TPP PYR1-PYR3-THA1, PYR2-PYR3-THA1, THA2-C1-P1, C1-P1-P2; BasicParam R1-P1-R4, R2-P1-R4, R4-R5-P2), so in a dihedral they get type 10 while the report doesn't call them near-linear; never the other way. Documented in the `describe_distribution` and `bonded_estimator` docstrings, SKILL.md step 5, shaker_reference.md and rule-classification R16/Q1; `test_broader_than_the_report_near_linear_hint` pins it. |
 | M20 | **One iteration history, all iterations kept (2026-12-08).** The scores of every iteration live only in its `iter_*` folder: `metrics.json` (written by `record_iteration`) and `run.json` (stability, written by `runSim`), both read by `iteration_history`, for the skill-mode agent, notebook users and the phase-2 harness alike. The agent never prunes: `runSim` keeps its default `keep_last=-1` and no `iter_*` folder is deleted. | Pruning deletes `metrics.json` with its folder, and C2's justification test (M1), the plateau (C5), fix effectiveness (R17) and the final report all read past iterations. A separate harness store could disagree with the notebook's table. `state.json` keeps decisions, objections and the journal pointer, not metrics. Cost: disk, one trajectory per iteration (at most 10 + replicates). |
+| M22 | **Naphthalene (NAPH) and 2,2′-bithiophene (2T) are the reference cases for the paper's two constructions, the hinge and divide and conquer (2026-12-08, user request).** The agent must choose these strategies for them and for similar molecules. | Rules, SKILL.md, `vsite_frames`, the generators and `bead_neighbours` follow the paper's constructions (`rule-changes.md` RC1, RC2). NAPH and 2T join the virtual-site test set as comparison points (M4). Status: 7a4. Open: O9, O10. |
+| M21 | **Rigid units are built, not deferred (2026-12-08, user request; supersedes M2).** The agent workflow builds a fused rigid unit in iteration 1 as a frame plus virtual sites, with the S12 support functions. | SKILL.md (step 3, the iteration-1 exception, the angle survey, the comparison), `martini_rules.md` ("Rigid and fused systems": GROMACS can't constrain a site; the unit's own geometry gets only frame terms), `shaker_reference.md`, the agent notebook. G2 builds instead of stopping (6b). Rule classes X01–X06, R03 (`rule-classification.md`). Evaluation sets gain virtual-site molecules: LTRP as test molecule (7b); a hold-out molecule is proposed (O6). Open: O5, O7, O8. |
 
 ## 1. Summary of recommendations
 
@@ -130,6 +132,7 @@ printing/plotting functions call the new structured functions.
 | S9 | Global `set_options`, matplotlib figures created even when `show=False`. | Agent runs with Agg backend, closes figures, sets options in a context manager and restores them afterwards. | P1. **Done 2026-12-08:** `set_options(...)` also works as a context manager: `with shaker.set_options(show=False, ...):` applies the settings inside the block and restores the earlier ones on leaving it, even after an error (nested blocks restore their own start). Called plainly it behaves as before: the settings last for the session (only a `with` block restores), and the returned object shows nothing when the call ends a Jupyter cell (`_ipython_display_`; terminal IPython prints an empty `Out[n]:`). No separate function (a `shaker.options` function would shadow the `options` submodule). Figure audit: every matplotlib figure goes through `_finish_figure` (SASA, bonded, overlap, dihedral fits; `render_2dMapping` is RDKit SVG, `render_*` are nglview), and validation runs before figures are created; `_finish_figure` now closes the figure even if saving fails. One TPP analysis round with `show=False` (bonded, SASA, overlap, estimator with dihedral fits) leaves no figure open and restores the options. Figures are still built with `show=False` (S8 decision, ~0.1 s). The Agg backend is the agent process's setting (Phase 3), not Shaker's. |
 | S10 | Mixed units (Å in measurements, nm in itp) and ✓⚠✗ glyphs. | Model-facing JSON: unit suffix in every field name (`mean_A`, `r0_nm`), statuses as words (`good/warn/bad`). Keep glyphs for humans. | P1 |
 | S11 | MDAnalysis Universe reloaded per call; MDAnalysis bond guessing on first residue. | Cache universes per project; record the guessed bond list in the project for reproducibility. | P2 |
+| S12 | Rigid units only described in the rules. The vsite generators take a hand-picked frame, check only the average structure, write no hinge terms and modify the caller's mapping in place. A bond to a vsite can come out of the estimator as a constraint, which grompp rejects. | Detection, frame scoring, mapping copy, estimator awareness of vsites. | M21. **Done 2026-12-08:** `rigid_units(u, resname, survey, beads=None)` (fused 3-bead rings sharing a bead; status `rigid`/`borderline`/`flexible` from raw pair-distance sds, ≤ 0.10 / ≤ 0.15 Å; attached beads; `inside_terms`; `beads=` measures any group). `vsite_frames(u, resname, beads, average, survey=None)` scores every hinge (4 beads, shared edge, 5 frame pairs + improper, `virtual_sitesn`) and triangle (`virtual_sites3`): worst-site reconstruction error over the trajectory (p95/max), frame-pair sds, shape, inside count, fold, attachment beads; same maths as the generators (refactored into `_vsites3_factors` / `_vsitesn_solver`; generator output byte-identical on 858 cases). Generators return a mapping copy (`mapping` untouched). `bonded_estimator(virtual_sites=)`: a bond to a site stays a bond, k capped at the constraint threshold with a comment (O7). grompp 2023.5 checked: a constraint on a vsite is fatal; two `[ constraints ]` sections are fine. |
 
 **Is `plot_bonded_distributions(verbose=True)` enough?** From the code and the
 AA data (the run-based evidence previously here used deleted `CG_WAT`
@@ -169,7 +172,8 @@ S1–S6 are small, self-contained refactors with existing tests to extend
 trajectories (5001 frames). The BasicParam molecule is no longer a reference;
 its earlier results are withdrawn. **115 of 187 topologies use virtual sites**;
 those stay out of scope until Phase 7 (M2), which leaves 72 candidates for
-evaluation and hold-out. Eight folders lack an AA or map file under the
+evaluation and hold-out. (M21, 2026-12-08: virtual sites are now in scope;
+LTRP is the first virtual-site test molecule, 7b.) Eight folders lack an AA or map file under the
 expected names (mostly amino acids).
 
 Per M4/M5, the findings below where the references and the skill rules
@@ -342,7 +346,7 @@ them (P5). "Missing data" makes a criterion `unknown`, never `pass`.
 | gate | when | check | on failure |
 |---|---|---|---|
 | G1 mapping SASA | after mapping + `run_SASA` | mapped-CG SASA vs AA: ≤ 5 % ok, ≤ 10 % ok with a report note, > 10 % fail (M1) | outcome `needs_mapping`; message to the user that a better mapping should be provided. Continue only with an explicit user override flag, recorded in the report. |
-| G2 scope | after the survey (S1) | fused rigid unit detected (rings sharing an edge/vertex with all pair sd ≲ 0.1 Å) | outcome `needs_review: rigid unit` (M2) |
+| G2 rigid unit | after the survey (S1) | `rigid_units` finds a unit that counts (`rigid`, or `borderline`: largest pair sd 0.10–0.15 Å) | build it in iteration 1 (M21): frame chosen from `vsite_frames`, sites from the generators. `needs_review: rigid unit` only if no frame is buildable. A borderline unit is a report caveat (O5) |
 | G3 inputs | start | AA trajectory whole (no PBC jumps in mapped bead distances), mapping atoms all present | `needs_review` with the reason |
 
 **Per-iteration criteria** (evaluated on the production profile only, P15):
@@ -382,12 +386,12 @@ the mapped SASA in the caveats.
 |---|---|---|
 | **0. Eval harness & interaction choice** (≈1 wk) | Freeze 1MNA/GPC/TPP fixtures (survey, AA/CG measurements, one CG comparison) as JSON. Write 8–12 decision scenarios with acceptance sets derived from the skill rules (D1–D4, incl. traps: shared-atom spurious pairs, near-linear angle + dihedral, multimodal term, capped angle, mapped SASA > 10 % (G1), SASA ⚠ with/without a valid justification (C2)). Runner: model × prompt × interaction mode (tool calls vs json_schema) × N=10 seeds → accuracy, validity, retries, latency. Run gpt-oss:120b + 2–3 alternatives (section 9). | Chosen interaction mode and baseline model with measured accuracy per decision point. |
 | **1. Shaker structured APIs** | S1–S6 (then S7–S9), no behaviour change for notebooks; tests. | `uv run pytest` green; notebooks reproduce tutorial output. |
-| **2. Topology model + policy engine** | Dataclasses, itp renderer, invariants, calculators, gates G1–G3 and criteria C1–C5 (6b) with explicit "missing data → unknown". Pure Python, no LLM/GROMACS. | High unit-test coverage, incl. one test per gate/criterion and per outcome label; renders a known itp equivalently. |
+| **2. Topology model + policy engine** | Dataclasses, itp renderer, invariants, calculators, gates G1–G3 and criteria C1–C5 (6b) with explicit "missing data → unknown". Virtual sites, masses and exclusions in the topology model; X04/X05 as invariants (M21). Pure Python, no LLM/GROMACS. | High unit-test coverage, incl. one test per gate/criterion and per outcome label; renders a known itp equivalently. |
 | **3. Orchestrator + RulesDecider** | Project dir, state, journal, resume-from-verified-state, run_dir-isolated `runSim`, itp re-rendered and hashed each iteration (4b), smoke vs production profiles, final replicates. | 1MNA, GPC and TPP end-to-end with RulesDecider, scored per 7b. |
 | **4. LLMDecider** | New LiteLLM client and decision loop (M7, lessons in 3); retries on Ollama 5xx; semantic validation; budgets; consent; `num_ctx` + truncation detection; journal of prompts/outputs. | Test set end-to-end with gpt-oss:120b; outcome ≥ RulesDecider per 7b; no fabricated metrics. |
 | **5. Scientific evaluation** | Held-out molecules (7b), replicate runs to measure metric noise (P11), human baselines where available. | Documented outcome table vs RulesDecider and, as context, vs reference itps. |
 | **6. CLI, report, docs, packaging** | `shaker-agent run/status/resume/report`; markdown report; docs on privacy, hardware, models. | Wheel installs with and without `[agent]`; CI with Replay/Fake deciders. |
-| **7. Extensions** | Rigid units/virtual sites (M2: deferred; 115/187 references need them), multimodal handling, free-agent mode for strong cloud models, MCP server, optional MLflow tracing, notebook report. | Per feature. |
+| **7. Extensions** | Multimodal handling (rigid units/virtual sites moved forward by M21), free-agent mode for strong cloud models, MCP server, optional MLflow tracing, notebook report. | Per feature. |
 
 ## 7a. Phase 0 status (2026-12-04)
 
@@ -430,18 +434,114 @@ Early observations from smoke runs (n = 1 per cell, not rates):
   full run.
 - No reference molecule without virtual sites has unmapped-atom links, so that D1 trap isn't tested.
 
+## 7a2. Phase 1 status (2026-12-08)
+
+S1–S9 done (section 4 table); `uv run pytest` green (266 tests). S10 and S11 are not part of the exit
+criterion and remain open.
+
+**Notebook check (exit criterion), 2026-12-08, commit e1263b3.** The tutorial notebook
+`tutorials/1_BasicParameterization/Parameterize_with_Shaker_Tutorial.ipynb` was executed in full
+(`jupyter nbconvert --execute`) on a copy in an empty folder (`../AA_references` linked to the repo's),
+so no earlier `CG_WAT`, SASA or `cg_mapped` data was used. `runSim` used the shipped MDPs: minimisation
+converged (2551 steps, Fmax 8.2), relaxation 10 ns, production 200 ns, no LINCS warnings; ~16 min in all
+on the H200. No cell raised an error or wrote non-progress stderr. Text outputs compared cell by cell
+with the saved ones:
+- **Identical:** imports, mapping and its report, 2D render, nglview widgets, estimator cell, folder
+  setup, target lists.
+- **Changed by design:** the estimator's type-10 comment wording (M18; same parameters, 145.71°, k 69.0);
+  the bonded report's hints (S3: peak positions such as `multimodal (55, 71)`, new legend text, and the
+  new detector drops `multimodal` from R2-P1-R4-R6 and adds it to R3-R2-P1-R6, both AA-side); the overlap
+  report's worst pairs with their delta and the new footnote (S8).
+- **Changed by the new run and the fresh folder:** CG statistics, overlap values and simulated SASA
+  (−8.4 % vs −8.5 %) from the new trajectory; the saved output's stale `CG_Simulated` SASA entry,
+  Prev. CG comparison and iterations 0–3 are absent; run timings and the minimisation differ (the saved
+  run stopped at 5001 steps with Fmax 71.6).
+
+Exit criterion met for this tutorial. Tutorials 2 (complex mapping) and 3 (virtual sites) were not
+re-run. The tutorial's saved outputs were left as they are (user decision): they predate S3, S8 and M18.
+Executed copy and diff: `/local/pcardona/shaker_agent_work/phase1/nbcheck/` (`executed.ipynb`,
+`compare.txt`), outside the repo.
+
+## 7a3. Rigid units status (2026-12-08, M21)
+
+S12 done (section 4); `uv run pytest` green (301 tests). **LTRP iteration 1**, built by script with the
+agent workflow's calls (the notebook's cells give the same itp), shipped MDPs, 200 ns, fresh `CG_WAT`.
+Bead types and charges are the only inputs taken from the reference (as user mapping inputs, M4):
+- G1: mapped SASA 103.6 % ✓.
+- `rigid_units`: SC1–SC5 (rings SC1-SC2-SC3 and SC3-SC4-SC5 share SC3), `borderline` (largest pair
+  sd 0.140 Å, SC1-SC5); BB0 attached to SC1, flexible (0.53 Å).
+- `vsite_frames`: 6 buildable hinges, all on SC1 SC2 SC4 SC5 with SC3 as the site (worst error
+  p95 0.18 Å, max 0.33 Å); the best triangle gives 0.53 / 0.88 Å with neither site inside it.
+  Chosen: hinge SC1 [SC2 SC4] SC5, the only one whose frame pairs leave out SC1-SC5, with the
+  attachment bead SC1 on the frame. AA fold −0.3 ± 6.0° (both wings on the same side of SC2-SC4).
+- itp: SC3 as `virtual_sitesn` (weights 0.19 / 0.32 / 0.30 / 0.19), exclusions within the unit,
+  mass 45 on each frame bead. Estimator: BB0-BB1 and 4 hinge pairs as constraints, BB0-SC1 and the
+  hinge pair SC1-SC4 as bonds (k 24 706 and 22 792, just under 25 000), improper −0.35°, k 225.
+- Run: every stage ✓, no LINCS warnings (production 14 216 ns/day, 20 min).
+- **Unit reproduced:** all 10 unit pairs ✓ (OC 0.85–1.00), fold ✓ (OC 0.96, CG −0.4 ± 6.2°).
+  SC3-SC5 is also marked `mean-off`: its AA distribution fits in one 0.2 Å bin (histogram sd
+  0.004 Å), so a 0.004 Å shift trips the test (O8).
+- Rest of the molecule, as expected for bonds only: BB1-BB0-SC1 is 68.5 ± 2.9° in AA and
+  130.6 ± 18.1° in CG, so BB1-SC1 sits 1.81 Å too far apart (OC 0.00). The iteration-2 angle spans
+  it. SASA 108.0 % ⚠, mean overlap 0.73, bonded 13 ✓ / 13 ⚠ / 20 ✗.
+
+Not done: iterations 2+, replicates, the hold-out molecule (O6). Data:
+`/local/pcardona/shaker_agent_work/vsites/` (`ltrp/build/`, `chol/`, `grompp_test2/`), outside the repo.
+
+Second check of the functions on tutorial 3's cholesterol data (78 copies, no box): ROH R1 R2 R3 R4
+form one `rigid` unit (0.084 Å); R5, R6 and C1 are attached, `borderline`. The tutorial's 8-bead
+core (all but C2) measures `flexible` (R5-R6 sd 0.190 Å), so under the current rules only the
+5-bead unit would be built. The tutorial's frame C1 R2 R1 ranks 2nd of 56 triangles for the
+8-bead set; no hinge is buildable there (some site always falls outside 4 beads).
+
+## 7a4. Hinge and divide-and-conquer status (2026-12-08, M22)
+
+Rule changes RC1 (hinge) and RC2 (divide and conquer) in `rule-changes.md`, with their justification,
+test-set check and before/after tables; `uv run pytest` green (314 tests). AA references: our own
+OPLS-AA (LigParGen) runs of NAPH and 2T, TIP3P, 200 ns, 2501 frames (MDPs and scripts in
+`/local/pcardona/shaker_agent_work/strategies/aa/`); mappings from the paper's cgbuilder index files.
+Iteration 1 built by script with the SKILL recipe's default choices, shipped MDPs, 200 ns:
+- **NAPH:** first `vsite_frames` line = diagonal hinge with the central bead as site, the paper's
+  construction. Every pair and the fold ✓, SASA 102.4 %, mean overlap 0.96.
+- **2T:** dummies, bond, linking angles, torsion and exclusions as in the paper. The first test had a
+  free mode (the other dummy swung out of each ring's plane: overlap 0.54); the per-fragment impropers
+  of the paper's Construction 3 fixed it (RC2). Full data: torsion and impropers ✓, SASA 100.5 %,
+  overlap 0.78; the linking angles stay too wide because their k is capped (250 vs ~1 450).
+- **LTRP rebuilt with RC1:** fold ✓ but SC1-SC5 (its floppiest pair, a side of the frame) is now
+  constrained (✗) and overlap 0.71 vs 0.73: the 7b-2 check fails; decision pending (`rule-changes.md`).
+- **Coverage (geometry only, single LigParGen structures) of the paper's 21 virtual-site molecules:**
+  15 get the paper's construction (14 bicyclic hinges incl. NAPH, and 2T), XNAPH probably (its
+  structure is too non-planar for the strict cutoff; a relaxed one gives the paper's hinge). Not
+  covered: TECE and CAFF (rings of more than 3 beads, O9), ANTH (sites outside every hinge, O10),
+  NDMBI/TDMBI (bespoke constructions).
+
+Data: `/local/pcardona/shaker_agent_work/strategies/` (`NAPH/`, `2T/`, `geomcheck/coverage.json`),
+`vsites/ltrp/build_v2/`, outside the repo.
+
+**AA references extended to 500 ns (2026-12-09)**, to match the project's other references (500 ns,
+200 ps per frame). The runs wrote a frame every 80 ps, so 200 ps can't be kept exactly; post-processed
+every 160 ps (3126 frames; `DT=160 postprocess.sh`, folders `aa500/`, builds `iter1_500/`). Same
+constructions and results as with 200 ns (`rule-changes.md`). New AA references: write every 200 ps
+(or 40 ps) from the start.
+
 ## 7b. Evaluation protocol and over-fitting guard
 
-**Sets** (all without virtual sites, M2):
+**Sets** (without virtual sites until M21; virtual-site molecules added 2026-12-08):
 - *Test set:* 1MNA (rigid aromatic + amide, constraints), GPC (flexible
   charged chain), TPP (ring + charged chain, impropers and propers). Used
-  during development, in Phase 0 fixtures and in Phases 3–4.
+  during development, in Phase 0 fixtures and in Phases 3–4. Virtual sites
+  (M21): **LTRP** (7 beads; two 3-bead rings sharing a vertex form one
+  5-bead unit, `borderline`; a flexible charged backbone of 2 beads).
+  Constructions (M22): **NAPH** (5 beads, the paper's hinge) and **2T**
+  (8 beads with 2 dummies, divide and conquer); their AA data are our own
+  OPLS-AA (LigParGen) runs, and the paper's itps are comparison points.
 - *Hold-out set (fixed 2026-12-04, M8):* **SPER** (5 beads, long linear
   flexible charged chain), **CIT** (5 beads, branched, Y-shaped), **GSH**
   (6 beads, branched tripeptide, many dihedrals in its reference). Chosen from
   bead/term counts and chemistry only; their AA data, mapped distributions and
   reference parameters have not been inspected and must not be until Phase 5
   or a rule-change check (below). Nobody tunes rules or prompts on them.
+  A virtual-site hold-out molecule is still to be fixed (O6).
 - *Few-shot source:* a third, separate set for prompt examples (5.4).
 
 **Score = the skill's own criteria, not similarity to the reference itp (M4):**
@@ -484,7 +584,7 @@ on noise.
 
 **Shaker / execution**
 - P9 *cwd and global state*: `runSim` deletes files by glob in cwd; `plot_sasa_dir` and `prepare_setup_water` are cwd-relative; `set_options` is global. → S5/S9, one project per process. S5 done: `runSim`/`prepare_setup_water` take `run_dir` and never use the cwd when it is given; `run_SASA`/`plot_sasa_dir` already take `dir_out`/`root`.
-- P10 *Resource contention* (measured 2026-11-25, GROMACS 2023.5, H200, 639 particles): one run on the GPU 20.8k ns/day with `runSim`'s default `-nt 8`, 26.3k with `-nt 1`; CPU-only 22-24k with 1-6 threads, except 19.8k at 2 and 14.9k at 8 (single short benchmarks, noisy). Six concurrent runs: 1.28k each on the shared GPU (also with Ollama unloaded), 16-19k each on CPU with `-nt 4` and separate cores. 65 % of the default run is GPU launch overhead. → never share the GPU between small runs; run replicates on separate CPU cores; make `-nt`/pinning a harness profile. Ollama's effect on a running simulation was not measured.
+- P10 *Resource contention* (measured 2026-11-25, GROMACS 2023.5, H200, 639 particles): one run on the GPU 20.8k ns/day with `runSim`'s default `-nt 8`, 26.3k with `-nt 1`; CPU-only 22-24k with 1-6 threads, except 19.8k at 2 and 14.9k at 8 (single short benchmarks, noisy). Six concurrent runs: 1.28k each on the shared GPU (also with Ollama unloaded), 16-19k each on CPU with `-nt 4` and separate cores. 65 % of the default run is GPU launch overhead. → never share the GPU between small runs; run replicates on separate CPU cores; make `-nt`/pinning a harness profile. Ollama's effect on a running simulation was not measured. `runSim`'s default `-pin on -nt 8` has no `-pinoffset`, so every run pins to the same 8 cores: seen 2026-12-08, a CG run on cores 0–7 next to an AA run pinned at offset 0, both slowed. Parallel replicates need distinct offsets (`minOPT`/`relOPT`/`prodOPT`).
 
 **Science**
 - P11 *Metric noise vs thresholds*: block sd of mean OC at 200 ns is 0.0015-0.005 (s.e. of a whole run ~0.001-0.002), so the 0.01 plateau test is usable. Single terms: block sd mostly 0.005-0.02, up to 0.03 for broad torsions. At 10 ns it is not usable. → per-term uncertainties in `compare_bonded`; flag marks within 1 s.e. of a threshold.
@@ -525,13 +625,19 @@ must come from prompts and policy code regardless of model.
 
 ## 10. Open questions for the maintainers
 
-Answered: M1–M5 (2026-12-03), M6–M11 (2026-12-04), M12 (2026-12-05), M13–M18 (2026-12-07; O2 → M15, O3 → M17, O4 → M16), M19–M20 (2026-12-08).
+Answered: M1–M5 (2026-12-03), M6–M11 (2026-12-04), M12 (2026-12-05), M13–M18 (2026-12-07; O2 → M15, O3 → M17, O4 → M16), M19–M22 (2026-12-08).
 
-Open (raised by Phase 0, 2026-12-07):
+Open (O1 raised by Phase 0, 2026-12-07; O5–O8 by M21, O9–O10 by M22, 2026-12-08):
 
 | # | question | where it came from |
 |---|---|---|
 | O1 | **R24 for multimodal torsions.** Judge a torsion by the sd of each peak instead of the overall circular sd, so that a two-peak torsion is not tagged `flat`? Plan: first give Shaker a better peak detector (S3), then base the tag on it. The `sharp` / `borderline` / `flat` tags would change the same way. S3 is done (2026-12-08); the R24 tag change in the harness is still to do. | `evals/phase0/results/2026-12-07_r24_flat_check.md`: 5 of 8 `flat` tags are two-peak torsions; TPP D06 (minima at about ±120°) confirmed from the histogram. |
+| O5 | **Rigid-unit thresholds.** (a) The rule excludes a unit only if some pair has sd > 0.15 Å; read literally, a `borderline` unit (largest pair sd 0.10–0.15 Å) counts and is built, with a report caveat. Confirm? (b) There is no limit on a frame's reconstruction error: `vsite_frames` ranks the frames and the agent chooses by the rules' criteria, so G2 practically never stops (a triangle is buildable unless collinear). Should a limit exist, and what? No value is proposed: none comes from the rules or the literature at hand. | M21; LTRP's unit is borderline (SC1-SC5 sd 0.140 Å). |
+| O6 | **Virtual-site hold-out molecule** (M8 method: bead/term counts and chemistry only; no AA data or reference parameters inspected). Proposed: **FMN** (13 beads; its reference builds an 8-bead isoalloxazine core with 3 virtual sites, plus a 5-bead flexible ribityl phosphate). It is a large rigid core, unlike LTRP's 5-bead hinge unit, with different chemistry; RBF, DFMN and DRBF (same counts) would then stay out of development too. Alternative: **5MG** (6-6 bicyclic hinge with one site, 8 flexible beads). | M21, 7b. |
+| O7 | **Bond to a virtual site with k above the constraint threshold.** GROMACS can't constrain a site, so the estimator keeps such a bond and caps k at the threshold (25 000), with a comment. Alternatives: no cap (stiffer, risks instability at 20 fs), or refuse and ask for a frame with that bead on the frame (the large-rigid-core rule already prefers the attachment bead on the frame). Divide and conquer meets it too: the dummy–dummy bond joins two sites, and 2T's estimate (k 37 422) is capped. | S12; 2T (7a4). |
+| O8 | **`mean-off` on distributions narrower than a bin.** A pair whose AA distribution fits in one 0.2 Å bin has a histogram sd near 0, so any shift marks it `mean-off` (LTRP SC3-SC5: sd 0.004 Å, Δ 0.004 Å, OC 0.97 ✓). Rigid-unit pairs are this sharp, and C3 counts `mean-off`. Floor the sd of the mean-off test at the bin resolution (bin width / √12: 0.06 Å, 0.6°)? It changes the test for every molecule, so it needs the 7b check. | 7a3, LTRP iteration 1. |
+| O9 | **Fused units mapped with rings of more than 3 beads.** `rigid_units` joins only 3-bead rings, so a fused system whose mapping gives 4- or 5-bead rings is missed or cut: TECE's outer rings are 4-bead rings (only its 5 inner beads form a unit), CAFF has a 5-bead and a 3-bead ring (no unit), NDMBI/TDMBI's imidazoline is a 4-bead ring. The paper builds all of them as hinges. Join bead rings of any size that share a bead and judge them by the same sd thresholds (a flexible group still fails)? No test-set molecule changes (single rings only); needs the 7b check. | M22 coverage check (7a4). |
+| O10 | **Hinge with sites outside its four beads.** `generate_virtual_sitesN` builds a site only inside the frame, so a unit with beads beyond every four (ANTH's end beads, CAFF's oxygens) gets no buildable hinge, and the rules fall back to the rigid triangle the paper discourages. The paper builds such sites with `virtual_sites2`/`virtual_sites3` on the hinge. Let a hinge build an outside site with `virtual_sites3` from the frame triangle that reconstructs it best, with `vsite_frames` scoring it? Adds code to `vsites.py` (generator and scorer, with tests). | M22 coverage check (7a4). |
 
 ## Sources
 
