@@ -287,3 +287,19 @@ model hasn't been measured yet (7b, step 2). 2T's torsion has one peak (sd 11°)
 
 **Hold-out.** Not run, and its torsions weren't looked at. The change can affect which dihedrals are allowed
 there, so it belongs in the hold-out run before Phase 5 (7b, step 3).
+
+## RC7. Borderline rigid units and the reconstruction error (2026-12-16, M27)
+
+**What changed** (`martini_rules.md` "Rigid and fused systems", `SKILL.md` iteration 1 and final report; X01 and
+X02 in `rule-classification.md`). No Shaker code changed.
+
+| | before | after |
+|---|---|---|
+| largest pair sd 0.10–0.15 Å | not covered by `martini_rules.md` (sharp is ≲ 0.1 Å, excluded is > 0.15 Å); `SKILL.md` counted it | counts, with a report note, in both files |
+| a frame that misplaces its sites | no limit stated, nothing reported | no limit, stated; the worst site's error (p95 / max) goes in the report |
+
+**Why** (user decision). (a) closes a gap between two thresholds. LTRP's unit falls in it (0.140 Å), and all its
+unit pairs came out ✓ in iteration 1. (b) neither the rules nor the literature at hand gives a limit, so the error
+is shown to the user instead.
+
+**Test set / hold-out.** No model changes: the agent already built borderline units and never refused a frame.

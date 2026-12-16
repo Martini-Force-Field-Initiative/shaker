@@ -128,7 +128,8 @@ one `runSim` and its analysis.
         hinge fold and whether its shared edge is a diagonal, or how many sites fall inside a
         triangle. The list puts buildable hinges first, those sharing a diagonal first among them,
         then sorts by error and side sd: the first line is the rules' choice unless a criterion
-        there rules it out. `f = frames[k]`.
+        there rules it out. `f = frames[k]`. There is no limit on the error: note the chosen frame's
+        `worst_p95` and `worst_max` for the report.
      3. Generate with the unit as `selection`:
         `vs_lines, itp_mapping = shaker.generate_virtual_sitesN(avg, f["frame"], selection="name " +
         " ".join(unit), include_constraints=True, mass_split="equal", mapping=mapping,
@@ -302,4 +303,5 @@ Finish with:
   overlap, bonded counts) and remaining caveats;
 - scratch cells deleted and the final itp at `CG_WAT/initial_CG.itp`;
 - a short report to the user: the final terms and why, the iteration history, what's left, and anything
-  they need to check (leftover cells).
+  they need to check (leftover cells). For a rigid unit, include its frame, the worst site's
+  reconstruction error (p95 / max, Å) and whether the unit is borderline.

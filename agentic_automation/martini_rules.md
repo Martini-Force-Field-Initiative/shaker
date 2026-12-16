@@ -98,9 +98,10 @@ are non-obvious terms: never in iterations 1–2, only from iteration 3 onward.
   **virtual sites** for the rest, instead of a network of constraints that LINCS struggles to satisfy.
   [Alessandri 2022]
 - A fused unit is two or more 3-bead rings from `bead_neighbours` that share an **edge or a vertex**,
-  where every pair distance within the unit is sharp in AA (sd ≲ 0.1 Å, roughly k ≳ 20 000). Rings
-  that share beads but aren't rigid (any pair with sd > 0.15 Å) don't count. Build a fused unit in
-  iteration 1, starting with `align_mol_to_single_traj`, as a **hinge** [Alessandri 2022]:
+  where every pair distance within the unit is sharp in AA (sd ≲ 0.1 Å, roughly k ≳ 20 000). A
+  borderline unit, whose largest pair sd is between 0.10 and 0.15 Å, still counts; say so in the
+  report. Rings that share beads but aren't rigid (any pair with sd > 0.15 Å) don't count. Build a
+  fused unit in iteration 1, starting with `align_mol_to_single_traj`, as a **hinge** [Alessandri 2022]:
   - 4 frame beads forming two triangles that share a **diagonal** of the four, so the triangles sit
     side by side rather than overlapping (`vsite_frames` marks these hinges `diagonal` and lists them
     first). Its five frame pairs (the four sides and that diagonal; the other diagonal stays free) are
@@ -142,6 +143,8 @@ are non-obvious terms: never in iterations 1–2, only from iteration 3 onward.
 
   If it doesn't cost the criteria above, include the bead the flexible part attaches to, so it hangs
   off a frame bead.
+- There is no limit on how far a frame may misplace its sites (the reconstruction error): use the best
+  frame by the criteria above, and give its worst site's error over the AA in the report.
 - `generate_virtual_sitesN` places each site as a weighted average of the frame beads, so it only works
   for sites inside the frame. If it fails the reconstruction check for a site, use
   `generate_virtual_sites3` with a 3-bead frame, which can also place sites outside or out of the plane.
