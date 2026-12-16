@@ -68,7 +68,7 @@ uv run --no-sync --project /local/pcardona/shaker python run_eval.py \
 - **`near-linear` is not the type-10 test (roadmap M19, 2026-12-08).** The hint is mean > 150° or p99 > 170°;
   type 10 (and `reaches_140`) is at least 1 % at ≥ 140°. Unifying them regressed TPP either way, so both stay.
 - **Later snapshots come from the reference term list**, not from a staged agent run, so they contain
-  terms the policy would not have allowed. Proper dihedrals on flat torsions (TPP D06/D07) are dropped
+  terms the policy would not have allowed. Proper dihedrals on flat torsions (TPP D07; until 2026-12-16 also D06) are dropped
   from the snapshot (see below); the other reference terms stay.
 - **Objections are generated, not hand-written.** For every same-DOF pair of the D2 iteration-2 set with
   both angles in the `later` topology, code builds two D3 `objection` scenarios, one with a `redundant`
@@ -94,14 +94,14 @@ uv run --no-sync --project /local/pcardona/shaker python run_eval.py \
 - **Multimodality comes from Shaker's current peak detector**, which is known to be unreliable (roadmap 4).
 - **The D3 "later" snapshot leaves out proper dihedrals on `flat` torsions (2026-12-07).** Its term list comes from the
   reference itp, but the pipeline never starts from an existing topology (roadmap M14) and R24 blocks such terms, so
-  `State` drops them. This affects only TPP D06/D07 (the GPC terms on flat torsions are impropers). The CG run behind the
-  comparison still had D06/D07, so the CG stats and overlaps are from a slightly different topology than the digest
-  shows. A consistent snapshot would need a new 200 ns TPP run without them.
+  `State` drops them. This affects only TPP D07 (the GPC terms on flat torsions are impropers; D06 was dropped too until
+  R24 was judged per peak, 2026-12-16). The CG run behind the comparison still had D07, so the CG stats and overlaps are from a slightly different topology than the digest
+  shows. A consistent snapshot would need a new 200 ns TPP run without it.
 - **New D3 action `set_type1` (2026-12-08, rule R40).** It sets a type-10 angle back to type 1 when no dihedral runs
   through it, counting the same answer's removals and additions; otherwise it is rejected. Prompts (`D3.md`,
   `D3_raw.md`) and the action enum changed, so D3 runs recorded before this date used the old action set. In D3-TPP,
-  A08 (THA2-C1-P1) and A09 (C1-P1-P2) now list it: they are type 10 only because of D06/D07, which the snapshot
-  leaves out. It is never required for acceptance.
+  A09 (C1-P1-P2) lists it: it is type 10 only because of D07, which the snapshot leaves out (A08, THA2-C1-P1,
+  listed it too until D06 came back, 2026-12-16). It is never required for acceptance.
 
 ## To do
 
@@ -133,5 +133,6 @@ uv run --no-sync --project /local/pcardona/shaker python run_eval.py \
     - **All torsions checked (`results/2026-12-07_r24_flat_check.md`):** 5 of the 8 `flat` tags are wrong, all of them two-peak torsions (1MNA D02, TPP D02, D03, D04, D06). TPP D01 is tagged `borderline` but has two sharp peaks.
     - Plan: give Shaker a better peak detector (S3, roadmap 4), then base R24 on the sd of each peak instead of the overall circular sd (roadmap 10, O1).
     - **`check_flat.py` is temporary.** It lives at `/local/pcardona/shaker_agent_work/flat_check/`, outside the repo, and is replaced by Shaker's peak detector once that exists.
-    - **S3 done (2026-12-08).** `shaker.describe_distribution` now gives each term's peaks (position, weight, sd), and the bonded report's hints are its flags, so `check_flat.py` is superseded (it no longer runs). The next step is the R24 change in `extras.extra_tags`: tag by the sd of each peak.
+    - **S3 done (2026-12-08).** `shaker.describe_distribution` now gives each term's peaks (position, weight, sd), and the bonded report's hints are its flags, so `check_flat.py` is superseded (it no longer runs).
+    - **R24 changed (2026-12-16, roadmap M26).** `extras.torsion_tag` uses the widest peak's sd instead of the whole torsion's. Only the dihedrals' `tags` (and new `peaks`) were updated in the fixtures; the rest stays frozen. `raw` digests list the peaks and `D3_raw.md` states the rule per peak. Tags that changed: 1MNA D02, TPP D02, D03, D06 (`flat` → `sharp`), TPP D04 (`flat` → `borderline`), TPP D01 (`borderline` → `sharp`). `stiff_enough` (S08) uses the widest peak too, so the five now `sharp` gain it. D06 is back in the D3-TPP snapshot, and only D07 is dropped. D3 runs recorded before this date used the old tags. The models haven't been re-run.
     - **The fixtures are frozen with the old hints.** A rebuild (`build_fixtures.py`) would change 11 of them: GPC D01, D02 and TPP D07 go from `multimodal` to `flat`; 1MNA D01 and 7 angles gain `multimodal` (1MNA A02, A03; GPC A03; TPP A03, A05, A06, A09). Scenarios that test `"multimodal" in hints` would need re-checking.

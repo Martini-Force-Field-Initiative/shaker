@@ -525,6 +525,16 @@
      "hints": [],
      "tags": [
       "borderline"
+     ],
+     "peaks": [
+      [
+       -25,
+       43
+      ],
+      [
+       179,
+       19
+      ]
      ]
     }
    },
@@ -547,7 +557,18 @@
       "multimodal"
      ],
      "tags": [
-      "flat"
+      "sharp",
+      "stiff_enough"
+     ],
+     "peaks": [
+      [
+       -3,
+       37
+      ],
+      [
+       177,
+       19
+      ]
      ]
     }
    },
@@ -572,6 +593,12 @@
      "tags": [
       "sharp",
       "stiff_enough"
+     ],
+     "peaks": [
+      [
+       -179,
+       16
+      ]
      ]
     }
    },
@@ -594,6 +621,12 @@
      "tags": [
       "sharp",
       "stiff_enough"
+     ],
+     "peaks": [
+      [
+       179,
+       28
+      ]
      ]
     }
    }

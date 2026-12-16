@@ -51,8 +51,8 @@ class State:
                 cid = self.by_beads[tuple(t["beads"])]
                 # The "later" term list comes from the reference itp. The pipeline never starts from an
                 # existing topology (roadmap M14) and R24 blocks a proper on a flat torsion, so the agent
-                # can't reach a state with one: leave such terms out (TPP D06/D07). The CG run behind the
-                # comparison still had them (README, known gaps).
+                # can't reach a state with one: leave such terms out (TPP D07). The CG run behind the
+                # comparison still had it (README, known gaps).
                 if (
                     t["kind"] == "dihedral"
                     and t["funct"] in (1, 9)
@@ -713,11 +713,14 @@ def d3(mol, variant="tagged", iteration=3, objection_on=None):
             if (cg["status"] == "bad" or cg["mean_off"])
             else ""
         )
+        hints = list(c["aa"]["hints"])
+        if not tagged and c["kind"] == "dihedral":  # R24 is judged per peak
+            hints += [f"peak {at}° (sd {sd}°)" for at, sd in c["aa"]["peaks"]]
         line = (
             f"| {i} | {c['kind']} | {'-'.join(c['beads'])} | {'yes' if i in st.top else 'no'} | "
             f"{fmt_pm(c['aa']['mean'], c['aa']['sd'], 1)} | {fmt_pm(cg['mean'], cg['sd'], 1)} | "
             f"{cg['oc']:.2f} {cg['status']} | {'yes' if cg['mean_off'] else 'no'} | "
-            f"{', '.join(c['aa']['hints']) or '-'} |"
+            f"{', '.join(hints) or '-'} |"
         )
         if tagged:
             tags = list(c["aa"].get("tags", []))

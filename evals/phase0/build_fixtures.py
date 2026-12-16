@@ -67,8 +67,11 @@ def describe(meas, cat, i):
     rec = {"mean": round(mean, 2), "sd": round(sd, 2)}
     rec.update({k: round(v, 2) for k, v in extras.support(bins, hist).items()})
     # Shaker: multimodal / flat / planar / near-linear
-    rec["hints"] = describe_distribution(bins, hist, cat[:-1])["flags"]
-    rec["tags"] = extras.extra_tags(cat, sd)
+    shape = describe_distribution(bins, hist, cat[:-1])
+    rec["hints"] = shape["flags"]
+    rec["tags"] = extras.extra_tags(cat, sd, shape)
+    if cat == "dihedrals":
+        rec["peaks"] = [[round(p["position"]), round(p["sd"])] for p in shape["peaks"]]
     if cat == "angles":
         rec["reaches_140"] = extras.reaches_140(bins, hist)
     return rec

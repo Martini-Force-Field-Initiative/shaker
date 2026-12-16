@@ -15,7 +15,7 @@ TYPE10_ANGLE = 140.0  # R16, Q1/Q4
 TYPE10_FRACTION = 0.01  # R16, Q4 (M18)
 OBVIOUS_SD = 15.0  # S07
 STIFF_ANGLE_SD, STIFF_DIHEDRAL_SD = 25.0, 40.0  # S08, Q12
-SHARP_DIHEDRAL_SD, FLAT_DIHEDRAL_SD = 40.0, 60.0  # R24, Q9
+SHARP_DIHEDRAL_SD, FLAT_DIHEDRAL_SD = 40.0, 60.0  # R24, Q9 (per peak, M26)
 CLOSE_PAIR_A = 5.5  # S04, Q11
 REPRODUCED_OC = 0.80  # S06
 
@@ -41,20 +41,31 @@ def reaches_140(bins, hist):
     return bool(h[x >= TYPE10_ANGLE].sum() / h.sum() >= TYPE10_FRACTION)
 
 
-def extra_tags(cat, sd):
+def widest_peak(shape):
+    """Circular sd of a torsion's widest peak (infinite without peaks)."""
+    return max((p["sd"] for p in shape["peaks"]), default=np.inf)
+
+
+def torsion_tag(shape):
+    """
+    R24: `flat` if the torsion has no clear peak (Shaker's flag), else by its widest peak. The sd of
+    the whole torsion can't tell two sharp peaks far apart from a flat torsion (roadmap M26).
+    `shape` is a `describe_distribution` result.
+    """
+    widest = widest_peak(shape)
+    if "flat" in shape["flags"] or widest > FLAT_DIHEDRAL_SD:
+        return "flat"
+    return "sharp" if widest < SHARP_DIHEDRAL_SD else "borderline"
+
+
+def extra_tags(cat, sd, shape):
     """Tags from the review that Shaker's report hints (describe_distribution flags) don't produce."""
     tags = []
     if cat == "angles" and sd <= STIFF_ANGLE_SD:
         tags.append("stiff_enough")
     if cat == "dihedrals":
-        tags.append(
-            "sharp"
-            if sd < SHARP_DIHEDRAL_SD
-            else "flat"
-            if sd > FLAT_DIHEDRAL_SD
-            else "borderline"
-        )
-        if sd <= STIFF_DIHEDRAL_SD:
+        tags.append(torsion_tag(shape))
+        if "flat" not in tags and widest_peak(shape) <= STIFF_DIHEDRAL_SD:  # S08
             tags.append("stiff_enough")
     return tags
 

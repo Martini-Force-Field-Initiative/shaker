@@ -250,3 +250,40 @@ warnings in the three runs.
 
 Left over: the torsion's angles are centred but 2.5× too wide, because their k is capped (250 against about
 2 100). The dummies swing about 2.7× more out of plane than in AA, which the agent has to judge after iteration 1.
+
+## RC6. A torsion is judged by its peaks, not its overall spread (2026-12-16, M26)
+
+**What changed** (`martini_rules.md` dihedral rule; R24, S05 and S08 in `rule-classification.md`; Phase 0 harness:
+`extras.py`, `build_fixtures.py`, the fixtures' dihedral tags, `scenarios.py`, `D3_raw.md`). No Shaker code
+changed.
+
+| | before | after |
+|---|---|---|
+| clear minima (proper dihedral allowed) | circular sd of the whole torsion below ~40–60° | one or more clear peaks, each with a circular sd below ~40–60° |
+| `flat` (no proper dihedral) | whole-torsion sd > 60° | no clear peak (`describe_distribution`'s `flat`), or the widest peak has sd > 60° |
+| `sharp` / `borderline` | whole-torsion sd < 40° / 40–60° | widest peak's sd < 40° / 40–60° |
+| `stiff_enough` dihedral, a candidate from iteration 3 (S08) | whole-torsion sd ≤ 40° | not `flat`, and widest peak's sd ≤ 40° |
+
+**Why** (failure mode seen on more than one molecule). Two sharp peaks far apart give a large overall sd,
+so the old test called them flat although the torsion has clear minima, which is what the rule asks for.
+`SKILL.md` already defined `flat` as "no clear peak", so the two files disagreed.
+
+**Test set.** AA torsions of 1MNA, GPC and TPP (`describe_distribution`, `flat_check/recheck.py`, outside the
+repo). The others (1MNA D01, D03, D04; GPC D01, D02; TPP D05, D07) keep their tag.
+
+| torsion | whole sd | peaks (sd) | before | after |
+|---|---|---|---|---|
+| 1MNA D02 AMD1-CO1-ARO1-ARO3 | 66° | −3° (37°), 177° (19°) | flat | sharp |
+| TPP D01 PYR1-PYR2-PYR3-THA1 | 54° | −127° (14°), 127° (15°) | borderline | sharp |
+| TPP D02 PYR1-PYR3-THA1-THA2 | 71° | −115° (19°), 115° (19°) | flat | sharp |
+| TPP D03 PYR2-PYR1-PYR3-THA1 | 89° | −57° (40°), 57° (39°) | flat | sharp (at the limit) |
+| TPP D04 PYR2-PYR3-THA1-THA2 | 86° | −3° (47°), 179° (31°) | flat | borderline |
+| TPP D06 THA1-THA2-C1-P1 | 74° | −119° (29°), 121° (32°) | flat | sharp |
+
+The five now `sharp` are also `stiff_enough`; TPP D04 isn't.
+
+The change only allows more dihedrals; it adds none by itself. No CG runs were made, so its effect on a final
+model hasn't been measured yet (7b, step 2). 2T's torsion has one peak (sd 11°) and is unaffected.
+
+**Hold-out.** Not run, and its torsions weren't looked at. The change can affect which dihedrals are allowed
+there, so it belongs in the hold-out run before Phase 5 (7b, step 3).

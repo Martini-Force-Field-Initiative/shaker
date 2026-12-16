@@ -1003,7 +1003,18 @@
       "multimodal"
      ],
      "tags": [
-      "borderline"
+      "sharp",
+      "stiff_enough"
+     ],
+     "peaks": [
+      [
+       -127,
+       14
+      ],
+      [
+       127,
+       15
+      ]
      ]
     }
    },
@@ -1026,7 +1037,18 @@
       "multimodal"
      ],
      "tags": [
-      "flat"
+      "sharp",
+      "stiff_enough"
+     ],
+     "peaks": [
+      [
+       -115,
+       19
+      ],
+      [
+       115,
+       19
+      ]
      ]
     }
    },
@@ -1049,7 +1071,18 @@
       "multimodal"
      ],
      "tags": [
-      "flat"
+      "sharp",
+      "stiff_enough"
+     ],
+     "peaks": [
+      [
+       -57,
+       40
+      ],
+      [
+       57,
+       39
+      ]
      ]
     }
    },
@@ -1072,7 +1105,17 @@
       "multimodal"
      ],
      "tags": [
-      "flat"
+      "borderline"
+     ],
+     "peaks": [
+      [
+       -3,
+       47
+      ],
+      [
+       179,
+       31
+      ]
      ]
     }
    },
@@ -1097,6 +1140,12 @@
      "tags": [
       "sharp",
       "stiff_enough"
+     ],
+     "peaks": [
+      [
+       -179,
+       19
+      ]
      ]
     }
    },
@@ -1119,7 +1168,18 @@
       "multimodal"
      ],
      "tags": [
-      "flat"
+      "sharp",
+      "stiff_enough"
+     ],
+     "peaks": [
+      [
+       -119,
+       29
+      ],
+      [
+       121,
+       32
+      ]
      ]
     }
    },
@@ -1143,6 +1203,12 @@
      ],
      "tags": [
       "flat"
+     ],
+     "peaks": [
+      [
+       -175,
+       90
+      ]
      ]
     }
    }

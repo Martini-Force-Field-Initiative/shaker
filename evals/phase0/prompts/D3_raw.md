@@ -14,7 +14,8 @@ Rules (apply them to the data yourself):
   is off. Multimodal terms need no fix; don't chase their overlap.
 - Never add an angle whose three bead pairs are all constraints (a bond on any side doesn't count).
 - No dihedral without both its angles (or a 1-3 bond replacing one). Proper dihedrals only when the AA
-  torsion sd is below 40° (60° is the hard limit, and 40–60° only from iteration 4). An angle that
+  torsion has clear peaks: the sd of its widest peak (listed in the hints) is below 40° (60° is the hard
+  limit, and 40–60° only from iteration 4). Don't judge by the sd of the whole torsion. An angle that
   reaches 140° in AA and lies inside a dihedral must be type 10. A type-10 angle that no dihedral runs
   through any more (counting this round's removals and additions) goes back to type 1 with set_type1.
 - shift_ref only on a term whose CG mean is off; scale_k needs a term with a single k (not a constraint
