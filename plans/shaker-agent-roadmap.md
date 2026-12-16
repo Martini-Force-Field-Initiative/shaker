@@ -31,6 +31,9 @@ M7). Last updated 2026-12-04.
 | M20 | **One iteration history, all iterations kept (2026-12-08).** The scores of every iteration live only in its `iter_*` folder: `metrics.json` (written by `record_iteration`) and `run.json` (stability, written by `runSim`), both read by `iteration_history`, for the skill-mode agent, notebook users and the phase-2 harness alike. The agent never prunes: `runSim` keeps its default `keep_last=-1` and no `iter_*` folder is deleted. | Pruning deletes `metrics.json` with its folder, and C2's justification test (M1), the plateau (C5), fix effectiveness (R17) and the final report all read past iterations. A separate harness store could disagree with the notebook's table. `state.json` keeps decisions, objections and the journal pointer, not metrics. Cost: disk, one trajectory per iteration (at most 10 + replicates). |
 | M22 | **Naphthalene (NAPH) and 2,2′-bithiophene (2T) are the reference cases for the paper's two constructions, the hinge and divide and conquer (2026-12-08, user request).** The agent must choose these strategies for them and for similar molecules. | Rules, SKILL.md, `vsite_frames`, the generators and `bead_neighbours` follow the paper's constructions (`rule-changes.md` RC1, RC2). NAPH and 2T join the virtual-site test set as comparison points (M4). Status: 7a4. Open: O9, O10, O11, O12. |
 | M21 | **Rigid units are built, not deferred (2026-12-08, user request; supersedes M2).** The agent workflow builds a fused rigid unit in iteration 1 as a frame plus virtual sites, with the S12 support functions. | SKILL.md (step 3, the iteration-1 exception, the angle survey, the comparison), `martini_rules.md` ("Rigid and fused systems": GROMACS can't constrain a site; the unit's own geometry gets only frame terms), `shaker_reference.md`, the agent notebook. G2 builds instead of stopping (6b). Rule classes X01–X06, R03 (`rule-classification.md`). Evaluation sets gain virtual-site molecules: LTRP as test molecule (7b); a hold-out molecule is proposed (O6). Open: O5, O7, O8. |
+| M23 | **Hinges follow the paper's workflow (2026-12-15, user decision).** Every rigid unit is built as the paper builds it: a hinge whose two triangles share a diagonal, with the four sides and that diagonal constrained, even when a side-sharing hinge would leave a softer pair free. | `vsite_frames` order stays as RC1 (buildable, hinge, diagonal, then error and frame-pair sds). LTRP's regression under RC1 (SC1-SC5 constrained, ✗; overlap 0.71 vs 0.73) is accepted; the paper's own LTRP makes the same choice. The alternative (frame-pair sds first, the diagonal only breaking ties) is not taken. |
+| M24 | **Divide and conquer is described strictly as the paper's Construction 2; the agent decides about impropers (2026-12-15, user decision).** Iteration 1 has the terms of the paper's 2T: dummies, dummy–dummy bond, linking angles, torsion dihedral, exclusions. | The impropers p–x–a–Dⱼ (from Construction 3) are no longer built by default. After iteration 1 the agent decides from the AA/CG comparison whether to add them, from iteration 2, and reports why (`rule-changes.md` RC4). In Phase 2 this is a model decision, not an invariant. |
+| M25 | **"No dihedral without its angles" has no exception (2026-12-16, user decision; changes part of M24).** In divide and conquer the torsion dihedral goes in with its own two angles, in iteration 1. This is our addition to the paper's Construction 2. | The exception is removed from the rules, so the check is the same invariant for every dihedral (R22). No extra link term is named as a candidate: after iteration 1 the agent compares the link and follows the general rules (`rule-changes.md` RC5). The iteration order is unchanged. |
 
 ## 1. Summary of recommendations
 
@@ -507,8 +510,13 @@ Iteration 1 built by script with the SKILL recipe's default choices, shipped MDP
   free mode (the other dummy swung out of each ring's plane: overlap 0.54); the per-fragment impropers
   of the paper's Construction 3 fixed it (RC2). Full data: torsion and impropers ✓, SASA 100.5 %,
   overlap 0.78; the linking angles stay too wide because their k is capped (250 vs ~1 450).
+  Those builds have the RC2 terms. Without the impropers (RC4; 500 ns AA, 2026-12-16): overlap 0.54, the
+  dummies swing out of plane and the torsion's angles reach 147°. **Current rule (RC5, the torsion with
+  its own angles):** torsion ✓, its angles below 98°, SASA 100.9 %, overlap 0.80, bonded 19/15/7. The
+  dummies still swing more out of plane than in AA (29° against 11°).
 - **LTRP rebuilt with RC1:** fold ✓ but SC1-SC5 (its floppiest pair, a side of the frame) is now
-  constrained (✗) and overlap 0.71 vs 0.73: the 7b-2 check fails; decision pending (`rule-changes.md`).
+  constrained (✗) and overlap 0.71 vs 0.73: the 7b-2 check fails, accepted by M23 (the paper's
+  workflow is kept; `rule-changes.md`).
 - **Coverage (geometry only, single LigParGen structures) of the paper's 21 virtual-site molecules:**
   15 get the paper's construction (14 bicyclic hinges incl. NAPH, and 2T), XNAPH probably (its
   structure is too non-planar for the strict cutoff; a relaxed one gives the paper's hinge). Not
@@ -627,7 +635,7 @@ must come from prompts and policy code regardless of model.
 
 ## 10. Open questions for the maintainers
 
-Answered: M1–M5 (2026-12-03), M6–M11 (2026-12-04), M12 (2026-12-05), M13–M18 (2026-12-07; O2 → M15, O3 → M17, O4 → M16), M19–M22 (2026-12-08).
+Answered: M1–M5 (2026-12-03), M6–M11 (2026-12-04), M12 (2026-12-05), M13–M18 (2026-12-07; O2 → M15, O3 → M17, O4 → M16), M19–M22 (2026-12-08), M23–M24 (2026-12-15), M25 (2026-12-16).
 
 Open (O1 raised by Phase 0, 2026-12-07; O5–O8 by M21, O9–O10 by M22, 2026-12-08; O11–O12 by M22, 2026-12-15):
 

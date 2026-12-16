@@ -154,12 +154,10 @@ one `runSim` and its analysis.
         the frame beads keep theirs. Collect the lines of all dummies into `vs_lines`.
      2. For each `dummy_links` entry (dummies `Da, Db`, linking beads `a, b`), the estimator targets
         are: the bond `Da-Db`; an angle `x-a-Db` and an angle `y-b-Da`, with `x` and `y` the frame
-        beads that make them closest to linear (measure the candidates); the impropers `p-x-a-Db` and
-        `q-y-b-Da`, which keep each dummy in the other frame's plane, with `p` the third bead of `a`'s
-        frame (in a larger frame, the bead making `p-x-a` closest to 90°) and `q` likewise; and, if
-        the AA torsion has clear minima, the dihedral `i-Da-Db-j`, with `i` and `j` the frame beads
-        whose angles `i-Da-Db` and `Da-Db-j` are closest to 90°. No other term between the two
-        frames, and no angles for the dihedral itself. Pass `virtual_sites=list(survey["dummies"])`.
+        beads that make them closest to linear (measure the candidates); and, if the AA torsion has
+        clear minima, the dihedral `i-Da-Db-j` together with its two angles `i-Da-Db` and `Da-Db-j`,
+        with `i` and `j` the frame beads that make those angles closest to 90°. No other term between
+        the two frames in this iteration. Pass `virtual_sites=list(survey["dummies"])`.
      3. Exclusions between every bead of one frame and every bead of the other go into `vs_lines` as
         an `[ exclusions ]` section (one line per bead of one frame, listing the other frame's beads
         by itp index).
@@ -188,9 +186,7 @@ one `runSim` and its analysis.
    plane of two rigid parts. Measure such candidates with `measure_bonded_terms` before choosing.
 5. **No dihedral without its angles** (proper or improper). Before adding i-j-k-l, i-j-k and j-k-l
    must each be present as an angle term, **or** be replaced by a bond/constraint between the angle's
-   outer beads (i-k or j-l), which closes a triangle. No other substitute counts, except in a
-   divide-and-conquer construction, whose torsion dihedral has none (the construction holds its
-   angles; `martini_rules.md`). A dihedral needing
+   outer beads (i-k or j-l), which closes a triangle. No other substitute counts. A dihedral needing
    a near-linear angle gets type 10 on that angle, or a different quadruplet. The estimator sets type
    10 on any angle in a listed dihedral with at least 1 % of its AA distribution at ≥ 140°. That test
    is broader than the `near-linear` flag, so an angle can get type 10 without being flagged.
@@ -238,8 +234,10 @@ get values for new terms (list just those in its targets), and paste them into
   on, include all candidate angles and dihedrals so the next stage can be chosen from their CG
   distributions. For a rigid unit, also include its pairs and a hinge's improper (the fold). They
   are fixed, so a ✗ or `mean-off` there points at the frame or at the unit itself, not at a missing
-  term. For a divide-and-conquer construction, include its terms, the torsion dihedral's two angles
-  (they must stay below 140°) and a few pairs between the two fragments.
+  term. For a divide-and-conquer construction, include its terms, a few pairs between the two fragments
+  and each dummy's position relative to the other frame's plane: the dihedrals `p-x-a-Db` and
+  `q-y-b-Da`, with `p` and `q` another bead of that frame. The survey doesn't list these, because they
+  run through a dummy. Decide from this whether the link needs another term (`martini_rules.md`).
 - Run `plot_bonded_distributions(AA_bonded, CG_bonded, prev_bonded, labels=["AA", "CG", "Prev. CG"])`
   and read its report: per term mean ± sd, Δ, OC, W, a ✓/⚠/✗ mark, `mean-off`, hints (with the AA
   peak positions for `multimodal`), and for Prev. CG which terms got better or worse.

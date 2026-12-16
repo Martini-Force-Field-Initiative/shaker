@@ -51,10 +51,13 @@ LTRP (`vsites/ltrp/build` vs `build_v2`, outside the repo):
 is `borderline`), is a *side* of the four frame beads. Every diagonal hinge constrains all four sides,
 so the new frame holds SC1-SC5 at a CG sd of 0.02 Å; only the old side-sharing hinge left it free.
 For comparison only (M4): the paper's own LTRP itp makes the same choice as the new rule (SC1-SC4
-free, SC1-SC5 constrained). Decision needed: keep the paper's diagonal hinge for every unit, or rank
-first by the sharpness of the constrained pairs (the old order) and use the diagonal only to break
-ties. The ties would need a tolerance (frame-pair sds within ~0.01 Å counted as equal): in NAPH the
-largest sds differ by 0.002 Å, and without it the old side-sharing pick returns.
+free, SC1-SC5 constrained).
+
+**Decision (M23, 2026-12-15): keep the paper's workflow.** Every unit gets the paper's diagonal hinge,
+and the LTRP regression is accepted. Not taken: ranking first by the sharpness of the constrained
+pairs and using the diagonal only to break ties (within ~0.01 Å). That would have left SC1-SC5 free
+in LTRP (largest constrained sd 0.084 Å instead of 0.140 Å) and kept NAPH's diagonal hinge (its
+largest sds differ by 0.002 Å). Figure: `/local/pcardona/shaker_agent_work/vsites/figures/hinge_options.png`.
 
 NAPH (new for this construction; `strategies/NAPH`, outside the repo; AA: our OPLS-AA/LigParGen run,
 200 ns, 2501 frames; mapping from the paper's index file). After = full data (the first 5.1 ns gave the
@@ -82,6 +85,9 @@ SASA 100.4 %, 19/10/12; torsion and impropers ✓, linking angles still capped).
 never leaves anti (zero crossings in 500 ns).
 
 ## RC2. Rigid fragments joined by a rotatable bond: divide and conquer (2026-12-08, M22)
+
+*Changed by RC4 (2026-12-15) and RC5 (2026-12-16): no impropers, and the torsion gets its own two angles.
+The text below describes the rule as it was.*
 
 **What changed.** New `martini_rules.md` section and `SKILL.md` iteration-1 exception;
 `bead_neighbours` returns `dummies` (beads of type U with the beads they share atoms with) and
@@ -168,3 +174,79 @@ nothing that was built before changes.
 
 A dummy at the centre of a fused unit of more than 4 beads passes this guard, but `generate_virtual_sitesN`
 refuses a frame of more than 4 beads, so iteration 1 stops with an error instead (O12).
+
+## RC4. Divide and conquer as in the paper; impropers are the agent's decision (2026-12-15, M24)
+
+*Changed by RC5 (2026-12-16): the torsion gets its own two angles, and the impropers are no longer named
+as a candidate. The text below describes the rule as it was.*
+
+**What changed** (`martini_rules.md` divide-and-conquer section, `SKILL.md` iterations 1 and 2 and the
+comparison step, `agentic_notebook.ipynb` estimator cell). Replaces part of RC2. No Shaker code changed.
+
+| | before (RC2) | after |
+|---|---|---|
+| iteration 1, between the fragments | dummy–dummy bond, two linking angles, two impropers, torsion dihedral, exclusions | the same without the impropers: the terms of the paper's 2T |
+| impropers p–x–a–Dⱼ | always | a candidate; the agent decides from iteration 1's AA/CG comparison and reports why |
+| earliest iteration for them | 1 | 2, before other dihedrals: their angles are already in |
+| comparison targets | the construction's terms, the torsion's angles, cross-fragment pairs | also the out-of-plane dihedrals p–x–a–Dⱼ, which the survey doesn't list |
+
+**Why** (Martini literature, user decision). Construction 2 in Alessandri et al. 2022 has no impropers,
+in its text or in the 2T topology; RC2 took them from Construction 3. Terms are otherwise added only where
+the CG run shows they are needed, and whether an improper is needed is already a model judgment (R23).
+The linking angles stay in iteration 1: the paper's text doesn't mention them, but its 2T topology has them.
+Values still come from AA (M4).
+
+**Test set / hold-out.** Only 2T has dummies; every other molecule is unaffected.
+
+**Before/after.** 2T, iteration 1 from the 500 ns AA data (same mapped trajectory), 200 ns CG, shipped MDPs
+(`strategies/2T/iter1_500` and `iter1_500_strict`, outside the repo). The only differences are the two
+impropers and, with them, type 10 instead of type 1 on the linking angles. Run 2026-12-16.
+
+| | AA | before: with impropers | after: Construction 2 only |
+|---|---|---|---|
+| run | | all stages ✓, no LINCS warnings | all stages ✓, no LINCS warnings |
+| torsion S1-U4-U8-S5 | 179.9 ± 11.1° | 179.9 ± 19.3° ✓ (OC 0.95) | 180.0 ± 19.9° ✓ (OC 0.95) |
+| out-of-plane S1-R2-R3-U8 / S5-R7-R6-U4 | 0 ± 11° | 0 ± 11° ✓ (OC 0.96) | flat, sd 102° ✗ |
+| torsion's angles | 76.8 ± 2.0° | 73 ± 6°, max 91° ✗ | 106 ± 22°, max 147°, 0.9 % of frames ≥ 140° ✗ |
+| linking angles | 139.2 ± 2.4° | 137.2 ± 6.0° ✗ | 138.6 ± 5.9° ✗ |
+| cross-fragment pairs ✓/⚠/✗ | | 1/4/4 | 0/0/9 |
+| SASA, mean overlap, bonded ✓/⚠/✗ | | 100.4 % ✓, 0.78, 19/10/12 | 102.3 % ✓, 0.54, 16/2/23 |
+
+Same picture as the 5.6 ns test in RC2.
+
+## RC5. Divide and conquer: the torsion gets its own angles (2026-12-16, M25)
+
+**What changed** (`martini_rules.md` dihedral rule and divide-and-conquer section, `SKILL.md` iteration 1,
+step 5 and the comparison step, `agentic_notebook.ipynb`). Replaces part of RC4. No Shaker code changed.
+
+| | before (RC4) | after |
+|---|---|---|
+| torsion's angles i–Dᵢ–Dⱼ and Dᵢ–Dⱼ–j | no terms, an exception to "no dihedral without its angles" | go in with the torsion in iteration 1; the exception is removed, so the rule holds for every dihedral |
+| after iteration 1 | impropers named as the candidate, from iteration 2 | no candidate named; the agent compares the link, including each dummy's out-of-plane position, and follows the general rules and stages |
+
+**Why** (consistency, numerical stability; user decision). The paper's 2T defines neither angle and has no
+1-3 bond replacing them, so this is our addition to Construction 2. The linking angle alone leaves the other
+dummy on a circle around the linking bead, so the torsion's angle opens and closes as it swings. In 2T it
+reached 147°. A geometric estimate (`strategies/geomcheck/torsion_angles.py`, outside the repo; it gives
+103 ± 21° for 2T, the run 106 ± 22°) puts some other 3-bead rings above 160° for 10–20 % of the time,
+where the dihedral becomes singular. Benzene-like rings stay below 140°. No unstable case was simulated. The
+new angle isn't redundant with the linking angle: their cones have different axes, and together they close
+most of the circle.
+
+**Test set / hold-out.** Only 2T has dummies; every other molecule is unaffected.
+
+**Before/after.** 2T, iteration 1 from the 500 ns AA data (same mapped trajectory), 200 ns CG, shipped MDPs
+(`strategies/2T/iter1_500_strict`, `iter1_500_angles`, `iter1_500`, outside the repo). All stages ✓ and no LINCS
+warnings in the three runs.
+
+| | AA | RC4: no angles, no impropers | **RC5: torsion's angles** | RC2: impropers, no angles |
+|---|---|---|---|---|
+| torsion S1-U4-U8-S5 | 179.9 ± 11.1° | ± 19.9° ✓ | ± 18.4° ✓ (OC 0.94) | ± 19.3° ✓ |
+| torsion's angles | 76.8 ± 2.0° | 106 ± 22°, max 147° ✗ | 77.8 ± 5.0°, max 98° ✗ (OC 0.58) | 73 ± 6°, max 91° ✗ `mean-off` |
+| linking angles | 139.2 ± 2.4° | 138.6 ± 5.9° ✗ | 137.9 ± 5.1° ⚠ | 137.2 ± 6.0° ✗ |
+| dummies out of plane | 0 ± 10.7° | flat ✗ | 0 ± 29° ✗ (OC 0.46) | 0 ± 10.8° ✓ |
+| cross-fragment pairs ✓/⚠/✗ | | 0/0/9 | 3/5/1 | 1/4/4 |
+| SASA, mean overlap, bonded ✓/⚠/✗ | | 102.3 %, 0.54, 16/2/23 | 100.9 %, 0.80, 19/15/7 | 100.4 %, 0.78, 19/10/12 |
+
+Left over: the torsion's angles are centred but 2.5× too wide, because their k is capped (250 against about
+2 100). The dummies swing about 2.7× more out of plane than in AA, which the agent has to judge after iteration 1.
