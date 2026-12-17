@@ -3,8 +3,8 @@
 Reviewed 2026-12-04: review questions answered (see end); rows reviewed by the maintainer (only change: R06 I → J). The policy engine is built from this version. Source rules: `agentic_automation/martini_rules.md` and `agentic_automation/SKILL.md`.
 The **src** column says where each rule comes from: `rules` = `martini_rules.md`,
 `skill N` = `SKILL.md` workflow step N, `skill` = `SKILL.md` outside the steps.
-Row IDs: R = from `martini_rules.md` sections, S = SKILL.md-specific, X = rigid units. Roadmap context: `shaker-agent-roadmap.md`
-sections 5.2, 6 and 6b. Decisions M1–M11 and M21 apply (skill wins over reference
+Row IDs: R = from `martini_rules.md` sections, S = SKILL.md-specific, X = rigid units and virtual-site constructions. Roadmap context: `shaker-agent-roadmap.md`
+sections 5.2, 6 and 6b. Decisions M1–M31 apply (skill wins over reference
 topologies; rigid units are built with virtual sites from iteration 1, M21, which supersedes M2).
 
 ## How to review
@@ -30,9 +30,9 @@ review answers at the end.
 |---|---|---|---|---|---|
 | R01 | `nrexcl = 1` | rules | I | renderer always writes 1; no action can change it | |
 | R02 | Explicit `[ exclusions ]` are a last resort: none in iterations 1–2, later only when a bond/constraint/angle can't fix the pair; justify each | rules, skill 5 | I + J | I: no exclusion before iteration 3; an exclusion for pair i-k needs journal evidence that an angle spanning it **and** a 1-3 bond/constraint were tried and the pair stayed ✗ or `mean-off`. J: the reason text | No count cap; evidence per exclusion only (Q13) |
-| R03 | Exclusions within a rigid unit go in from iteration 1 | rules | C + I | C: the generator writes the unit's exclusions; I: the iteration-1 stage gate admits them with the unit (X02) | M21 |
+| R03 | Exclusions within a rigid unit, and between the fragments of a divide-and-conquer link, go in from iteration 1 | rules | C + I | C: the generator writes the unit's exclusions; code writes those between fragments (every bead of one with every bead of the other). I: the iteration-1 stage gate admits both with their construction (X02, X03, X08); R02 doesn't apply to them | M21, M22 |
 | R04 | Bead order and itp indices follow the mapping dict | rules | C | topology model indexes from the mapping; renderer writes it | |
-| R05 | Terms in stages: iteration 1 bonds/constraints only; iteration 2 obvious angles; iteration 3+ other angles and dihedrals, only where the CG run shows need | rules, skill 3 | I | stage gate on the action set per iteration: iteration 1 = bonds/constraints; 2 = angles tagged `obvious`; 3+ = all kinds | Exception for rigid units: X02 (built in iteration 1) |
+| R05 | Terms in stages: iteration 1 bonds/constraints only; iteration 2 obvious angles; iteration 3+ other angles and dihedrals, only where the CG run shows need | rules, skill 3 | I | stage gate on the action set per iteration: iteration 1 = bonds/constraints; 2 = angles tagged `obvious`; 3+ = all kinds | Exceptions, built in full in iteration 1: rigid units (X02, X03) and divide-and-conquer links (X08) |
 | R06 | One logical change (group) per iteration where possible | rules, skill 3, skill 5 | J | the D3 prompt asks for one *logical group* per iteration (terms acting on the same bead or on beads within one bond of each other, or one kind of fix applied together, e.g. type 10 on several angles of one chain) and for a reason when the model proposes more. Code doesn't reject; the journal records how many groups each iteration changed | Q5; changed I → J in review |
 
 ## Bonds and constraints
@@ -40,7 +40,7 @@ review answers at the end.
 | id | rule (short) | src | class | how in code | notes |
 |---|---|---|---|---|---|
 | R07 | r0 and k by Boltzmann inversion from the mapped AA distribution (k = kT/σ²) | rules | C | `bonded_estimator` term records (S4) | r0 can be ~0.03 Å off for sharp distributions; the comparison catches it |
-| R08 | Constraint when k > 25 000 kJ mol⁻¹ nm⁻² | rules, skill 3 | C | estimator converts; model can't override | M4/M5: disagreement with references is accepted |
+| R08 | Constraint when k > 25 000 kJ mol⁻¹ nm⁻² | rules, skill 3 | C | estimator converts; model can't override | M4/M5: disagreement with references is accepted. Exceptions: a unit's frame pairs are constraints whatever their k (X02, X03); a bond to a virtual site never is (X04) |
 | R09 | Don't over-constrain; prefer harmonic bonds for non-ring connections unless extremely sharp | rules | C | covered by R08: "extremely sharp" means k > 25 000; no separate test | Q2; rule text reworded |
 | R10 | Never a constraint network that fixes the same geometry twice | rules | I | rigidity count: in any subset of n ≥ 3 beads, constraints ≤ 3n − 6; rejects e.g. all triangles plus cross pairs | accepted |
 | R11 | At most 4 constraints per bead | rules, skill 3 | I | count per bead | |
@@ -119,16 +119,19 @@ review answers at the end.
 | S13 | Itp written once from the footer, then edited by hand | skill 3, skill 5 | N | agent re-renders the itp from the topology model every iteration (roadmap 4b) | |
 | S14 | Operating rules 1–6 (Jupyter MCP, output size, SVG/PNG, long cells, cell order, scratch cells) | skill | N | | |
 
-## Rigid and fused systems (built in iteration 1, M21)
+## Rigid units and virtual-site constructions (built in iteration 1, M21, M22)
 
 | id | rule (short) | src | class | how in code | notes |
 |---|---|---|---|---|---|
 | X01 | Fused unit = 3-bead rings sharing an edge or vertex with every pair sd ≲ 0.1 Å (none > 0.15 Å) | rules | T → G2 | `rigid_units` tags each unit `rigid` (≤ 0.10 Å), `borderline` (≤ 0.15 Å) or `flexible` from raw pair-distance sds; G2 builds rigid and borderline units (6b) | borderline units count, with a report note: roadmap M27 |
-| X02 | Hinge frame + `virtual_sitesn`, or 3-bead triangle + `virtual_sites3`; mass on frame; exclusions in the unit | rules | T + J + C | T: `vsite_frames` scores every hinge and triangle (reconstruction error over the AA, frame-pair sds, shape, fold, inside count, attachment beads); J: the model picks the frame, with a reason; C: the generators compute sites, masses (on a mapping copy) and exclusions, the estimator a hinge's frame pairs and improper | no error limit, the error is reported: roadmap M27 |
-| X03 | Large rigid cores: one triangle + `virtual_sites3`, triangle choice criteria | rules | T + J | T: `vsite_frames(kinds=("triangle",))` gives each criterion (inside count, shortest/longest side, side sds, worst-case error, attachment bead on the frame); J: the choice, with a reason | |
-| X04 | No constraint involving a virtual site (GROMACS refuses it); a bond to a site stays a bond | rules | I + C | I: reject a constraint with a site; C: `bonded_estimator(virtual_sites=)` keeps the bond and caps k at the constraint threshold | cap: roadmap O7 |
+| X02 | A fused unit is built as a hinge: 4 frame beads whose two triangles share a diagonal, the four sides and that diagonal constrained, an improper for the fold, every other unit bead a `virtual_sitesn` site; mass on the frame; exclusions in the unit | rules, skill 3 | T + J + C + I | T: `vsite_frames` lists the frames, buildable diagonal hinges first, with the reconstruction error over the AA, frame-pair sds, fold and attachment beads. J: the model takes the first one, or another with a reason. C: the generator writes sites, constraints, masses (on a mapping copy) and exclusions; the estimator the improper. I: reject a triangle while a hinge is buildable, and a side-sharing hinge while a diagonal one is | M23. No error limit, the error is reported: roadmap M27 |
+| X03 | Only when no hinge is buildable: one constrained 3-bead triangle, every other unit bead a `virtual_sites3` site, said in the report; triangle choice criteria | rules | T + J + C | T: `vsite_frames` gives each criterion (inside count, shortest/longest side, side sds, worst-case error, attachment bead on the frame). J: the choice, with a reason. C: the generator writes sites, constraints, masses and exclusions; code adds the report note | Also for large rigid cores (X06) |
+| X04 | No constraint involving a virtual site (GROMACS refuses it); a bond to a site stays a bond | rules | I + C | I: reject a constraint with a site; C: `bonded_estimator(virtual_sites=)` keeps the bond and caps k at the constraint threshold | cap kept: roadmap M29 |
 | X05 | A unit's own geometry gets only its frame's terms (constraints, a hinge's improper): no other bonds, angles or dihedrals entirely within the unit | rules | I | reject a term whose beads all lie in a built unit, unless it is a frame term | `inside_terms` lists the survey candidates this removes |
 | X06 | A large rigid core is everything except the flexible parts: attached beads join only if the enlarged group still counts, every pair included | rules | T + J | T: `rigid_units(..., beads=[...])` marks the enlarged group; J: which attached beads to add | |
+| X07 | Dummies (type U) mean divide and conquer. Each must sit at the centre of one rigid fragment: its frame is exactly a 3-bead ring or a fused unit, and no bead is in two frames. Otherwise stop before any bonded work and tell the user | rules, skill 3 | T → G2 | T: `bead_neighbours` gives `dummies` (with their frames) and `dummy_links`. G2: `needs_review` if a dummy doesn't fit, or if its frame has more than 4 beads | M22; roadmap O11, O12. Without dummies: ordinary terms, and the report says the construction would need them |
+| X08 | Fragments are joined only through their dummies, in iteration 1: the dummy–dummy bond, one linking angle per fragment, the torsion dihedral with its own two angles if the torsion has clear minima, and the exclusions (R03). No other term between the fragments in iteration 1 | rules, skill 3 | C + I | C: code builds the dummies (`virtual_sitesn`, mass 0) and picks the beads of each angle and of the torsion from the AA; the estimator gives the values. I: R16, R22 and R24 apply to the torsion as to any dihedral; reject any other term between the fragments in iteration 1 | M22, M24, M25 |
+| X09 | After iteration 1, decide whether the link needs another term, by the general rules and stages | rules, skill 5 | C + J | C: the comparison includes the link's terms, each dummy's out-of-plane dihedrals (the survey doesn't list them) and a few pairs between the fragments. J: the model decides and reports the numbers | M24, M25 |
 
 ## Review answers (2026-12-04)
 
@@ -142,10 +145,10 @@ review answers at the end.
 | Q6 | same DOF | two angles share a DOF when they share the vertex and one outer bead and their other outer beads are bonded; a skip-bead angle shares a DOF with the chain angles whose beads it spans |
 | Q7 | obtuse constraint triangle | > 150°, tag only |
 | Q8 | angles in triangles | forbidden only in constraint triangles |
-| Q9 | proper-dihedral sharpness | reject > 60°; allow < 40°; 40–60° only from iteration 4 with a reason |
+| Q9 | proper-dihedral sharpness | reject > 60°; allow < 40°; 40–60° only from iteration 4 with a reason (sd of the widest peak since M26, 2026-12-16; was the whole torsion's) |
 | Q10 | type 11 | not in v1; type 10 only |
 | Q11 | close-pair cutoff | one 5.5 Å cutoff for all bead sizes |
-| Q12 | "reasonably stiff" | angle sd ≤ 25°, dihedral circular sd ≤ 40° |
+| Q12 | "reasonably stiff" | angle sd ≤ 25°, dihedral circular sd ≤ 40° (sd of the widest peak since M26, 2026-12-16; was the whole torsion's) |
 | Q13 | exclusions per iteration | no cap; evidence per exclusion |
 | — | `reproduced` tag | CG OC ≥ 0.80 and not `mean-off`; warning only |
 | — | constraint rigidity count | ≤ 3n − 6 per subset of n ≥ 3 beads, hard check |

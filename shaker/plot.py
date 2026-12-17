@@ -1000,7 +1000,9 @@ def compare_bonded(
         - delta: mean - ref_mean (wrapped to ±180 for dihedrals).
         - oc, w: overlap coefficient and Wasserstein distance against `ref`.
         - status: "✓" (OC ≥ 0.80), "⚠" (≥ 0.65) or "✗".
-        - mean_off: |delta| > ref_sd.
+        - mean_off: |delta| > ref_sd, ignoring shifts smaller than the bins
+          resolve (bin width / √12). Always False for a dihedral that is
+          "flat" in `ref`: its mean has no meaning.
         - hints, peaks: flags and peak positions of the `ref` distribution
           (see `describe_distribution`).
 
@@ -1044,7 +1046,9 @@ def compare_bonded(
                     "oc": float(oc),
                     "w": float(w),
                     "status": _oc_status(oc),
-                    "mean_off": abs(delta) > ref_sd,
+                    # the mean of a flat torsion means nothing
+                    "mean_off": "flat" not in ref_shape["flags"]
+                    and _mean_off(delta, ref_sd, ref_bins),
                     "hints": ref_shape["flags"],
                     "peaks": [p["position"] for p in ref_shape["peaks"]],
                 }
@@ -1054,6 +1058,16 @@ def compare_bonded(
             t["prev_oc"], t["prev_status"] = p["oc"], p["status"]
             t["change"] = _change(t["status"], p["status"])
     return summary
+
+
+def _mean_off(delta, ref_sd, bins):
+    """
+    Whether a mean is shifted by more than the reference's sd. The sd of a
+    distribution narrower than a bin comes out near 0, so it counts as at
+    least the bins' resolution: the sd of a uniform bin, width / √12.
+    """
+    resolution = float(np.mean(np.diff(bins))) / math.sqrt(12)
+    return bool(abs(delta) > max(ref_sd, resolution))
 
 
 def _check_same_terms(ref, other, categories, names):
@@ -1161,7 +1175,8 @@ def _bonded_report(summaries, labels, only_flagged=False):
             "p99 > 170°, unstable in dihedrals)"
         )
     lines.append(
-        f"(OC ✓ ≥ {_OC_GOOD:.2f}, ⚠ ≥ {_OC_WARN:.2f}; mean-off: |Δ| > {ref} sd; "
+        f"(OC ✓ ≥ {_OC_GOOD:.2f}, ⚠ ≥ {_OC_WARN:.2f}; mean-off: |Δ| > {ref} sd, "
+        "shifts below the bin resolution and flat dihedrals ignored; "
         "distances Å, angles/dihedrals °)"
     )
     return "\n".join(lines)

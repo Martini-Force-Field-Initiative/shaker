@@ -303,3 +303,59 @@ unit pairs came out ✓ in iteration 1. (b) neither the rules nor the literature
 is shown to the user instead.
 
 **Test set / hold-out.** No model changes: the agent already built borderline units and never refused a frame.
+
+## RC8. `mean-off` ignores shifts smaller than the bins resolve (2026-12-16, M30)
+
+**What changed** (`shaker/plot.py` `_mean_off`, used by `compare_bonded` and the overlap matrix summary in
+`shaker/overlap.py`; `shaker_reference.md`, `SKILL.md`, the notebook).
+
+| | before | after |
+|---|---|---|
+| `mean-off` | abs(Δ mean) > AA sd | abs(Δ mean) > the larger of the AA sd and bin width / √12 (0.06 Å, 0.6° with the default bins) |
+
+**Why** (numerical resolution, failure mode seen on more than one molecule). A distribution that fits in one bin
+has a histogram sd near 0, so any shift was flagged, however small. The sd of a uniform bin, width / √12, is
+the smallest spread a histogram can show. An open `mean-off` blocks stopping (C3), and these can't be fixed.
+
+**Test set.** Existing CG runs, all bead pairs, plus the chain angles and dihedrals of 1MNA, GPC and TPP
+(`flat_check/mean_off_check.py`, outside the repo). No ✓/⚠/✗ mark changes.
+
+| run | `mean-off` before | after | no longer flagged |
+|---|---|---|---|
+| 1MNA bonds only / full | 9 / 3 | 9 / 3 | |
+| GPC bonds only / full | 2 / 1 | 2 / 1 | |
+| TPP bonds only / full | 19 / 10 | 19 / 10 | |
+| LTRP `build` / `build_v2` | 6 / 5 | 5 / 5 | SC3-SC5 (OC 0.97, shift 0.004 Å) |
+| NAPH | 0 | 0 | |
+| 2T (RC5) | 2 | 0 | R2-U4, R7-U8 (OC 0.99, shifts ≤ 0.001 Å) |
+
+**Hold-out.** Not run. The change can only remove flags on shifts below the bin resolution.
+
+## RC9. A flat torsion is never `mean-off` (2026-12-16, M31)
+
+**What changed** (`compare_bonded` in `shaker/plot.py`; `shaker_reference.md`, `SKILL.md`, the notebook).
+
+| | before | after |
+|---|---|---|
+| dihedral with the `flat` flag in AA (`describe_distribution`) | `mean-off` if its circular mean shifts by more than the AA sd | never `mean-off`; judged by OC only |
+
+**Why** (statistics, failure mode seen on more than one molecule). The circular mean of a nearly uniform
+distribution is set by noise, so it can land anywhere, even when the CG distribution matches. A flat torsion
+counts as unimodal, so the flag blocked stopping (C3), while R24 allows no proper dihedral to fix it.
+
+**Test set.** The chain dihedrals of the ten runs in RC8, starting from its new test
+(`flat_check/mean_off_flat_check.py`, outside the repo). No ✓/⚠/✗ mark changes. 1MNA, LTRP, NAPH and 2T have no
+flat torsion and are unchanged.
+
+| run | torsion (AA sd) | mark (OC) | shift of the mean |
+|---|---|---|---|
+| GPC bonds only | D01 NC3-C1-P1-ALC1 (100°) | ✓ (0.88) | +180° |
+| GPC bonds only | D02 C1-P1-ALC1-ALC2 (97°) | ✓ (0.86) | +136° |
+| GPC full | D01 | ⚠ (0.77) | +139° |
+| TPP bonds only | D07 THA2-C1-P1-P2 (90°) | ⚠ (0.76) | −176° |
+| TPP full | D07 | ✓ (0.83) | +161° |
+
+None of the five is flagged any more. The Phase 0 fixtures are frozen and keep their old `mean_off` values; their
+scenarios already treat these three torsions as multimodal, so exempt.
+
+**Hold-out.** Not run. The change can only remove `mean-off` flags on flat torsions.

@@ -230,6 +230,42 @@ class TestCompareBonded:
         assert [t["mean_off"] for t in rows] == [False, False, True, False]
         assert "change" not in rows[0]
 
+    @pytest.mark.parametrize(
+        ("shift", "off"),
+        [
+            (0.01, False),  # below the bins' resolution (0.2 / √12 = 0.06 Å)
+            (0.1, True),
+        ],
+    )
+    def test_mean_off_ignores_shifts_below_the_bin_resolution(self, shift, off):
+        bins = np.arange(0.1, 10, 0.2)
+
+        def spike(at):  # all in one bin, except what moves the mean by `at`
+            h = np.zeros(bins.size)
+            h[20], h[21] = 1 - at / 0.2, at / 0.2
+            return {"targets": [["A", "B"]], "bins": bins, "hist": h[None] / 0.2}
+
+        (row,) = compare_bonded(
+            {"distances": spike(0)},
+            {"distances": spike(shift)},
+            categories=["distances"],
+        )
+        assert row["ref_sd"] == pytest.approx(0, abs=1e-6)
+        assert row["delta"] == pytest.approx(shift)
+        assert row["mean_off"] is off
+
+    def test_flat_dihedral_is_never_mean_off(self):
+        def ripple(mu):  # nearly uniform, slightly higher around mu
+            h = 1 + 0.2 * np.cos(np.radians(_DIHEDRAL_BINS - mu))
+            d = _dihedral_dict(mu)
+            d["dihedrals"]["hist"] = h[None] / h.sum() / 2
+            return d
+
+        (row,) = compare_bonded(ripple(0), ripple(180))
+        assert row["hints"] == ["flat"]
+        assert abs(row["delta"]) > row["ref_sd"]
+        assert row["mean_off"] is False
+
     def test_prev_says_better_or_worse(self):
         rows = compare_bonded(self.ref, self.cg, self.prev)
         prev_rows = compare_bonded(self.ref, self.prev)

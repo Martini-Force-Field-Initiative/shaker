@@ -283,7 +283,9 @@ Stop when all of these hold, or after **10 iterations** (then report what's left
   report, with the changes you tried and why each was rejected (from `iteration_history`). ✗ (beyond
   10 %) is never a stopping point; if the mapped model was already ✗ in step 2, you should have
   stopped there;
-- every **unimodal** term is ✓ or ⚠ (OC ≥ 0.65) and not `mean-off` (CG mean within one AA sd);
+- every **unimodal** term is ✓ or ⚠ (OC ≥ 0.65) and not `mean-off` (CG mean within one AA sd; the
+  report ignores shifts smaller than the bins resolve, and never marks a `flat` torsion `mean-off`, so
+  that one is judged by its OC only);
 - the mean overlap of the overlap matrix is at least **0.50**, the normally tolerated minimum.
   Higher is better; 0.50 is a floor, not a target;
 - the mean overlap in the `record_iteration` table improved by < 0.01 over the previous iteration.

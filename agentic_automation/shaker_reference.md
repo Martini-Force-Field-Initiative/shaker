@@ -111,7 +111,9 @@ Prev. CG vs AA: 5 terms: 3 ✓  2 ⚠  0 ✗, 0 mean-off
   CG worse:  WR1-LWR ✓→✗ (OC 0.84→0.60), ...
   CG better: WR1-WR2 ⚠→✓ (OC 0.76→0.95)
 ```
-- `mean-off`: |Δ mean| > the reference's sd (a shifted peak even if OC looks fine).
+- `mean-off`: |Δ mean| > the reference's sd (a shifted peak even if OC looks fine). Shifts smaller than the
+  bins resolve (bin width / √12: 0.06 Å, 0.6° by default) don't count, and a dihedral that is `flat` in
+  the reference never gets it: its mean has no meaning.
 - Last column: hints about the AA shape, the flags of `describe_distribution`. `multimodal` comes
   with the AA peak positions, e.g. `multimodal (-119, +121)`. `near-linear` is always shown; the
   others only on ⚠/✗ terms.

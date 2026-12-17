@@ -65,13 +65,13 @@ Use existing topologies to see how others built a molecule, not as a reason to b
 - **No dihedral without its angles.** A dihedral i-j-k-l may only be added once both i-j-k and j-k-l
   are defined. This applies to proper and improper dihedrals alike. The only exception: an angle may
   be replaced by a bond/constraint between its outer beads (i-k for i-j-k, j-l for j-k-l). Together
-  with the two existing bonds, that 1-3 bond forms a triangle that fixes the angle. Nothing else counts,
-  except the torsion dihedral of a divide-and-conquer construction (see that section), which the paper
-  builds without angle terms of its own.
+  with the two existing bonds, that 1-3 bond forms a triangle that fixes the angle. Nothing else counts.
 - **Impropers** (type 2, harmonic) keep substituents in the plane of a ring and hold rings planar.
   For |ξ0| ≈ 180°, use Shaker's estimator, which handles the wrap-around.
-- **Proper dihedrals** (type 9/1) only when the AA torsion has clear minima (circular sd below ~40–60°).
-  Flat or nearly flat torsions need no term, and adding one only risks instability.
+- **Proper dihedrals** (type 9/1) only when the AA torsion has clear minima: one or more clear peaks in
+  its distribution, each with a circular sd below ~40–60° (`describe_distribution` lists the peaks with
+  their sd). Don't judge by the sd of the whole torsion: two sharp peaks far apart make it large, but
+  they are clear minima. Flat or nearly flat torsions need no term, and adding one only risks instability.
 - Never put a proper dihedral across an angle that can approach 180°. Use type 10 on those angles, or
   combined bending-torsion (type 11), or pick another quadruplet. [Bulacu 2013]
 - An out-of-plane preference often comes out of two angles alone. Check before adding a dihedral.
@@ -177,28 +177,22 @@ whose relative torsion has to be controlled, as in linked aromatic rings. [Aless
   - a bond between the two dummies (never a constraint: both are virtual sites);
   - one angle per fragment at its linking bead (that fragment's bead in the `dummy_links` entry): from
     the fragment bead that makes it closest to linear, through the linking bead, to the other
-    fragment's dummy (the paper's 2T topology has these angles; its text doesn't mention them);
+    fragment's dummy (from the paper's published topology; its text doesn't mention them);
   - a proper dihedral i–Dᵢ–Dⱼ–j for the torsion if the AA torsion has clear minima (as for any proper
     dihedral), with i and j the beads of the two fragments furthest off the dummy–dummy axis (angle
-    i–Dᵢ–Dⱼ closest to 90°). As in the paper, this dihedral gets no angle terms of its own. Check in
-    the CG run that i–Dᵢ–Dⱼ and Dᵢ–Dⱼ–j stay below 140°;
+    i–Dᵢ–Dⱼ closest to 90°). Its two angles, i–Dᵢ–Dⱼ and Dᵢ–Dⱼ–j, go in with it, as for any dihedral.
+    This is our addition to the paper's construction. The linking angles don't replace them:
+    with the linking angles alone, the other dummy can swing around the linking bead, which opens the
+    torsion's angles towards 180°;
   - exclusions between every bead of one fragment and every bead of the other. The dihedral alone
     then sets the torsion, and its AA profile needs no correction for non-bonded interactions between
     the fragments.
 
   Iteration 1 has no other bonds, angles or dihedrals between beads of the two fragments.
-- **After iteration 1, you decide whether the link needs another term**, from the AA/CG comparison.
-  Impropers are one candidate. The paper's construction has none, so they are not a default. The form
-  is one per fragment, p–x–a–Dⱼ: x–a–Dⱼ is the linking angle above and p another fragment bead (in a
-  3-bead ring its third bead, otherwise the one making p–x–a closest to 90°). It holds the other
-  fragment's dummy in this fragment's plane; the paper uses such impropers for rings linked through an
-  sp² carbon (Construction 3) [Alessandri 2022].
-  - Measure both in AA and CG after iteration 1, together with the linking angles, the torsion, its two
-    angles and a few pairs between the fragments. Add the impropers only if that comparison shows the
-    link needs them. If another change explains the mismatch better, make that one first.
-  - They may go in from iteration 2, because their angles are already there: the fragment holds p–x–a,
-    and x–a–Dⱼ is the linking angle (type 10 if it reaches 140°, as for any dihedral).
-  - Either way, give the decision and the numbers behind it in the report.
+- **After iteration 1, decide whether the link needs another term.** Compare it in AA and CG: its terms,
+  the position of each dummy relative to the other fragment's plane, and a few pairs between the
+  fragments. If something is missing, choose the term by the general rules, as for any molecule. Report
+  the decision and the numbers behind it.
 
 ## Multimodal distributions
 A single harmonic term can't reproduce a distribution with several peaks. For a multimodal angle or

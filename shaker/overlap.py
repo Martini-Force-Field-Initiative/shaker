@@ -13,6 +13,7 @@ from .plot import (
     _OC_WARN,
     _finish_figure,
     _hist_stats,
+    _mean_off,
     _oc_status,
     _overlap_coefficient,
     _table,
@@ -344,8 +345,8 @@ def assess_overlap_matrix(
           - pairs: one dict per pair, worst first: pair, oc, status,
             ref_mean, ref_sd (AA distance, Å), mean, sd (CG), delta
             (mean - ref_mean: > 0 means the CG beads sit further apart),
-            mean_off (abs(delta) > ref_sd). Means are taken from the
-            histograms, as in `compare_bonded`.
+            mean_off. Means are taken from the histograms and mean_off
+            is judged as in `compare_bonded`.
     fig : matplotlib.figure.Figure
     axes : tuple of (ax_matrix, ax_mean, ax_cbar)
 
@@ -437,7 +438,7 @@ def _overlap_summary(overlap_results, results_aa, results_cg):
                 "mean": float(mean),
                 "sd": float(sd),
                 "delta": float(mean - ref_mean),
-                "mean_off": bool(abs(mean - ref_mean) > ref_sd),
+                "mean_off": _mean_off(mean - ref_mean, ref_sd, bins),
             }
         )
     return {
