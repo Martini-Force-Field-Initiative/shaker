@@ -355,7 +355,7 @@ them (P5). "Missing data" makes a criterion `unknown`, never `pass`.
 | gate | when | check | on failure |
 |---|---|---|---|
 | G1 mapping SASA | after mapping + `run_SASA` | mapped-CG SASA vs AA: ≤ 5 % ok, ≤ 10 % ok with a report note, > 10 % fail (M1) | outcome `needs_mapping`; message to the user that a better mapping should be provided. Continue only with an explicit user override flag, recorded in the report. |
-| G2 rigid unit | after the survey (S1) | `rigid_units` finds a unit that counts (`rigid`, or `borderline`: largest pair sd 0.10–0.15 Å) | build it in iteration 1 (M21): frame chosen from `vsite_frames`, sites from the generators. `needs_review: rigid unit` only if no frame is buildable. A borderline unit is a report caveat, and the frame's reconstruction error is reported (M27) |
+| G2 rigid unit | after the survey (S1) | `rigid_units` finds a unit that counts (`rigid`, or `borderline`: largest pair sd 0.10–0.15 Å); if the mapping has dummies (type U), each one's frame is exactly one fragment (a 3-bead ring or a fused unit) of at most 4 beads, and no bead is in two frames (X07) | build it in iteration 1 (M21): frame chosen from `vsite_frames`, sites from the generators. `needs_review: rigid unit` only if no frame is buildable. A borderline unit is a report caveat, and the frame's reconstruction error is reported (M27). Dummies that fit: divide and conquer, in iteration 1 (X08). A dummy that doesn't fit: `needs_review: dummy` before any bonded work (O11, O12) |
 | G3 inputs | start | AA trajectory whole (no PBC jumps in mapped bead distances), mapping atoms all present | `needs_review` with the reason |
 
 **Per-iteration criteria** (evaluated on the production profile only, P15):
