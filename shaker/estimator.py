@@ -549,7 +549,7 @@ def _format_terms(terms, bead_index=None, use_indices=False):
             for i, f in enumerate(t["fourier"]):
                 line = f"{ids}   9   {f['phase']:8.2f}   {f['k']:10.4f}   {f['mult']}"
                 if i == 0:
-                    line = _build_comment(line, comment)
+                    line = _build_comment(line, comment, *t["notes"])
                 sections[kind].append(line)
             sections[kind].append("")
             continue

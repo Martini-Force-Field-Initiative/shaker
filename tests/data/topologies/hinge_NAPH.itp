@@ -1,0 +1,36 @@
+; NAPH iteration 1 (scripted strategy test)
+
+
+[ moleculetype ]
+NAPH  1
+
+[ atoms ]
+; nr type resnr residue atom cgnr charge [mass]
+   1 TC5     0 NAPH R1      1      0     45.0
+   2 TC5     0 NAPH R2      2      0     45.0
+   3 TC5e    0 NAPH R3      3      0      0.0
+   4 TC5     0 NAPH R4      4      0     45.0
+   5 TC5     0 NAPH R5      5      0     45.0
+
+[ dihedrals ]
+; improper dihedrals
+;  i    j    k    l  funct     angle         k           ; beads
+   1    2    4    5   2    -179.90     250.0000 ; capped from k=287.0022, R1-R2-R4-R5
+
+[ constraints ]
+     1      2   1  0.28699
+     1      4   1  0.42105
+     2      4   1  0.50884
+     2      5   1  0.42015
+     4      5   1  0.28706
+
+[ virtual_sitesn ]
+; site   funct   constructing_atom_1  weight_1  constructing_atom_2  weight_2 ...
+     3   3   1  0.24908  2  0.25117  4  0.24929  5  0.25047
+
+[ exclusions ]
+     1   2  3  4  5
+     2   3  4  5
+     3   4  5
+     4   5
+

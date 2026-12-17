@@ -550,6 +550,20 @@ class TestTermRecords:
             set(f) == {"phase", "k", "mult"} and f["mult"] >= 1 for f in p["fourier"]
         )
 
+    def test_proper_notes_go_on_its_first_line(self):
+        term = {
+            "kind": "proper",
+            "beads": ["B1", "B2", "B3", "B4"],
+            "fourier": [{"phase": 0.0, "k": 2.0, "mult": m} for m in (1, 2)],
+            "notes": [],
+        }
+        index = {"B1": 1, "B2": 2, "B3": 3, "B4": 4}
+        plain = _format_terms([term], index, True).splitlines()
+        noted = _format_terms([term | {"notes": ["why"]}], index, True).splitlines()
+        first = next(i for i, line in enumerate(plain) if line.startswith("   1 "))
+        assert noted[first] == plain[first] + ", why"
+        assert noted[:first] + noted[first + 1 :] == plain[:first] + plain[first + 1 :]
+
     def test_improper_record(self):
         d, kw = self._mixed()
         i = _estimate_bonded_from_dict(d, as_terms=True, **kw)[5]

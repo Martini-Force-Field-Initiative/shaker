@@ -4,7 +4,7 @@ Reviewed 2026-12-04: review questions answered (see end); rows reviewed by the m
 The **src** column says where each rule comes from: `rules` = `martini_rules.md`,
 `skill N` = `SKILL.md` workflow step N, `skill` = `SKILL.md` outside the steps.
 Row IDs: R = from `martini_rules.md` sections, S = SKILL.md-specific, X = rigid units and virtual-site constructions. Roadmap context: `shaker-agent-roadmap.md`
-sections 5.2, 6 and 6b. Decisions M1–M32 apply (skill wins over reference
+sections 5.2, 6 and 6b. Decisions M1–M34 apply (skill wins over reference
 topologies; rigid units are built with virtual sites from iteration 1, M21, which supersedes M2).
 
 ## How to review
@@ -53,8 +53,8 @@ review answers at the end.
 |---|---|---|---|---|---|
 | R14 | Type 1 harmonic for θ0 up to ~140° | rules | C | default function type | |
 | R15 | Near-linear angle on its own: type 1 up to the cap is fine; prefer it over a 1-3 bond | rules | T + J | tag `near_linear`; J chooses angle vs bond, with the preference stated in the prompt | |
-| R16 | Angle inside a (proper or improper) dihedral that can approach 180° gets type 10, or pick another quadruplet | rules, skill 3 | C + I | C: estimator sets type 10 when at least 1 % of the AA distribution is at ≥ 140° and the angle is in a listed dihedral (current code). I: reject any dihedral whose angle is type 1 with at least 1 % of its AA population at ≥ 140° | Q1, Q4: 140°, at least 1 % of the population (changed from "any population" 2026-12-07, roadmap M18). Broader than the `near_linear` tag on purpose (M19) |
-| R40 | A type-10 angle that no dihedral runs through anymore (its dihedral was removed) goes back to type 1, with the harmonic estimates | skill 3 | C + I + J | C: reference and k from `bonded_estimator` on the angle alone (no dihedral in its targets). I: `set_type1` is rejected while a proper or improper still runs through the angle, counting the same step's removals and additions. J: the model applies it (Phase 0 D3 action `set_type1`) | Added 2026-12-08, the reverse of R16. Phase 2 could do it in code whenever a dihedral is removed |
+| R16 | Angle inside a (proper or improper) dihedral that can approach 180° gets type 10, or pick another quadruplet | rules, skill 3 | C + I | C: estimator sets type 10 when at least 1 % of the AA distribution is at ≥ 140° and the angle is in a listed dihedral (current code); for an angle already in the topology, code switches it in the step that adds the dihedral (roadmap M34). I: reject any dihedral whose angle is type 1 with at least 1 % of its AA population at ≥ 140° | Q1, Q4: 140°, at least 1 % of the population (changed from "any population" 2026-12-07, roadmap M18). Broader than the `near_linear` tag on purpose (M19) |
+| R40 | A type-10 angle that no dihedral runs through anymore (its dihedral was removed) goes back to type 1, with the harmonic estimates | skill 3 | C | code switches it in the step that removes the last dihedral; reference and k from the estimator on the angle alone (no dihedral in its targets) | Added 2026-12-08, the reverse of R16. C + I + J until 2026-12-17: the model no longer requests it (`set_type1` removed, roadmap M34) |
 | R17 | Cap k_θ at 250 kJ mol⁻¹ rad⁻² | rules | C + I | estimator caps; policy also caps after `scale_k` and rejects > 250 from any source | Holds even where AA data or a reference wants more (M5, Q3) |
 | R18 | No angle inside a constraint triangle | rules | I | reject angle i-j-k if i-j, j-k, i-k are all constraints; bond or mixed triangles allowed | Q8 |
 | R19 | 1-3 bond/constraint for a close non-neighbour pair only if it closes a ring triangle, or no angle can hold it (angle added and pair still ✗/`mean-off` next run, or angle k capped) | rules, skill 5 | I | precondition from journal: ring triangle from S1 survey, or earlier angle on that pair with ✗/`mean-off` result or `capped_from` set | |

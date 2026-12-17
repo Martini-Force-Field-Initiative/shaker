@@ -1,6 +1,6 @@
 # Phase 2 plan: topology model and policy engine
 
-Draft for review, 2026-12-17. No code is written yet. Context: `shaker-agent-roadmap.md` sections 6, 6b
+Approved 2026-12-17; step 1 (topology model) started the same day. Context: `shaker-agent-roadmap.md` sections 6, 6b
 and 7; rule rows: `rule-classification.md`.
 
 ## What Phase 2 delivers
@@ -12,7 +12,9 @@ GROMACS:
 2. **Is a proposed change allowed** by the rules, and if not, which rule does it break?
 3. After a run, **does the model pass**, and what is the outcome label?
 
-Phase 3 (orchestrator) and Phase 4 (language model) call it. The existing Shaker modules don't change.
+Phase 3 (orchestrator) and Phase 4 (language model) call it. The existing Shaker modules don't change, with one
+exception: the estimator's formatter now also writes a proper dihedral's notes, so that the itp gives the
+iteration, rule and reason next to every term (user request, 2026-12-17).
 
 ## Decisions
 
@@ -36,13 +38,26 @@ justified.
 | mean overlap just above 0.50 (C4) | within 0.01 | caveat, still a pass |
 | a term's OC just above 0.65 (C3) | within 0.02 | caveat, still a pass |
 
-**C. Angle type 1 or 10 (open).** Whether the AA data call for type 10 is a calculation, but today the model
-has to request the switch, in both directions.
-*Proposal:* code sets it. An angle becomes type 10 when a dihedral is added through it and at least 1 %
+**C. Angle type 1 or 10.** Whether the AA data call for type 10 is a calculation, but the model had to request
+the switch, in both directions.
+*Decided 2026-12-17 (M34):* code sets it. An angle becomes type 10 when a dihedral is added through it and at least 1 %
 of its AA distribution is at ≥ 140° (R16), and goes back to type 1 when its last dihedral is removed
 (R40). Either switch re-estimates the angle from the AA data, so earlier shifts of that angle are lost
 and the journal says so. The model keeps `set_type10` only as a repair after a crash or LINCS warnings,
 as in SKILL.md step 5, and loses `set_type1`. SKILL.md doesn't change.
+
+**D. Iteration 2 and two-peak angles (open).** Shaker's current peak detector (2026-12-08) finds two peaks in
+several angles that counted as single-peaked when M16 and M17 were decided. Two rules then clash:
+
+- S15 adds the angle spanning a distorted close pair in iteration 2, but R32 allows no multimodal term
+  before iteration 3. This concerns 2 of 3 such angles in 1MNA and 3 of 5 in TPP.
+- In TPP, PYR1-PYR3-THA1 is no longer `obvious` (80 % at 113°, 20 % at 139°). Only PYR2-PYR3-THA1 remains in
+  the set, the angle that the M17 test found not to work.
+
+*Proposal:* (1) an angle that spans a distorted close pair may be added in iteration 2 even if it is
+multimodal; (2) R21 also compares it with a same-geometry angle outside the set. In TPP that brings back
+PYR1-PYR3-THA1; 1MNA and GPC don't change. Until decided, `Candidates.iteration2` applies S07 and S15 as written,
+without R32.
 
 ## Files
 
@@ -86,10 +101,17 @@ rigid core (not joined, X06).
 
 Each step ends with its tests passing, for you to review.
 
-1. **Topology model.** Tests: rebuild three of our own itps (TPP from the estimator, the NAPH hinge, the
-   2T divide and conquer) and compare every term, site and exclusion; save and load. Also, once, outside
-   the test suite: `gmx grompp` accepts the three rendered files.
-2. **Tags and candidates.** Test: same tags as the frozen 1MNA, GPC and TPP fixtures.
+1. **Topology model. Done 2026-12-17.** `topology.py` writes three of our own itps again, term by term: the
+   BasicParam estimator itp (instead of TPP, whose estimator itp has no type-10 angle), the NAPH hinge and
+   the 2T divide and conquer. Saving and loading gives the same topology. Checked once outside the test
+   suite: `gmx grompp` accepts the written files, and its run inputs match the originals' except for the
+   random seed and, in NAPH, constraint lengths rounded to 0.001 nm (`phase2/grompp_check.py`, outside the
+   repo).
+2. **Tags and candidates. Done 2026-12-17.** Same candidates, IDs and tags as the frozen 1MNA, GPC and TPP
+   fixtures, except `multimodal` and `flat` hints: the fixtures keep those of the old peak detector, the
+   code uses Shaker's current one (`evals/phase0/README.md`). The tests run on the AA and iteration-1 CG
+   histograms of the same runs (`tests/data/distributions/`). X01 needed no code: `rigid_units` tags the
+   units. Decision D came out of this step.
 3. **Values and checks.** Tests: one accepted and one rejected case per rule in `policy.py`. Also, once:
    compare with the Phase 0 checker on every single action and every pair of actions for the three
    molecules, and explain each difference. Expected differences are the rules the harness never checked
