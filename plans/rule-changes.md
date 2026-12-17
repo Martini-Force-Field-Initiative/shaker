@@ -359,3 +359,30 @@ None of the five is flagged any more. The Phase 0 fixtures are frozen and keep t
 scenarios already treat these three torsions as multimodal, so exempt.
 
 **Hold-out.** Not run. The change can only remove `mean-off` flags on flat torsions.
+
+## RC10. Terms inside a built rigid unit don't count for stopping (2026-12-17, M32)
+
+**What changed** (`SKILL.md` step 6; `martini_rules.md` "Rigid and fused systems" and "Validation targets"; the
+notebook; roadmap 6b, C3).
+
+| | before | after |
+|---|---|---|
+| unimodal term with every bead inside a unit built with virtual sites | must be ✓/⚠ and not `mean-off` | doesn't count; listed in the report if it fails |
+| the hinge's improper | must be ✓/⚠ and not `mean-off` | same |
+| frame constraints, sites, masses, the unit's exclusions | not stated | don't change after iteration 1 |
+
+**Why** (the construction itself). A unit's own geometry gets only the frame's terms, so no allowed change can
+correct a pair that fails there. The old criterion would have kept such a model from ever being accepted. How
+the unit's beads sit relative to the rest of the molecule is still judged in full.
+
+**Test set.** Existing iteration-1 runs. 1MNA, GPC, TPP and 2T have no fused unit, so nothing changes for them.
+
+| run | terms inside the unit | failing before | still counted as failing |
+|---|---|---|---|
+| LTRP `build_v2` (current rules) | 11 | SC1-SC5 (OC 0.52, ✗) | none |
+| NAPH | 11 | none | none |
+
+LTRP still has 12 failing terms outside the unit, as expected after iteration 1.
+
+**Hold-out.** Not run. SPER, CIT and GSH have no rings, so they are unaffected. FMN has a rigid core, so the rule
+will apply to it.

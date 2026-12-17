@@ -126,7 +126,8 @@ are non-obvious terms: never in iterations 1–2, only from iteration 3 onward.
 - The frame and the sites fix the unit's own geometry. Between unit beads, use only the frame's own
   terms (its constraints and a hinge's improper): no other bonds, and no angles or dihedrals entirely
   within the unit (as with angles inside a constraint triangle). Terms between unit beads and beads
-  outside the unit are ordinary terms.
+  outside the unit are ordinary terms. After iteration 1, don't change the frame's constraints, the
+  sites, their masses or the unit's exclusions; a hinge's improper can be refined like any other term.
 - **Large rigid cores** (steroid-like, e.g. cholesterol). Only for cores that are rigid in AA: every pair
   distance within the core is sharp (sd ≲ 0.1 Å, none > 0.15 Å). If any pair flexes (puckering,
   hinge motion), this doesn't apply; parameterize those beads with ordinary terms. In a rigid core,
@@ -223,7 +224,9 @@ Do not use tabulated potentials.
   other rules. If the **mapped** model (before any bonded term) is already beyond 10 %, the mapping
   needs revising; bonded terms can't fix it.
 - A stable 200 ns run at dt = 20 fs with no LINCS warnings.
-- Overlap coefficient ≥ 0.65 for unimodal terms (Shaker's ⚠ or better; ✓ is ≥ 0.80).
+- Overlap coefficient ≥ 0.65 for unimodal terms (Shaker's ⚠ or better; ✓ is ≥ 0.80). Terms entirely
+  inside a rigid unit built with virtual sites don't count, except a hinge's improper; report the ones
+  that miss the target.
 - Mean intra-molecular distance overlap (overlap matrix, all bead pairs) ≥ 0.50 is the normally
   tolerated minimum. Higher is better.
 

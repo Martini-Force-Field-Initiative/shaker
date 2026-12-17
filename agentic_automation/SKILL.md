@@ -285,7 +285,9 @@ Stop when all of these hold, or after **10 iterations** (then report what's left
   stopped there;
 - every **unimodal** term is ✓ or ⚠ (OC ≥ 0.65) and not `mean-off` (CG mean within one AA sd; the
   report ignores shifts smaller than the bins resolve, and never marks a `flat` torsion `mean-off`, so
-  that one is judged by its OC only);
+  that one is judged by its OC only). Terms entirely inside a rigid unit you built with virtual sites
+  don't count, except a hinge's improper: the frame fixes them and no term can correct them. List the
+  ones that are ✗ or `mean-off` in the report;
 - the mean overlap of the overlap matrix is at least **0.50**, the normally tolerated minimum.
   Higher is better; 0.50 is a floor, not a target;
 - the mean overlap in the `record_iteration` table improved by < 0.01 over the previous iteration.

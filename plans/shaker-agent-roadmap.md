@@ -40,6 +40,7 @@ M7). Last updated 2026-12-04.
 | M29 | **A bond to a virtual site keeps its cap at k = 25 000 (2026-12-16, user decision; answers O7).** GROMACS can't constrain a site, so such a bond stays a bond with k capped at the constraint threshold, with a comment. | No change: the estimator already does this. In 2T the cap (from 37 422) widens the dummy–dummy bond from about 0.08 to 0.10 Å. |
 | M30 | **`mean-off` ignores shifts smaller than the bins resolve (2026-12-16, user decision; answers O8).** The reference sd in the test is at least bin width / √12 (0.06 Å, 0.6° by default). | `compare_bonded` and the overlap matrix summary share the test (`rule-changes.md` RC8). Ten existing runs: three flags disappear (LTRP SC3-SC5; 2T R2-U4, R7-U8), all on ✓ terms. |
 | M31 | **A torsion that is flat in AA is never `mean-off` (2026-12-16, user decision).** The mean of a flat distribution has no meaning, and R24 allows no dihedral to shift it, so the flag could block stopping (C3) with no possible fix. | `compare_bonded` skips the test for dihedrals with the `flat` flag; they are judged by OC only (`rule-changes.md` RC9). Ten existing runs: five flags disappear, all on GPC D01, D02 and TPP D07. |
+| M32 | **Terms inside a built rigid unit don't count in C3 (2026-12-17, user decision).** The frame fixes the unit's own geometry, so a pair inside it that fails can't be corrected by any allowed change (LTRP SC1-SC5, ✗ since M23). A hinge's improper still counts, because its reference and k can be refined. The frame's constraints, the sites, their masses and the unit's exclusions don't change after iteration 1. | SKILL.md step 6, `martini_rules.md` ("Rigid and fused systems", "Validation targets"), the notebook, C3 and the outcome labels (6b), X05 and X10 (`rule-changes.md` RC10). Failing terms inside the unit are report caveats, so the best label is then `accepted_with_caveats`. |
 
 ## 1. Summary of recommendations
 
@@ -364,7 +365,7 @@ them (P5). "Missing data" makes a criterion `unknown`, never `pass`.
 |---|---|---|---|
 | C1 | stability | every stage finished (`runSim` ✓ means the stage completed; reaching the minimisation force target is not required), no LINCS warnings, no crash files | one clean run is necessary, not sufficient; see "replicates" below |
 | C2 | SASA vs AA | ≤ 5 % pass; ≤ 10 % `pass_justified` only if the justification test holds; > 10 % fail | **Justification test (M1):** at least 2 iterations after C1, C3 and C4 first held changed the bonded model, every change passed policy, and none improved SASA by more than its s.e.; D4 lists those changes. Bond-length scaling for SASA is forbidden by policy, so it can't be one of them. |
-| C3 | unimodal terms | each unimodal term ✓/⚠ (OC ≥ 0.65) and not `mean-off` | multimodal terms handled per the rules are exempt; listed in the report |
+| C3 | unimodal terms | each unimodal term ✓/⚠ (OC ≥ 0.65) and not `mean-off` | exempt, and listed in the report: multimodal terms handled per the rules; terms with every bead inside a built rigid unit, except a hinge's improper (M32) |
 | C4 | global shape | mean OC of the overlap matrix ≥ 0.50 (M3) | floor; values within 1 s.e. of 0.50 flagged |
 | C5 | plateau | mean OC improved by < 0.01 vs the previous iteration | never overrides an open C3 failure (skill step 6) |
 
@@ -383,7 +384,8 @@ the mapped SASA in the caveats.
 **Outcome labels:**
 - `accepted`: C1–C5 pass with SASA ✓;
 - `accepted_with_caveats`: as above but SASA `pass_justified`, or multimodal
-  exemptions, or marks within noise of a threshold; caveats listed;
+  exemptions, or failing terms inside a built rigid unit (M32), or marks
+  within noise of a threshold; caveats listed;
 - `not_acceptable`: iteration or time limit reached with a criterion failing;
   states which one and what was tried;
 - `needs_mapping` (G1), `needs_review` (G2/G3, or oscillation detected, P6);
