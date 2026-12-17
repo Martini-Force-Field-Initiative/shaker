@@ -41,6 +41,7 @@ M7). Last updated 2026-12-04.
 | M30 | **`mean-off` ignores shifts smaller than the bins resolve (2026-12-16, user decision; answers O8).** The reference sd in the test is at least bin width / √12 (0.06 Å, 0.6° by default). | `compare_bonded` and the overlap matrix summary share the test (`rule-changes.md` RC8). Ten existing runs: three flags disappear (LTRP SC3-SC5; 2T R2-U4, R7-U8), all on ✓ terms. |
 | M31 | **A torsion that is flat in AA is never `mean-off` (2026-12-16, user decision).** The mean of a flat distribution has no meaning, and R24 allows no dihedral to shift it, so the flag could block stopping (C3) with no possible fix. | `compare_bonded` skips the test for dihedrals with the `flat` flag; they are judged by OC only (`rule-changes.md` RC9). Ten existing runs: five flags disappear, all on GPC D01, D02 and TPP D07. |
 | M32 | **Terms inside a built rigid unit don't count in C3 (2026-12-17, user decision).** The frame fixes the unit's own geometry, so a pair inside it that fails can't be corrected by any allowed change (LTRP SC1-SC5, ✗ since M23). A hinge's improper still counts, because its reference and k can be refined. The frame's constraints, the sites, their masses and the unit's exclusions don't change after iteration 1. | SKILL.md step 6, `martini_rules.md` ("Rigid and fused systems", "Validation targets"), the notebook, C3 and the outcome labels (6b), X05 and X10 (`rule-changes.md` RC10). Failing terms inside the unit are report caveats, so the best label is then `accepted_with_caveats`. |
+| M33 | **Fixed margins instead of standard errors, and the SASA justification looks at the last two changes (2026-12-17, user decision).** A change improved SASA only if it brought it more than 0.5 points (of % AA) closer to AA. A pass within 0.01 of the mean-overlap floor, or within 0.02 of a term's OC limit, gets a caveat; it stays a pass, and a fail stays a fail. | C2, C3, C4 and the outcome labels (6b), P11. The standard error says whether a change is real, not whether it matters: for SASA in our 200 ns CG runs it is mostly below 0.05 points (0.01–0.02 in 1MNA, at most 0.33, TPP bonds only), so almost any gain counted as an improvement. Adding terms moved SASA by 0.65–2 points in 1MNA, GPC, TPP and 2T. Also, "none improved" over all changes let one early gain rule out a ⚠ for good. |
 
 ## 1. Summary of recommendations
 
@@ -364,9 +365,9 @@ them (P5). "Missing data" makes a criterion `unknown`, never `pass`.
 | id | criterion | pass | notes |
 |---|---|---|---|
 | C1 | stability | every stage finished (`runSim` ✓ means the stage completed; reaching the minimisation force target is not required), no LINCS warnings, no crash files | one clean run is necessary, not sufficient; see "replicates" below |
-| C2 | SASA vs AA | ≤ 5 % pass; ≤ 10 % `pass_justified` only if the justification test holds; > 10 % fail | **Justification test (M1):** at least 2 iterations after C1, C3 and C4 first held changed the bonded model, every change passed policy, and none improved SASA by more than its s.e.; D4 lists those changes. Bond-length scaling for SASA is forbidden by policy, so it can't be one of them. |
-| C3 | unimodal terms | each unimodal term ✓/⚠ (OC ≥ 0.65) and not `mean-off` | exempt, and listed in the report: multimodal terms handled per the rules; terms with every bead inside a built rigid unit, except a hinge's improper (M32) |
-| C4 | global shape | mean OC of the overlap matrix ≥ 0.50 (M3) | floor; values within 1 s.e. of 0.50 flagged |
+| C2 | SASA vs AA | ≤ 5 % pass; ≤ 10 % `pass_justified` only if the justification test holds; > 10 % fail | **Justification test (M1):** after C1, C3 and C4 first held, at least 2 iterations changed the bonded model, every change passed policy, and neither of the last 2 brought SASA more than 0.5 points (of % AA) closer to AA than the iteration before it (M33); D4 lists those changes. Bond-length scaling for SASA is forbidden by policy, so it can't be one of them. |
+| C3 | unimodal terms | each unimodal term ✓/⚠ (OC ≥ 0.65) and not `mean-off` | exempt, and listed in the report: multimodal terms handled per the rules; terms with every bead inside a built rigid unit, except a hinge's improper (M32). A pass with OC < 0.67 gets a caveat (M33) |
+| C4 | global shape | mean OC of the overlap matrix ≥ 0.50 (M3) | floor; a pass below 0.51 gets a caveat (M33) |
 | C5 | plateau | mean OC improved by < 0.01 vs the previous iteration | never overrides an open C3 failure (skill step 6) |
 
 **Replicates (M10):** before the final outcome, rerun the final itp N times on
@@ -384,8 +385,8 @@ the mapped SASA in the caveats.
 **Outcome labels:**
 - `accepted`: C1–C5 pass with SASA ✓;
 - `accepted_with_caveats`: as above but SASA `pass_justified`, or multimodal
-  exemptions, or failing terms inside a built rigid unit (M32), or marks
-  within noise of a threshold; caveats listed;
+  exemptions, or failing terms inside a built rigid unit (M32), or a
+  pass within the margin of its limit (M33); caveats listed;
 - `not_acceptable`: iteration or time limit reached with a criterion failing;
   states which one and what was tried;
 - `needs_mapping` (G1), `needs_review` (G2/G3, or oscillation detected, P6);
@@ -607,7 +608,7 @@ on noise.
 - P10 *Resource contention* (measured 2026-11-25, GROMACS 2023.5, H200, 639 particles): one run on the GPU 20.8k ns/day with `runSim`'s default `-nt 8`, 26.3k with `-nt 1`; CPU-only 22-24k with 1-6 threads, except 19.8k at 2 and 14.9k at 8 (single short benchmarks, noisy). Six concurrent runs: 1.28k each on the shared GPU (also with Ollama unloaded), 16-19k each on CPU with `-nt 4` and separate cores. 65 % of the default run is GPU launch overhead. → never share the GPU between small runs; run replicates on separate CPU cores; make `-nt`/pinning a harness profile. Ollama's effect on a running simulation was not measured. `runSim`'s default `-pin on -nt 8` has no `-pinoffset`, so every run pins to the same 8 cores: seen 2026-12-08, a CG run on cores 0–7 next to an AA run pinned at offset 0, both slowed. Parallel replicates need distinct offsets (`minOPT`/`relOPT`/`prodOPT`).
 
 **Science**
-- P11 *Metric noise vs thresholds*: block sd of mean OC at 200 ns is 0.0015-0.005 (s.e. of a whole run ~0.001-0.002), so the 0.01 plateau test is usable. Single terms: block sd mostly 0.005-0.02, up to 0.03 for broad torsions. At 10 ns it is not usable. → per-term uncertainties in `compare_bonded`; flag marks within 1 s.e. of a threshold.
+- P11 *Metric noise vs thresholds*: block sd of mean OC at 200 ns is 0.0015-0.005 (s.e. of a whole run ~0.001-0.002), so the 0.01 plateau test is usable. Single terms: block sd mostly 0.005-0.02, up to 0.03 for broad torsions. At 10 ns it is not usable. → fixed margins near the limits (M33); no per-term uncertainties in `compare_bonded`.
 - P12 *Many valid answers*: matching the human itp term by term is the wrong metric. → evaluate on emergent observables and stability; gold answers in Phase 0 are acceptance sets, not single answers.
 - P13 *Over-parameterization*: models like adding terms; redundant angles/dihedrals cause instability. → policy forbids redundancy (same-DOF and constraint-network checks); the D3 prompt asks for one logical group per iteration, as guidance rather than a hard limit (R06 is judgement, `rule-classification.md`), and the journal flags iterations that changed more.
 - P14 *Out-of-scope inputs*: bad mapping (SASA ✗ at mapping stage), rigid fused units, strongly multimodal molecules, PBC-broken trajectories (`measure_bonded_terms` has no PBC handling). → detect early, stop with `needs_review` and a specific reason.

@@ -24,17 +24,17 @@ caveat, so the best label is `accepted_with_caveats`. The hinge's improper still
 reference and k can be tuned. The frame's constraints, sites, masses and exclusions can't be changed
 after iteration 1.
 
-**B. What counts as "improved" or "near a threshold" (open).** The roadmap uses the standard error, which Shaker
-doesn't store. I estimated it for SASA from our existing 200 ns CG runs: at most 0.05 % of the AA value
-in most, about 0.1 % in TPP, and 0.2–0.3 % in the worst case (TPP, bonds only). With margins that small,
-a gain of 0.1 % would count as an improvement and a ⚠ SASA could almost never be justified.
-*Proposal:* fixed margins instead.
+**B. What counts as "improved" or "near a limit".** The roadmap used the standard error, which Shaker doesn't
+store. Estimated from our existing 200 ns CG runs, it is mostly below 0.05 points of % AA for SASA (at most
+0.33: TPP, bonds only). So almost any gain counted as an improvement, and a ⚠ SASA could rarely be
+justified.
+*Decided 2026-12-17 (M33):* fixed margins instead.
 
-| used for | margin |
-|---|---|
-| a change improved SASA (C2 justification) | more than 0.5 points of % AA |
-| mean overlap close to 0.50 (C4 caveat) | within 0.01, as for the plateau |
-| a term's OC close to 0.65 (C3 caveat) | within 0.02 |
+| used for | margin | effect |
+|---|---|---|
+| a change improved SASA (C2 justification) | more than 0.5 points of % AA closer to AA than the iteration before | a ⚠ is justified only if neither of the **last two** changes did |
+| mean overlap just above 0.50 (C4) | within 0.01 | caveat, still a pass |
+| a term's OC just above 0.65 (C3) | within 0.02 | caveat, still a pass |
 
 **C. Angle type 1 or 10 (open).** Whether the AA data call for type 10 is a calculation, but today the model
 has to request the switch, in both directions.
