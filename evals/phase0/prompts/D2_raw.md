@@ -5,9 +5,9 @@ Iteration 2 adds the first angles. Decide, for every candidate angle, whether to
 Rules (apply them to the data yourself):
 - The iteration-2 set is binding: add every "obvious" angle and nothing else. Obvious = AA sd ≤ 15°,
   unimodal, along connected beads (every candidate here is), and not already reproduced by the
-  iteration-1 run (reproduced = OC ≥ 0.80 and CG mean not off); also an angle whose two outer beads form
-  a close non-neighbour pair that the iteration-1 run distorts (pair OC "bad" or CG mean off). No
-  dihedrals in iteration 2.
+  iteration-1 run (reproduced = OC ≥ 0.80 and CG mean not off); also a unimodal angle, whatever its sd,
+  whose two outer beads form a close non-neighbour pair that the iteration-1 run distorts (pair OC "bad"
+  or CG mean off). Multimodal angles wait for iteration 3. No dihedrals in iteration 2.
 - Never add an angle whose three bead pairs are all constraints in the current topology: it is redundant.
   Only constraints count: a triangle with a bond on any side is not a constraint triangle.
 - When two candidates fix the same geometry (same vertex bead, one shared outer bead, and their other

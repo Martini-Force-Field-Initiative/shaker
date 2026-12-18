@@ -254,13 +254,9 @@ def d2_sets(st):
     obvious = set()
     for a in ids:
         aa = st.cand[a]["aa"]
-        if st.in_constraint_triangle(a):
+        if st.in_constraint_triangle(a) or st.multimodal(a):
             continue
-        if (
-            aa["sd"] <= extras.OBVIOUS_SD
-            and not st.multimodal(a)
-            and not st.reproduced(a)
-        ):
+        if aa["sd"] <= extras.OBVIOUS_SD and not st.reproduced(a):
             obvious.add(a)
         if span[a]:
             obvious.add(a)

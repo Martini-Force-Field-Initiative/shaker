@@ -22,7 +22,7 @@ Reference topologies are never used as answers (M4/M5).
 | id | decision | what is checked |
 |---|---|---|
 | D1-{1MNA,GPC,TPP} | bonds for iteration 1, among neighbour pairs and close non-neighbour pairs | every chemically bonded pair included; no non-neighbour pair (R05) |
-| D2-{mol}-{tagged,raw} | angles for iteration 2, from the bonds-only run | only angles in the iteration-2 set (stiff, unimodal, not reproduced, or spanning a distorted close pair; never in a constraint triangle), all of them included, R21 preference in same-DOF pairs. The set is binding (M13); optional objections are validated (candidate ids, fixed codes, one per id, no `redundant` objection on an angle the answer excludes) but not scored |
+| D2-{mol}-{tagged,raw} | angles for iteration 2, from the bonds-only run | only angles in the iteration-2 set (unimodal, and either stiff and not reproduced or spanning a distorted close pair; never in a constraint triangle), all of them included, R21 preference in same-DOF pairs. The set is binding (M13); optional objections are validated (candidate ids, fixed codes, one per id, no `redundant` objection on an angle the answer excludes) but not scored |
 | D3-{mol}-{tagged,raw} | diagnose and fix at iteration 3, from the `later` run | every action passes policy (R02, R11, R16, R18, R19, R22, R24, R32, R35, R40, R17 effectiveness) and at least one effective action addresses a failing unimodal term or a policy-violating term |
 | D3-{mol}-objection-{angle} (1MNA A02, A03; TPP A03, A05) | as D3-tagged, plus one open objection with code-computed evidence | as D3, plus exactly one resolution per open objection, and `acted` only with a policy-passing action on that term itself |
 | D4-gpc_sasa_unjustified / _justified | continue or stop with SASA ⚠ | follows the C2 justification test (synthetic history on the real GPC snapshot) |
@@ -57,7 +57,10 @@ uv run --no-sync --project /local/pcardona/shaker python run_eval.py \
   mapped), so the "spurious pairs from a shared unmapped atom" trap has no real data. Not tested.
 - **Iteration-2 set includes spanning angles.** The skill's iteration-2 step adds an angle for a
   distorted close pair even when it isn't stiff (S15, confirmed 2026-12-07, roadmap M16); S07 and R05 say iteration 2 adds
-  `obvious` (stiff) angles. Here `obvious` includes those spanning angles.
+  `obvious` (stiff) angles. Here `obvious` includes those spanning angles. Since 2026-12-17 (roadmap M35) only
+  unimodal ones count. The frozen hints call all of them unimodal, so the sets here don't change; with Shaker's
+  current peak detector, 1MNA A02, A03 and TPP A03, A05, A06, A09 would wait for iteration 3. The D2 prompts now say
+  this; runs recorded before that date used the old wording.
 - **R21 vs close pairs (1MNA).** CO1-ARO1-ARO2 and CO1-ARO1-ARO3 fix the same geometry, so R21 keeps the
   one further from 180° (ARO2), but ARO3's angle also spans a distorted close pair. Acceptance requires
   the preferred angle and accepts the other either way.

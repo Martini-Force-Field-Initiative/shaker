@@ -4,7 +4,7 @@ Reviewed 2026-12-04: review questions answered (see end); rows reviewed by the m
 The **src** column says where each rule comes from: `rules` = `martini_rules.md`,
 `skill N` = `SKILL.md` workflow step N, `skill` = `SKILL.md` outside the steps.
 Row IDs: R = from `martini_rules.md` sections, S = SKILL.md-specific, X = rigid units and virtual-site constructions. Roadmap context: `shaker-agent-roadmap.md`
-sections 5.2, 6 and 6b. Decisions M1–M34 apply (skill wins over reference
+sections 5.2, 6 and 6b. Decisions M1–M36 apply (skill wins over reference
 topologies; rigid units are built with virtual sites from iteration 1, M21, which supersedes M2).
 
 ## How to review
@@ -46,6 +46,7 @@ review answers at the end.
 | R11 | At most 4 constraints per bead | rules, skill 3 | I | count per bead | |
 | R12 | Avoid very obtuse constraint triangles | rules | T | tag a constraint triangle with an interior angle > 150° (AA mean); no rejection | Q7 |
 | R13 | Don't scale bond lengths to improve SASA | rules, skill 6 | I | no action changes r0 except `shift_ref`, and `shift_ref` only moves r0 by the measured CG−AA offset of that term | |
+| R41 | Never split the molecule: all beads stay connected through bonds, constraints and virtual sites | rules | I | after every step, one connected piece (a site is connected to its frame); angles, dihedrals and exclusions don't count | Added 2026-12-17 (roadmap M36) |
 
 ## Angles
 
@@ -85,7 +86,7 @@ review answers at the end.
 
 | id | rule (short) | src | class | how in code | notes |
 |---|---|---|---|---|---|
-| R32 | Multimodal angle/distance: (1) leave free if CG already shows the peaks, (2) unimodal alternative coordinate, (3) close peaks: one harmonic on mean/sd, (4) far peaks: weak mean/sd term, report low overlap. Never before iteration 3 | rules, skill 3 | T + I + J | T: `multimodal` (needs a calibrated detector, roadmap S3/4); code lists alternative coordinates. I: no multimodal term before iteration 3. J: which option | Detector reliability is an open technical risk (roadmap 4) |
+| R32 | Multimodal angle/distance: (1) leave free if CG already shows the peaks, (2) unimodal alternative coordinate, (3) close peaks: one harmonic on mean/sd, (4) far peaks: weak mean/sd term, report low overlap. Never before iteration 3, the angles of a divide-and-conquer link (X08) included. Dihedrals aren't covered: several sharp peaks are clear minima (R24) | rules, skill 3 | T + I + J | T: `multimodal` (needs a calibrated detector, roadmap S3/4); code lists alternative coordinates. I: no multimodal angle or distance before iteration 3. J: which option | Detector reliability is an open technical risk (roadmap 4) |
 | R33 | Multimodal terms with a mean/sd term are exempt from C3 | skill 6 | C | stop-criteria evaluator | |
 | R34 | No tabulated potentials | rules | I | renderer has no tabulated type | |
 
@@ -110,7 +111,7 @@ review answers at the end.
 | S05 | Survey tags: near-linear (mean > 150° or p99 > 170°), flat (dihedral with no clear peak), planar (near 0/180° with sd < 20°), unimodal | skill 3 | T | computed from AA distributions (`describe_distribution` flags); the 150°/170° `near_linear` tag is for standalone angles only; any angle in a dihedral uses the 140° rule (R16) | Q1 |
 | S06 | Terms the CG run already reproduces need no term | skill 3 | T + warn | T: `reproduced` = CG OC ≥ 0.80 and not `mean-off`. Adding a term to a `reproduced` DOF gives a policy warning, not a rejection | accepted |
 | S07 | Iteration 2 "obvious" angles: stiff (sd ≲ 15°), unimodal, along connected beads, missed by the CG run | skill 3 | T + J | T: `obvious` = sd ≤ 15°, unimodal, chain path, not `reproduced`. J: D2 picks among `obvious` | Threshold kept 2026-12-07 (roadmap M15): a broader unimodal angle waits for iteration 3 |
-| S15 | Iteration 2 also: a close non-neighbour pair that the bonds-only run distorts gets the angle spanning it | skill 3 | T + J | T: `spans_distorted_close_pair` = the angle's outer beads are a `close_pair` (S04) that is ✗ or `mean-off` in the iteration-1 run; such an angle joins the iteration-2 set even if not stiff, never inside a constraint triangle (R18). J: D2 includes it | Confirmed by the maintainer 2026-12-07 (roadmap M16; added 2026-12-06, missed in the first pass, listed after S07 because it belongs to the same step). Conflicts with R21 on 1MNA: A03 spans the distorted pair P07, but R21 keeps A02 instead (Phase 0 accepts A03 either way; see `evals/phase0/README.md`) |
+| S15 | Iteration 2 also: a close non-neighbour pair that the bonds-only run distorts gets the angle spanning it, if that angle is unimodal; a multimodal one waits for iteration 3 (R32) | skill 3 | T + J | T: `spans_distorted_close_pair` = the angle's outer beads are a `close_pair` (S04) that is ✗ or `mean-off` in the iteration-1 run; such an angle joins the iteration-2 set even if not stiff, but never if `multimodal` (R32) or inside a constraint triangle (R18). J: D2 includes it | Multimodal angles left out 2026-12-17 (roadmap M35). Confirmed by the maintainer 2026-12-07 (roadmap M16; added 2026-12-06, missed in the first pass, listed after S07 because it belongs to the same step). Conflicts with R21 on 1MNA: A03 spans the distorted pair P07, but R21 keeps A02 instead (Phase 0 accepts A03 either way; see `evals/phase0/README.md`) |
 | S08 | Iteration 3+ candidates: terms ✗/⚠ or `mean-off` while "reasonably stiff" in AA | skill 3 | T + J | T: `stiff_enough` = angle sd ≤ 25°, dihedral whose widest peak has circular sd ≤ 40° | Q12 |
 | S09 | Near-linear angle fine in iteration 2 if no dihedral is planned through it | skill 3 | J (+ I later) | the R16 invariant catches it when a dihedral is added later | |
 | S10 | Stop: C1 stability, C2 SASA ✓ or justified ⚠, C3 unimodal ✓/⚠ and not `mean-off`, C4 mean OC ≥ 0.50, C5 plateau < 0.01; max 10 iterations | skill 6 | G | roadmap 6b; iteration budget as I | |

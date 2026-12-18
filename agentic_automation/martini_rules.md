@@ -28,6 +28,9 @@ Use existing topologies to see how others built a molecule, not as a reason to b
   bonds/constraints only. After it, measure the angles and dihedrals in AA and CG. Iteration 2 adds the
   obvious angles; from iteration 3 on, add more complex angles and dihedrals, only where the CG run
   shows they are needed.
+  Exceptions, built in full in iteration 1 because nothing else holds them together: a rigid unit,
+  with a hinge's improper (see "Rigid and fused systems"), and a divide-and-conquer link, with its
+  angles and its torsion dihedral (see "Rigid fragments joined by a rotatable bond").
 
 ## Bonds and constraints
 - Derive r0 and k from the mapped AA distribution (Boltzmann inversion, k = kT/σ²). Shaker does this
@@ -40,6 +43,8 @@ Use existing topologies to see how others built a molecule, not as a reason to b
   fused systems"), whose pairs are constraints by construction. Never build a constraint network that
   fixes the same geometry twice (it becomes rigid or singular).
 - Maximum number of constraints coming out of a bead is 4. The 5th will lead to a crash.
+- Never split the molecule. In every iteration, all beads stay connected through bonds, constraints and
+  virtual sites (a site counts as connected to its frame). Angles, dihedrals and exclusions don't count.
 - Avoid scaling bond lengths to improve SASA. Goal is to match bonded distribution.
 
 ## Angles
@@ -56,7 +61,8 @@ Use existing topologies to see how others built a molecule, not as a reason to b
   a second angle aimed at a region an existing angle already targets, when the first alone doesn't pin
   the shape. Neither belongs in iterations 1–2.
 - Use a bond/constraint for a close non-neighbour pair only when it closes a ring triangle or no angle
-  can hold it. Otherwise list the pair as a comparison target and handle it with an angle in iteration 2.
+  can hold it. Otherwise list the pair as a comparison target and handle it with an angle in iteration 2,
+  or from iteration 3 if that angle is multimodal.
   An angle doesn't remove the pair from LJ; it has to push against it with a capped k. "No angle can
   hold it" means: the angle was added and the pair is still ✗ or `mean-off` in the next run, or the
   estimator capped that angle's k (`capped from k=…` comment).
@@ -189,6 +195,13 @@ whose relative torsion has to be controlled, as in linked aromatic rings. [Aless
     then sets the torsion, and its AA profile needs no correction for non-bonded interactions between
     the fragments.
 
+  Two kinds of link term wait, as they would in any molecule: a borderline torsion (its widest peak
+  has a circular sd of 40–60°) until iteration 4, with a reason, and a linking angle or torsion angle
+  with several peaks until iteration 3 (see "Multimodal distributions"). The torsion dihedral and its
+  two angles go in together, so if one of them waits, all three do. Until then they are comparison
+  targets. A torsion with several sharp peaks doesn't wait: those are clear minima, and a proper
+  dihedral can fit them.
+
   Iteration 1 has no other bonds, angles or dihedrals between beads of the two fragments.
 - **After iteration 1, decide whether the link needs another term.** Compare it in AA and CG: its terms,
   the position of each dummy relative to the other fragment's plane, and a few pairs between the
@@ -197,7 +210,8 @@ whose relative torsion has to be controlled, as in linked aromatic rings. [Aless
 
 ## Multimodal distributions
 A single harmonic term can't reproduce a distribution with several peaks. For a multimodal angle or
-distance, go through these in order (never before iteration 3):
+distance, go through these in order (never before iteration 3, not even for an angle that spans a
+distorted close pair):
 1. **Leave it free** if the CG run already shows the peaks roughly right from bonds and non-bonded
    interactions.
 2. **Look for a unimodal coordinate for the same degree of freedom.** A multimodal term is often the

@@ -46,18 +46,11 @@ of its AA distribution is at ≥ 140° (R16), and goes back to type 1 when its l
 and the journal says so. The model keeps `set_type10` only as a repair after a crash or LINCS warnings,
 as in SKILL.md step 5, and loses `set_type1`. SKILL.md doesn't change.
 
-**D. Iteration 2 and two-peak angles (open).** Shaker's current peak detector (2026-12-08) finds two peaks in
-several angles that counted as single-peaked when M16 and M17 were decided. Two rules then clash:
-
-- S15 adds the angle spanning a distorted close pair in iteration 2, but R32 allows no multimodal term
-  before iteration 3. This concerns 2 of 3 such angles in 1MNA and 3 of 5 in TPP.
-- In TPP, PYR1-PYR3-THA1 is no longer `obvious` (80 % at 113°, 20 % at 139°). Only PYR2-PYR3-THA1 remains in
-  the set, the angle that the M17 test found not to work.
-
-*Proposal:* (1) an angle that spans a distorted close pair may be added in iteration 2 even if it is
-multimodal; (2) R21 also compares it with a same-geometry angle outside the set. In TPP that brings back
-PYR1-PYR3-THA1; 1MNA and GPC don't change. Until decided, `Candidates.iteration2` applies S07 and S15 as written,
-without R32.
+**D. Iteration 2 and two-peak angles.** Shaker's current peak detector (2026-12-08) finds two peaks in
+several angles that counted as single-peaked when M16 was decided. Two rules then clashed: S15 added the
+angle spanning a distorted close pair in iteration 2, but R32 allows no multimodal angle before iteration 3.
+*Decided 2026-12-17 (M35, RC11):* R32 holds without exceptions. Such an angle joins the iteration-2 set only
+if it is unimodal; a multimodal one is a candidate from iteration 3 on.
 
 ## Files
 
@@ -65,7 +58,8 @@ without R32.
 |---|---|---|
 | `topology.py` | The molecule as data: beads, terms, virtual sites, exclusions, rigid units. Each term keeps its iteration, rule and reason. Writes the itp; saves and loads as JSON | `write_initial_CGitp`, the estimator's formatter |
 | `tags.py` | Thresholds, candidate list with IDs, tags (`obvious`, `flat`, `close_pair`, …), iteration-2 set, alternative coordinates, comparison targets | Phase 0 `extras.py` and `scenarios.py` |
-| `build.py` | The numbers: iteration 1 (bonds, hinge or triangle, divide and conquer), new terms, `shift_ref`, `scale_k` | estimator term records, virtual-site generators, the script that built NAPH and 2T |
+| `build.py` | The numbers: new terms, `shift_ref`, `scale_k`, angle types | estimator term records |
+| `constructions.py` | What iteration 1 builds in full: rigid units (hinge or triangle) and divide and conquer | `rigid_units`, `vsite_frames`, the virtual-site generators, the script that built NAPH and 2T |
 | `policy.py` | The checks: is each action allowed now, and is the resulting topology valid | Phase 0 `check_actions` |
 | `criteria.py` | Gates G1–G3, criteria C1–C5, outcome labels | `iteration_history` records |
 
@@ -82,7 +76,7 @@ without R32.
 Checking the result, not only the request, replaces the harness's bookkeeping of what else the same step
 adds or removes.
 
-Two choices stay at the default in Phase 2, and `build.py` accepts another value so Phase 4 can offer
+Two choices stay at the default in Phase 2, and `start_topology` accepts another value so Phase 4 can offer
 them to the model: the frame (first buildable line of `vsite_frames`) and beads attached to a large
 rigid core (not joined, X06).
 
@@ -92,8 +86,9 @@ rigid core (not joined, X06).
 |---|---|
 | `topology.py` | R01, R04, R34, S01, S13 (the itp is rewritten every iteration) |
 | `tags.py` | R12, R15, R21, R24 (tag), R27, R29, R32 (tag), R37, R39, S03–S08, S11 (list), S15, X01, X09 (targets) |
-| `build.py` | R03, R07–R09, R14, R16 and R40 (type), R17 (cap), R23, R35, R36, X02–X04, X08 |
-| `policy.py` | R02, R05, R10, R11, R13, R16–R20, R22, R24, R25, R28, R30–R32, S06 (warning), S09, S10 (10 iterations), S11, X02, X04, X05, X08 |
+| `build.py` | R07–R09, R14, R16 and R40 (type), R17 (cap), R23, R35, R36, X04 |
+| `constructions.py` | R03, X02, X03, X08, X09 (what to watch) |
+| `policy.py` | R02, R05, R10, R11, R13, R16–R20, R21 (warning), R22, R24, R25, R28, R30–R32, R41, S06 (warning), S09, S10 (10 iterations), S11, X02, X04, X05, X08 |
 | `criteria.py` | R33, S02, S10, S12, X01 and X07 (G2), X10 |
 | later phases | R06, R26, R38, X06, X09 (choice): prompts. S14: notebook only |
 
@@ -112,13 +107,51 @@ Each step ends with its tests passing, for you to review.
    code uses Shaker's current one (`evals/phase0/README.md`). The tests run on the AA and iteration-1 CG
    histograms of the same runs (`tests/data/distributions/`). X01 needed no code: `rigid_units` tags the
    units. Decision D came out of this step.
-3. **Values and checks.** Tests: one accepted and one rejected case per rule in `policy.py`. Also, once:
-   compare with the Phase 0 checker on every single action and every pair of actions for the three
-   molecules, and explain each difference. Expected differences are the rules the harness never checked
-   (stages, R10, R30, virtual sites), decision C, and R22, where the harness counts two neighbouring
-   beads as bonded even if the topology has no bond between them.
-4. **Iteration 1 for virtual sites.** Tests on small synthetic molecules. Also, once: NAPH, 2T and LTRP
-   rebuilt from their AA data give the same frames, sites and terms as the runs we already have.
+3. **Values and checks. Done 2026-12-17.** One accepted and one rejected case per rule
+   (`tests/test_agent_policy.py`, `tests/test_agent_build.py`), and the iteration-1 topologies of 1MNA, GPC
+   and TPP come out of the policy as in the runs behind the fixtures. Choices where the rules left room:
+   - the stages limit which terms can be *added*; a term that is already there can be corrected or removed in
+     any iteration;
+   - the iteration-2 set is binding (M13): leaving out one of its angles is an error, unless an angle that fixes
+     the same geometry goes in. Two angles on the same geometry are an error in iteration 2 (R20); choosing the
+     one R21 doesn't prefer is a warning. The Phase 0 D2 prompt still calls the second one optional; to settle
+     in step 6;
+   - a correction that would change nothing (k at the cap, width already right) is an error, as is correcting an
+     angle that the same step switches to another type;
+   - what was already wrong before a step is a warning, so a step is only judged on what it changes;
+   - R32 also covers bonds in iteration 1. No bond of the molecules checked (1MNA, GPC, TPP, BasicParam, NAPH, 2T,
+     LTRP) has two peaks; one that did would be refused;
+   - the frame choice (X02) is checked by `check_frame`, which step 4 uses; X08 is checked here only for bonds
+     between fragments;
+   - added later the same day (M36): a step that leaves the molecule in more than one piece is rejected (R41).
+
+   Compared once with the Phase 0 checker at iteration 3 (`phase2/compare_policy.py`, outside the repo), with the
+   fixtures' tags: 395 single actions, 376 agree; 14 454 pairs (without
+   those whose two actions both fail on their own), 13 990 agree, and 416 of the others contain a single action
+   that already differs. What differs:
+
+   | the new policy | why |
+   |---|---|
+   | accepts a dihedral over a type-1 angle that reaches 140° | code switches the angle (M34) |
+   | rejects `set_type10` on an angle without a dihedral | M34; it is only a repair (the comparison assumed an unstable last run, which it also needs) |
+   | rejects corrections without effect or on an angle that is estimated again | see above; the harness only marked them as without effect, or not at all |
+   | rejects a 1-3 constraint that closes a triangle around an angle, and a removal that leaves a dihedral without its angle | the harness missed some of these cases, because it looked at the request and not at the result |
+   | accepts replacing a term (remove and add) and an angle in a triangle that the same step opens | idem |
+   | rejects removing and correcting the same term | makes no sense |
+
+4. **Iteration 1 for virtual sites. Done 2026-12-17.** `start_topology` gives the topology before the first
+   action; the other bonds of iteration 1 are actions like any other. Tests on small made-up molecules with a
+   written trajectory (`tests/test_agent_constructions.py`). Checked once outside the test suite: NAPH, 2T and LTRP built
+   from their AA data give the same itps as the runs we already have, line by line (constraint lengths to 0.001
+   nm), and `gmx grompp` accepts them (`phase2/start_check.py`, `start_grompp.py`). Choices where the rules left
+   room:
+   - the stages still hold inside a divide-and-conquer link. A borderline torsion waits for iteration 4 (R24) and a
+     flat one gets no term. A multimodal linking angle waits for iteration 3 (R32), and so does a torsion if one
+     of its own angles is multimodal. They are candidates from the start, so every run measures them;
+   - two fragments linked through more than one pair of beads still get one linking angle each: the closest to
+     linear of all of them;
+   - another frame than the first one needs a reason and has to pass `check_frame`. Each unit keeps its worst
+     reconstruction error and the reason, for the report.
 5. **Gates, criteria and labels.** One test per gate, criterion and label, each with a missing-data case
    that must give `unknown`, never a pass. Also, once: apply them to our existing runs and review the
    labels together.

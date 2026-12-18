@@ -386,3 +386,68 @@ LTRP still has 12 failing terms outside the unit, as expected after iteration 1.
 
 **Hold-out.** Not run. SPER, CIT and GSH have no rings, so they are unaffected. FMN has a rigid core, so the rule
 will apply to it.
+
+## RC11. No multimodal angle or distance before iteration 3, without exceptions (2026-12-17, M35)
+
+**What changed** (`SKILL.md` steps 3 and 4; `martini_rules.md` "Multimodal distributions" and the close-pair rule;
+rule-classification S15; `shaker/agent/tags.py`; the Phase 0 D2 set and prompts).
+
+| angle | before | after |
+|---|---|---|
+| multimodal, spans a distorted close pair | S15: iteration 2; R32: not before iteration 3 | iteration 3 or later |
+| unimodal, spans a distorted close pair | iteration 2, stiff or not | same |
+| any other multimodal angle | iteration 3 or later | same |
+
+**Why.** The two rules contradicted each other. One harmonic term can't reproduce two peaks, so the model first
+gets the terms that can be fitted well, and the next CG run shows whether the peaks appear without a term.
+
+**Test set.** Iteration-2 sets from the existing bonds-only runs. "Before" is S15 without R32.
+
+| molecule | before | after | waits for iteration 3 |
+|---|---|---|---|
+| 1MNA | 3 angles | AMD1-CO1-ARO1 | CO1-ARO1-ARO2, CO1-ARO1-ARO3 |
+| GPC | 1 angle | same | none |
+| TPP | 6 angles | PYR1-PYR3-PYR2, THA1-THA2-C1, THA2-C1-P1 | PYR2-PYR3-THA1, PYR3-THA1-THA2, C1-P1-P2 |
+
+The close pairs those angles span (two in 1MNA, three in TPP) stay without a term for one more iteration, so
+they remain comparison targets. No CG run was made with the new sets. The frozen Phase 0 fixtures keep the old
+peak detector's hints, which call these angles unimodal, so their D2 answers don't change. The language models
+haven't been re-run with the new prompt wording.
+
+**Hold-out.** Not run.
+
+## RC12. Never split the molecule (2026-12-17, M36)
+
+**What changed** (`martini_rules.md` "Bonds and constraints"; rule-classification R41; `shaker/agent/policy.py`).
+
+| | before | after |
+|---|---|---|
+| a step that leaves beads without any bond, constraint or virtual site to the rest | accepted | rejected |
+
+**Why** (the molecule itself). Beads that nothing connects drift apart, and no angle or dihedral can be defined
+over the gap. Every covalent molecule is one piece, so the rule holds for any of them.
+
+**Test set.** The topologies of all our runs are connected (1MNA, GPC, TPP, BasicParam, NAPH, 2T, LTRP), so nothing
+changes for them. In 2T the connection between the two rings is the bond between their dummies.
+
+**Hold-out.** Not run. A valid topology is never affected.
+
+## RC13. Divide and conquer: the exception to the stages, and what waits (2026-12-17)
+
+**What changed** (`martini_rules.md` "Topology basics" and the divide-and-conquer section; `SKILL.md` iteration 1;
+rule-classification R32; the wording of M35 and RC11). The code already worked this way.
+
+| | before | after |
+|---|---|---|
+| the staging rule | iteration 1 has bonds and constraints only; the exceptions were only in the sections of the two constructions | names both exceptions: rigid units and divide-and-conquer links |
+| borderline link torsion (widest peak sd 40–60°) | "if the AA torsion has clear minima" | waits for iteration 4, with a reason (R24) |
+| link angle with several peaks | not said | waits for iteration 3 (R32); the torsion and its two angles go in together (R22), so if one waits, all three do |
+| link torsion with several sharp peaks | iteration 1, but M35 said "no multimodal term" | iteration 1; M35 and R32 say "angle or distance" |
+
+**Why.** Consistency: the link follows the rules of any other molecule, except that its terms don't wait for a CG
+run to show they are needed. Spreading them over iterations 1–3 was considered and not done (user decision): it
+costs two runs, the values come from AA either way, and a loose link could distort what is attached to the
+fragments when the angles of iteration 2 are chosen.
+
+**Test set / hold-out.** Only 2T has dummies. Its torsion has one sharp peak and its angles are unimodal, so nothing
+changes for it. Not run.

@@ -1,59 +1,20 @@
-"""Tests for shaker/agent/tags.py: candidates, their tags and the sets built on them.
-
-`data/distributions` holds the survey and the AA and iteration-1 CG histograms
-of three molecules (200 ns runs), the ones behind the Phase 0 fixtures.
-"""
+"""Tests for shaker/agent/tags.py: candidates, their tags and the sets built on them."""
 
 import inspect
-import json
-from pathlib import Path
 
-import numpy as np
 import pytest
+from agent_test_data import (
+    CATEGORIES,
+    CHAIN,
+    MOLECULES,
+    Molecule,
+    measured,
+    survey_of,
+)
 
 from shaker import bonded_estimator, compare_bonded
 from shaker.agent import Candidates, Exclusion, Term, Topology, reproduced, targets
 from shaker.agent import tags as tags_module
-
-HERE = Path(__file__).parent
-FIXTURES = HERE.parent / "evals" / "phase0" / "fixtures"
-MOLECULES = ("1MNA", "GPC", "TPP")
-CATEGORIES = {"distances": "dist_tgts", "angles": "ang_tgts", "dihedrals": "dihed_tgts"}
-
-BINS = {
-    "distances": np.arange(0.1, 50, 0.2),
-    "angles": np.arange(1.0, 180, 2.0),
-    "dihedrals": np.arange(-179.0, 180, 2.0),
-}
-
-
-class Molecule:
-    """A frozen molecule: candidates, comparison and its bonds-only topology."""
-
-    def __init__(self, name):
-        data = np.load(HERE / "data" / "distributions" / f"{name}.npz")
-        self.survey = json.loads(str(data["survey"]))
-        self.targets = json.loads(str(data["targets"]))
-        aa, cg = (
-            {
-                category: {
-                    "targets": self.targets[key],
-                    "bins": data[f"bins_{category}"],
-                    "hist": data[f"{run}_{category}"],
-                }
-                for category, key in CATEGORIES.items()
-            }
-            for run in ("aa", "cg")
-        )
-        self.candidates = Candidates(self.survey, aa)
-        self.comparison = compare_bonded(aa, cg)
-        self.fixture = json.loads((FIXTURES / f"{name}.json").read_text())
-        self.topology = Topology("LIG", {b: {} for b in self.survey["neighbours"]})
-        for t in self.fixture["iteration1"]["topology"]:
-            self.topology.add(Term(t["kind"], t["beads"], 1, t["ref"], k=t.get("k")))
-
-    def names(self, candidates):
-        return [c.name for c in candidates]
 
 
 @pytest.fixture(scope="module", params=MOLECULES)
@@ -66,53 +27,10 @@ def molecules():
     return {name: Molecule(name) for name in MOLECULES}
 
 
-def survey_of(*bonds, beads="ABCDEF", dummies=None, dummy_links=()):
-    """A survey with these neighbour pairs, with `bead_neighbours`' own paths."""
-    from shaker.mapper import _bead_paths, _bead_rings
-
-    near = {b: [x for x in beads if {b, x} in map(set, bonds)] for b in beads}
-    return {
-        "neighbours": near,
-        "links": [{"beads": tuple(b), "kinds": ["direct"]} for b in bonds],
-        "rings": _bead_rings(near),
-        **_bead_paths(near),
-        "dummies": dummies or {},
-        "dummy_links": list(dummy_links),
-    }
-
-
-def gauss(category, *peaks):
-    """Histogram with peaks (centre, sd, weight), periodic for dihedrals."""
-    x = BINS[category]
-    total = np.zeros_like(x)
-    for centre, sd, weight in peaks:
-        d = x - centre
-        if category == "dihedrals":
-            d = (d + 180) % 360 - 180
-        peak = np.exp(-(d**2) / (2 * sd**2))
-        total += weight * peak / peak.sum()
-    return total / (total.sum() * np.diff(x).mean())
-
-
-def measured(**by_category):
-    """`measure_bonded_terms`-like dict from ``{"A-B": [peaks]}`` per category."""
-    return {
-        category: {
-            "targets": [term.split("-") for term in terms],
-            "bins": BINS[category],
-            "hist": [gauss(category, *peaks) for peaks in terms.values()],
-        }
-        for category, terms in by_category.items()
-    }
-
-
 def tags_of(survey, category, term, *peaks):
     return Candidates(survey, measured(**{category: {term: peaks}})).find(
         term.split("-")
     )
-
-
-CHAIN = survey_of("AB", "BC", "CD", "DE", "EF")
 
 
 class TestFrozenMolecules:
@@ -154,22 +72,15 @@ class TestFrozenMolecules:
         [
             (
                 "1MNA",
-                {
-                    "AMD1-CO1-ARO1": ["obvious", "spans P02"],
-                    "CO1-ARO1-ARO2": ["spans P06"],
-                    "CO1-ARO1-ARO3": ["spans P07"],
-                },
+                {"AMD1-CO1-ARO1": ["obvious", "spans P02"]},
             ),
             ("GPC", {"C1-P1-ALC1": ["obvious"]}),
             (
                 "TPP",
                 {
                     "PYR1-PYR3-PYR2": ["obvious"],
-                    "PYR2-PYR3-THA1": ["spans P09"],
-                    "PYR3-THA1-THA2": ["spans P15"],
                     "THA1-THA2-C1": ["obvious", "spans P20"],
                     "THA2-C1-P1": ["spans P24"],
-                    "C1-P1-P2": ["spans P27"],
                 },
             ),
         ],
@@ -373,14 +284,14 @@ class TestSameGeometry:
 class TestWithTopology:
     """A-B-C-D-E-F with A-C distorted, A-B-C broad, B-C-D and C-D-E obvious."""
 
-    def setup_method(self):
+    def setup_method(self, method=None, **other_angles):
         angles = {
             "A-B-C": [(110, 22, 1)],
             "B-C-D": [(100, 8, 1)],
             "C-D-E": [(120, 8, 1)],
             "D-E-F": [(120, 20, 1)],
             "A-B-D": [(100, 8, 1)],  # skip-bead
-        }
+        } | other_angles
         pairs = {
             "A-C": [(5.0, 0.2, 1)],
             "B-D": [(5.0, 0.2, 1)],
@@ -411,6 +322,13 @@ class TestWithTopology:
             "B-C-D": ["obvious"],
             "C-D-E": ["obvious"],
         }
+
+    def test_two_peaks_wait_for_iteration3(self):
+        # even between the beads of a distorted close pair
+        self.setup_method(**{"A-B-C": [(90, 6, 0.7), (130, 6, 0.3)]})
+        assert "multimodal" in self.candidates.find("ABC").tags
+        assert "A-B-C" not in self.iteration2()
+        assert "A-B-C" in self.later()
 
     def test_later(self):
         # not the flat torsion

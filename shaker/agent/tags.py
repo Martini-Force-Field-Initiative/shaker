@@ -27,10 +27,10 @@ OBTUSE_TRIANGLE = 150.0  # R12
 
 def targets(survey):
     """
-    What to measure, in AA and in every CG run, as the arguments of
-    `measure_bonded_terms`: every bead pair, so that close pairs and
-    end-to-end distances are always compared (R39), and the survey's chain
-    angles, skip-bead angles and chain dihedrals.
+    What to measure in AA first, as the arguments of `measure_bonded_terms`:
+    every bead pair, so that close pairs and end-to-end distances are always
+    compared (R39), and the survey's chain angles, skip-bead angles and chain
+    dihedrals. For the CG runs, see `Candidates.targets`.
     """
     return {
         "dist_tgts": list(combinations(survey["neighbours"], 2)),
@@ -44,7 +44,8 @@ def reproduced(record):
     return record["status"] == "✓" and not record["mean_off"]
 
 
-def _is_off(record):
+def is_off(record):
+    """Whether the CG run clearly misses this term: ✗ or `mean-off`."""
     return record["status"] == "✗" or record["mean_off"]
 
 
@@ -104,6 +105,8 @@ def _dihedral_tags(shape):
 class Candidates:
     """
     The candidates of one molecule, in the order they were measured.
+    `measured` keeps their AA distributions, from which the values of every
+    term are estimated.
 
     Parameters
     ----------
@@ -124,6 +127,7 @@ class Candidates:
     def __init__(self, survey, aa=None):
         self.survey = survey
         self._items = []
+        self.measured = {}
         if aa is not None:
             self.add(aa)
 
@@ -137,6 +141,17 @@ class Candidates:
         found = next((c for c in self._items if c.id == id), None)
         if found is None:
             raise KeyError(f"No candidate {id!r}")
+        return found
+
+    @property
+    def targets(self):
+        """
+        Everything to measure in every CG run, as the arguments of
+        `measure_bonded_terms`: the candidates, however they came in.
+        """
+        found = {"dist_tgts": [], "ang_tgts": [], "dihed_tgts": []}
+        for key, category in zip(found, ("distances", "angles", "dihedrals")):
+            found[key] = list(self.measured.get(category, {}).get("targets", []))
         return found
 
     def find(self, beads):
@@ -161,6 +176,13 @@ class Candidates:
                 self._items.append(
                     self._candidate(f"{kind[0].upper()}{number:02d}", beads, bins, hist)
                 )
+                kept = self.measured.setdefault(
+                    category, {"targets": [], "bins": bins, "hist": []}
+                )
+                if not np.array_equal(kept["bins"], bins):
+                    raise ValueError(f"{'-'.join(beads)}: measured with other bins")
+                kept["targets"].append(list(beads))
+                kept["hist"].append(hist)
 
     def _candidate(self, id, beads, bins, hist):
         beads = tuple(beads)
@@ -178,7 +200,7 @@ class Candidates:
             if (
                 link is None
                 and shape["mean"] < CLOSE_PAIR
-                and not self._never_interact(*beads)
+                and not self.never_interact(*beads)
             ):
                 tags.append("close_pair")
         else:
@@ -195,7 +217,7 @@ class Candidates:
     def _is_chain(self, beads):
         return all(b in self.survey["neighbours"][a] for a, b in pairwise(beads))
 
-    def _never_interact(self, a, b):
+    def never_interact(self, a, b):
         """A dummy with any bead, or beads of two fragments joined by dummies."""
         frames = self.survey["dummies"]
         return bool({a, b} & set(frames)) or any(
@@ -297,33 +319,31 @@ class Candidates:
         """
         The angles iteration 2 can add, as ``{id: [reasons]}``:
 
-        - "obvious" (S07): along neighbouring beads, unimodal, sd ≤ 15° and
-          not reproduced by the CG run;
+        - "obvious" (S07): along neighbouring beads, sd ≤ 15° and not
+          reproduced by the CG run;
         - "spans P07" (S15): between the beads of a close pair that the run
           distorts, whatever its sd.
 
-        Never in a constraint triangle or a built rigid unit (R18, X05).
+        Never multimodal (R32), nor in a constraint triangle or a built rigid
+        unit (R18, X05).
         """
         records, found = self._records(comparison), {}
         for c in self._items:
             if (
                 c.kind != "angle"
+                or "multimodal" in c.tags
                 or not self._is_chain(c.beads)
                 or not self._is_free(c, topology)
             ):
                 continue
             reasons = []
-            if (
-                c.aa["sd"] <= OBVIOUS_SD
-                and "multimodal" not in c.tags
-                and not reproduced(records[c.name])
-            ):
+            if c.aa["sd"] <= OBVIOUS_SD and not reproduced(records[c.name]):
                 reasons.append("obvious")
             pair = self.find((c.beads[0], c.beads[2]))
             if (
                 "close_pair" in pair.tags
                 and not topology.is_excluded(*pair.beads)
-                and _is_off(records[pair.name])
+                and is_off(records[pair.name])
             ):
                 reasons.append(f"spans {pair.id}")
             if reasons:

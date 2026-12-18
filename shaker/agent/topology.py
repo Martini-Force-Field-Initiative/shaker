@@ -44,6 +44,11 @@ def _same(a, b):
     return tuple(a) in (tuple(b), tuple(b)[::-1])
 
 
+def runs_through(dihedral, angle):
+    """Whether the angle is one of the dihedral's two, in either direction."""
+    return any(_same(dihedral[i : i + 3], angle) for i in (0, 1))
+
+
 @dataclass
 class Change:
     """When, by which rule (a row of plans/rule-classification.md) and why."""
@@ -179,6 +184,12 @@ class Topology:
     def find(self, beads):
         """The term on these beads, in either direction, or None."""
         return next((t for t in self.terms if _same(t.beads, beads)), None)
+
+    def dihedrals_through(self, angle):
+        """The proper and improper terms that run through these three beads."""
+        return [
+            t for t in self.terms if len(t.beads) == 4 and runs_through(t.beads, angle)
+        ]
 
     def is_excluded(self, a, b):
         """Whether the pair has an explicit exclusion."""

@@ -157,8 +157,11 @@ one `runSim` and its analysis.
         are: the bond `Da-Db`; an angle `x-a-Db` and an angle `y-b-Da`, with `x` and `y` the frame
         beads that make them closest to linear (measure the candidates); and, if the AA torsion has
         clear minima, the dihedral `i-Da-Db-j` together with its two angles `i-Da-Db` and `Da-Db-j`,
-        with `i` and `j` the frame beads that make those angles closest to 90°. No other term between
-        the two frames in this iteration. Pass `virtual_sites=list(survey["dummies"])`.
+        with `i` and `j` the frame beads that make those angles closest to 90°. Leave out for now, but
+        compare: a borderline torsion (widest peak sd 40–60°; from iteration 4, with a reason) and any
+        of these angles that is `multimodal` (from iteration 3). The dihedral and its two angles go in
+        together: if one waits, all three do. A torsion with several sharp peaks goes in now. No other
+        term between the two frames in this iteration. Pass `virtual_sites=list(survey["dummies"])`.
      3. Exclusions between every bead of one frame and every bead of the other go into `vs_lines` as
         an `[ exclusions ]` section (one line per bead of one frame, listing the other frame's beads
         by itp index).
@@ -178,7 +181,8 @@ one `runSim` and its analysis.
    (sd ≲ 15°), unimodal, along connected beads. A near-linear one is fine if no dihedral is planned
    through it. When two angles fix the same geometry, take the one further from 180° if either is
    near-linear; otherwise take the stiffer one (smaller sd). A close non-neighbour pair that the
-   bonds-only run distorts gets the angle spanning it. Still no dihedrals.
+   bonds-only run distorts gets the angle spanning it, stiff or not, if that angle is unimodal.
+   Multimodal angles wait for iteration 3, whatever they span. Still no dihedrals.
 4. **Iteration 3 onward: more complex angles and dihedrals**, only where the CG run shows they're
    needed. Candidates are terms the bonded report marks ✗/⚠ or `mean-off` while they are reasonably
    stiff in AA. Add one logical group at a time. This is also where **terms off the bonded frame**
@@ -222,7 +226,8 @@ get values for new terms (list just those in its targets), and paste them into
   production read, also saved in the `iter_*` folder). Don't edit the itp while a run is going.
 - **Before each run**, check the close non-neighbour pairs from step 3 against the itp: any pair
   closer than ~5.5 Å that is neither bonded nor spanned by an angle feels full LJ. In iteration 1
-  that's expected; include those pairs in the comparison targets and check them first.
+  that's expected, and in iteration 2 as well if the angle spanning it is multimodal; include those
+  pairs in the comparison targets and check them first.
 - Watch `CG_WAT/runSim.status`. Its first line is `runSim · running <stage>`, `runSim · done` (with the
   new `iter_*` folder) or `runSim · failed <stage>` (with the reason), plus a timestamp; the finished
   stage lines follow. Note the time before starting the `runSim` cell and only trust a status written
