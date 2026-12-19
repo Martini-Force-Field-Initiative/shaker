@@ -294,14 +294,23 @@ class Topology:
 
     def save(self, path):
         """Save everything as JSON (see `load`)."""
-        Path(path).write_text(json.dumps(asdict(self), indent=1), encoding="utf-8")
+        Path(path).write_text(json.dumps(self.to_dict(), indent=1), encoding="utf-8")
 
     @classmethod
     def load(cls, path):
         """The topology that `save` wrote."""
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+
+    def to_dict(self):
+        """Everything, as plain data for JSON (see `from_dict`)."""
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data):
+        """The topology that `to_dict` gave."""
 
         def build(kind, record):
+            record = dict(record)
             changes = [Change(**c) for c in record.pop("changes")]
             return kind(**record, changes=changes)
 

@@ -1,6 +1,8 @@
 """
-Building blocks of the parameterization agent (plans/phase2-plan.md). Nothing
-here calls a language model or GROMACS.
+Building blocks of the parameterization agent (plans/phase2-plan.md), and a
+molecule's parameterization on disk (plans/phase3-plan.md). Nothing here calls
+a language model or runs a simulation; `Parameterization.create` only asks
+GROMACS its version.
 """
 
 from .build import Action, apply_step, estimate
@@ -14,6 +16,7 @@ from .criteria import (
     criteria,
     outcome,
 )
+from .parameterization import Parameterization, ParameterizationError
 from .policy import Finding, Policy, Run, Verdict, check_frame
 from .tags import Candidate, Candidates, reproduced, targets
 from .topology import Change, Exclusion, Site, Term, Topology
@@ -27,6 +30,8 @@ __all__ = [
     "Exclusion",
     "Finding",
     "Outcome",
+    "Parameterization",
+    "ParameterizationError",
     "Policy",
     "Run",
     "Site",

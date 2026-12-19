@@ -18,7 +18,8 @@ At every decision point, a **RulesDecider** applies the rules mechanically: the 
 model has to match or beat (roadmap 1.6).
 
 Three things come with it:
-- **a project folder** that can be resumed after an interruption, with every event in a journal;
+- **a parameterization folder** (`Parameterization`) that can be resumed after an interruption, with every event
+  in a journal;
 - **run profiles:** smoke, dev and production;
 - **the parts of 6b left over from Phase 2:** the `failed` label and the objection flow (M13). Oscillation (P6)
   became a policy rule (H).
@@ -35,39 +36,41 @@ The same as a Shaker notebook:
 
 Options:
 - the profile (I);
-- for `smoke` and `dev`, the cores the project may use;
+- for `smoke` and `dev`, the cores the parameterization may use;
 - mdrun options, to replace the profile's defaults;
 - `force_mapping` (M11).
 
-The input files are read only. The project stores their paths and sha256, and a copy of the mapping.
+The input files are read only. The parameterization folder keeps their paths and sha256, and a copy of the mapping.
 
 For the test molecules, a small script outside the package builds the inputs: for 1MNA, GPC, TPP and LTRP from
 `tutorials/param_examples` (the AA files, the `.map` file, and the bead types of the database itp), for NAPH and 2T
 from our own AA runs and their mappings. Only the types are taken from an itp; its bonded terms are not used (M4,
 M14).
 
-## Project folder
+## Parameterization folder
 
 ```text
-<project>/
-  project.json     inputs (paths, sha256), resname, profile, cores, mdrun options, hardware (CPU model, cores,
-                   GPU), versions (Shaker commit, GROMACS, Python)
-  state.json       stage, iteration, every iteration's topology, open objections, outcome; versioned schema
-  journal.jsonl    one line per event (below)
+<folder>/
+  parameterization.json  inputs (paths, sha256), resname, profile, cores, mdrun options, hardware (CPU model,
+                         cores, GPU), versions (Shaker commit, GROMACS, Python)
+  state.json             stage, every iteration's topology, open objections, outcome; versioned schema
+  journal.jsonl          one line per event (below)
   mapping.json
-  lock             pid of the running process; a second process refuses to start
-  aa/              cg_mapped.gro/.xtc, SASA/AA and SASA/CG_Mapped, average structures for the constructions
-  cg/              runSim's run_dir: memion_2.gro, topol.top, initial_CG.itp, iter_*/ (run.json, metrics.json),
-                   failed_*/ (run.json, itp, logs; E)
-  replicates/r1…   one run_dir per rerun of the final itp
+  lock                   pid and host of the running process; a second process refuses to start
+  aa/                    cg_mapped.gro/.xtc, SASA/AA and SASA/CG_Mapped, average structures for the constructions
+  cg/                    runSim's run_dir: memion_2.gro, topol.top, initial_CG.itp, iter_*/ (run.json,
+                         metrics.json), failed_*/ (run.json, itp, logs; E)
+  replicates/r1…         one run_dir per rerun of the final itp
 ```
 
 - **Iteration history.** Each iteration's scores live only in its `iter_*` folder, as now (M20). No folder is ever
   pruned.
 - **State.** `state.json` keeps what `iteration_history` doesn't hold:
-  - the topology of every iteration;
-  - the decisions and objections;
+  - the topology of every iteration (only the last one can be replaced, before it runs);
+  - the open objections and the outcome;
   - the stage, and the number of journal lines it covers.
+
+  The decisions themselves are in the journal.
 
   It is written atomically (temporary file, then rename) after each completed step.
 - **Journal.** One line per event:
@@ -79,7 +82,7 @@ M14).
   - each error and retry.
 - **AA measurements.** They are not stored: they are deterministic, so a resume measures them again from the
   hash-checked inputs.
-- **No existing project is overwritten.** Creating a project in a folder that already has one is an error;
+- **Nothing is overwritten.** Creating a parameterization in a folder that isn't empty is an error;
   resuming it is a separate call.
 
 ## The run, stage by stage
@@ -217,11 +220,11 @@ for end users, whose machines won't be like ours.
 
   | | development (`smoke`, `dev`) | end users (`production`) |
   |---|---|---|
-  | runs at once | several: the reruns, and several projects | one: iterations run one after another, the decider is called between runs, one rerun |
-  | default mdrun options | `-ntmpi 1 -nt 4 -nb cpu -pin on -pinoffset <n>`, each run at its own offset inside the core set the caller gives the project | `-ntmpi 1 -nt 4 -nb cpu`, no pinning, so a run can't clash with programs pinned to the first cores |
+  | runs at once | several: the reruns, and several molecules | one: iterations run one after another, the decider is called between runs, one rerun |
+  | default mdrun options | `-ntmpi 1 -nt 4 -nb cpu -pin on -pinoffset <n>`, each run at its own offset inside the core set the caller gives the parameterization | `-ntmpi 1 -nt 4 -nb cpu`, no pinning, so a run can't clash with programs pinned to the first cores |
   | override | the caller's own mdrun options | the caller's own mdrun options |
 
-  Several projects at once need separate core sets. The exit's six molecules in `dev` run at most 18 simulations
+  Several molecules at once need separate core sets. The exit's six molecules in `dev` run at most 18 simulations
   at once, 72 cores.
 - **Why 4 CPU threads, on any machine.** Our systems are small (a few hundred to a few thousand particles), so
   GROMACS gains little from more than a few threads, and on a GPU much of the time goes to launch overhead. On our
@@ -230,13 +233,13 @@ for end users, whose machines won't be like ours.
   each; six on separate CPU cores got 16–19k each. A CPU run also never competes with Phase 4's local model, which
   runs on the GPU. A user with a big machine or a GPU can pass their own options, as `runSim` already allows.
 - **Run times here:** a 200 ns production takes 12–13 min alone and 15–18 min with six side by side, plus 1–2 min for
-  the 10 ns relaxation. A `dev` project of up to 10 iterations takes about 3–3.5 h plus analysis, then about 20 min
+  the 10 ns relaxation. A `dev` parameterization of up to 10 iterations takes about 3–3.5 h plus analysis, then about 20 min
   for its reruns; a smoke iteration about 3 min. Other machines will differ: wall time is recorded, not limited.
-- **Recorded:** `project.json` keeps the CPU model, the core count, the GPU and the mdrun options, so results from
+- **Recorded:** `parameterization.json` keeps the CPU model, the core count, the GPU and the mdrun options, so results from
   different machines can be compared.
 - **To check in the smoke run (step 5):** how `-pinoffset` maps to physical cores here (logical CPUs 0–127 are one
   per physical core and 128–255 their second threads, but GROMACS counts offsets in its own order; the mdrun log
-  prints the pinning), and the speed with more than six runs at once, which wasn't measured. Keep a project's runs on
+  prints the pinning), and the speed with more than six runs at once, which wasn't measured. Keep a parameterization's runs on
   one NUMA node.
 - **End-user defaults get a second look in Phase 6** (CLI and packaging), once the agent runs on other machines.
   `runSim`'s own default for manual users, `-pin on -nt 8` without an offset, has the same clash problem (P10) and
@@ -293,7 +296,7 @@ fits the same interface.
 
 | file | content | reuses |
 |---|---|---|
-| `project.py` | Project folder, `project.json`, `state.json`, journal, lock, resume checks | `Topology` save and load |
+| `parameterization.py` | `Parameterization`: the folder, `parameterization.json`, `state.json`, journal, lock, resume checks | `Topology` save and load |
 | `steps.py` | The automatic steps: mapping, SASA, survey, AA and CG measurements, itp writing and hashing, `runSim` with a profile, crashed or technical failure (E), analysis, reruns | Shaker's structured APIs; `start_topology` |
 | `shaker/system_builders.py` | `runSim` keeps crashed runs in `failed_*` folders; `iteration_history` lists them (E) | `_checkpoint`, `_stage_report` |
 | `deciders.py` | The decider interface (D1–D4, Phase 0 schemas), `RulesDecider`, `ReplayDecider` (recorded decisions, for tests) | `Candidates`, `Policy` |
@@ -301,7 +304,7 @@ fits the same interface.
 
 ## Resume
 
-Resuming checks the inputs' hashes against `project.json`, measures the AA again and rebuilds the runs with
+Resuming checks the inputs' hashes against `parameterization.json`, measures the AA again and rebuilds the runs with
 `Run.from_history` and the stored topologies. Then it continues from the last completed step:
 - **A run started but isn't recorded:** if its `iter_*` or `failed_*` folder exists with a `run.json` whose itp hash
   equals the topology's, it is used, crash included. Otherwise the run starts again; `runSim` clears its own partial
@@ -314,8 +317,9 @@ Resuming checks the inputs' hashes against `project.json`, measures the AA again
 
 Each step ends with its tests passing, for you to review.
 
-1. **Project folder, state and journal.** Create, refuse to overwrite, lock, atomic writes, schema version, reading
-   back. Unit tests only.
+1. **Parameterization folder, state and journal.** Create, refuse to overwrite, lock, atomic writes, schema version,
+   reading back. Unit tests only. *Done 2026-12-19:* `shaker/agent/parameterization.py`,
+   `tests/test_agent_parameterization.py`.
 2. **Automatic steps.** Each wrapper is tested with a fake for the unit tests. Real GROMACS is used in a short smoke
    run on 1MNA, outside the default test suite, as the Phase 1 checks were. The `runSim` change (E) comes first, with
    its own tests and a crash forced in the smoke run.
