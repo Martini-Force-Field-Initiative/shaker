@@ -65,6 +65,12 @@ class TestListIterations:
         result = list_iterations(tmp_path)
         assert [p.name for p in result] == ["iter_0_20260101_000000"]
 
+    def test_crashed_runs_are_not_listed(self, tmp_path):
+        (tmp_path / "iter_0_20260101_000000").mkdir()
+        (tmp_path / "failed_1_20260101_000100").mkdir()
+
+        assert [p.name for p in list_iterations(tmp_path)] == ["iter_0_20260101_000000"]
+
 
 class TestCheckpoint:
     def test_returns_none_without_cleaned_trajectory(self, tmp_path, monkeypatch):
@@ -134,6 +140,28 @@ class TestCheckpoint:
 
         remaining = list_iterations(tmp_path)
         assert [p.name.split("_")[1] for p in remaining] == ["1", "2"]
+
+    def test_numbers_continue_after_a_crashed_run(self, tmp_path):
+        _make_cleaned_traj(tmp_path)
+        (tmp_path / "iter_0_20260101_000000").mkdir()
+        (tmp_path / "failed_1_20260101_000100").mkdir()
+
+        assert _checkpoint().name.startswith("iter_2_")
+
+    def test_keep_last_prunes_crashed_runs_older_than_the_kept(self, tmp_path):
+        _make_cleaned_traj(tmp_path)
+        for name in (
+            "iter_0_20260101_000000",
+            "failed_1_20260101_000100",
+            "iter_2_20260101_000200",
+            "failed_3_20260101_000300",
+        ):
+            (tmp_path / name).mkdir()
+
+        _checkpoint(keep_last=2)  # iter_4
+
+        names = sorted(p.name.split("_")[:2] for p in tmp_path.iterdir() if p.is_dir())
+        assert names == [["failed", "3"], ["iter", "2"], ["iter", "4"]]
 
     def test_keep_last_minus_one_keeps_everything(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
@@ -469,3 +497,142 @@ class TestRunSimRunDir:
                 tmp_path / "cg_mapped.gro", resname="MOL", run_dir=tmp_path / "new"
             )
         assert not (tmp_path / "new").exists()  # checked before creating it
+
+
+_MAPPING = {"MOL": {"B1": {"type": "SC3", "charge": 0, "atoms": ["C1"]}}}
+
+
+class TestCrashedRun:
+    """runSim keeps a run whose mdrun failed as failed_<N>_* (GROMACS faked)."""
+
+    @pytest.fixture
+    def run_dir(self, tmp_path):
+        run_dir = tmp_path / "CG_WAT"
+        run_dir.mkdir()
+        for name in ("memion_2.gro", "topol.top"):
+            (run_dir / name).write_text(name)
+        (run_dir / "initial_CG.itp").write_text("v1")
+        (run_dir / "iter_0_20260101_000000").mkdir()
+        (run_dir / "step0a.pdb").write_text("an earlier run's")  # cleaned away
+        return run_dir
+
+    def _fake(self, monkeypatch, error=None, at="p", grompp_error=None):
+        """GROMACS that writes the stage logs, and fails in stage `at`."""
+        logs = {"m": "min_finished.log", "r": "prod_finished.log"}
+
+        def grompp(cmd, *, cwd, **kwargs):
+            if grompp_error and cmd[cmd.index("-o") + 1] == f"{at}.tpr":
+                raise grompp_error
+
+        def mdrun(cmd, *, cwd, **kwargs):
+            prefix = cmd[cmd.index("-deffnm") + 1]
+            if prefix != at:
+                shutil.copy(DATA / logs[prefix], cwd / f"{prefix}.log")
+                return
+            text = FINISHED_LOG.read_text().split("Finished mdrun")[0]
+            (cwd / f"{prefix}.log").write_text(text + "LINCS WARNING\n")
+            (cwd / "step12b.pdb").write_text("crash")
+            if error is not None:
+                raise error
+
+        monkeypatch.setattr(sb, "_run", grompp)
+        monkeypatch.setattr(sb, "_run_mdrun", mdrun)
+        monkeypatch.setattr(
+            sb, "_traj_cleanup", lambda *a, run_dir, **k: _make_cleaned_traj(run_dir)
+        )
+
+    def test_kept_with_its_logs_and_itp(self, run_dir, monkeypatch, capsys):
+        error = sb._GmxError(1, ["gmx", "mdrun"], output="Fatal error: LINCS")
+        self._fake(monkeypatch, error)
+
+        with pytest.raises(subprocess.CalledProcessError) as raised:
+            sb.runSim(run_dir=run_dir, mapping=_MAPPING, verbose=False)
+
+        assert raised.value is error  # raised as before, with a note
+        (failed,) = run_dir.glob("failed_*")
+        assert failed.name.startswith("failed_1_")
+        assert raised.value.__notes__ == [f"runSim kept the crashed run in {failed}"]
+        assert sorted(p.name for p in failed.iterdir()) == [
+            "gmx_run.log",
+            "initial_CG.itp",
+            "m.log",
+            "mapping.json",
+            "p.log",
+            "r.log",
+            "run.json",
+            "step12b.pdb",
+        ]
+        run = json.loads((failed / "run.json").read_text())
+        assert run["ok"] is False
+        assert run["failed"] == {"stage": "prod", "reason": "gmx exit status 1"}
+        assert list(run["stages"]) == ["min", "rel", "prod"]
+        assert run["stages"]["prod"]["flags"] == [
+            "did not finish",
+            "1 LINCS warnings",
+            "1 crash files",
+        ]
+        assert run["itp_sha256"] == {
+            "initial_CG.itp": hashlib.sha256(b"v1").hexdigest()
+        }
+        status = (run_dir / "runSim.status").read_text().splitlines()
+        assert status[0].startswith("runSim · failed prod")
+        assert status[0].endswith(f"gmx exit status 1 → {failed.name}")
+
+        # In the history, in order; list_iterations still sees only iter_*.
+        history = iteration_history(run_dir)
+        assert [h["iteration"] for h in history] == [0, 1]
+        assert history[1] == {"iteration": 1, "dir": failed, "run": run}
+        assert [p.name for p in list_iterations(run_dir)] == ["iter_0_20260101_000000"]
+
+        # The next run is iteration 2, and the table shows the crash.
+        self._fake(monkeypatch)
+        assert sb.runSim(run_dir=run_dir, verbose=False)["iter_dir"].name.startswith(
+            "iter_2_"
+        )
+        record_iteration(run_dir, note="fixed")
+        rows = capsys.readouterr().out.splitlines()
+        crashed = "✗ crashed in prod: gmx exit status 1"
+        assert rows[2].rstrip().split(None, 6) == ["1", *["–"] * 5, crashed]
+        assert rows[3].split()[-1] == "fixed"
+
+    def test_hang_in_minimization(self, run_dir, monkeypatch):
+        self._fake(monkeypatch, RuntimeError("mdrun hung (no output for 600 s)"), "m")
+
+        with pytest.raises(RuntimeError, match="hung"):
+            sb.runSim(run_dir=run_dir, verbose=False, stream_gmx=True)
+
+        (failed,) = run_dir.glob("failed_*")
+        run = json.loads((failed / "run.json").read_text())
+        assert run["failed"] == {
+            "stage": "min",
+            "reason": "mdrun hung (no output for 600 s)",
+        }
+        assert list(run["stages"]) == ["min"]
+        # Streamed output: no gmx_run.log of this run to keep.
+        assert sorted(p.name for p in failed.iterdir()) == [
+            "initial_CG.itp",
+            "m.log",
+            "run.json",
+            "step12b.pdb",
+        ]
+
+    @pytest.mark.parametrize(
+        ("error", "grompp_error", "options"),
+        [
+            (None, sb._GmxError(1, ["gmx", "grompp"]), {}),  # reproduces on rerun
+            (KeyboardInterrupt(), None, {}),
+            (sb._GmxError(1, ["gmx", "mdrun"]), None, {"keep_last": None}),
+            (sb._GmxError(1, ["gmx", "mdrun"]), None, {"cleanTraj": False}),
+        ],
+        ids=["grompp error", "interrupted", "keep_last=None", "cleanTraj=False"],
+    )
+    def test_nothing_kept(self, run_dir, monkeypatch, error, grompp_error, options):
+        self._fake(monkeypatch, error, grompp_error=grompp_error)
+
+        with pytest.raises(
+            (subprocess.CalledProcessError, KeyboardInterrupt)
+        ) as raised:
+            sb.runSim(run_dir=run_dir, verbose=False, **options)
+
+        assert not list(run_dir.glob("failed_*"))
+        assert not getattr(raised.value, "__notes__", None)

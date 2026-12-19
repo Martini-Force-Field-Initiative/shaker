@@ -8,7 +8,7 @@ from pathlib import Path
 
 import MDAnalysis as md
 
-from .helper import _bead_sizes_dict, _size_from_name, _validate_bead_types
+from .helper import _bead_sizes_dict, _gmx, _size_from_name, _validate_bead_types
 from .system_builders import _run
 
 
@@ -52,7 +52,8 @@ def run_SASA(
         `resname`. Can be used to exclude parts of the molecule from analysis.
         Default is "all".
     gmx_loc : str, optional
-        Prefix/path to the GROMACS executable directory.
+        Folder of the GROMACS executable, e.g. "/usr/local/bin". Default ""
+        uses the `gmx` on the PATH.
 
     Notes
     -----
@@ -108,7 +109,7 @@ def run_SASA(
     env["GMX_MAXBACKUP"] = "-1"  # disable #file.1# backups
 
     cmd1 = [
-        f"{gmx_loc}gmx",
+        _gmx(gmx_loc),
         "sasa",
         "-f",
         xtc,
@@ -129,7 +130,7 @@ def run_SASA(
     ]
 
     cmd2 = [
-        f"{gmx_loc}gmx",
+        _gmx(gmx_loc),
         "sasa",
         "-s",
         "gro.gro",

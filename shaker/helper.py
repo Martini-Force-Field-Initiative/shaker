@@ -3,6 +3,7 @@
 import warnings
 from functools import lru_cache
 from importlib.resources import files
+from pathlib import Path
 
 import numpy as np
 
@@ -25,6 +26,14 @@ _size_label = {"R": "regular", "S": "small", "T": "tiny", "U": "virtual"}
 _BINS_DIST = np.linspace(0, 50, 251)  # 0.2 Å
 _BINS_ANGL = np.linspace(0, 180, 91)  # 2°
 _BINS_DIHED = np.linspace(-180, 180, 181)  # 2°, the full circle once
+
+
+def _gmx(gmx_loc=""):
+    """
+    The GROMACS executable: `gmx` in the folder `gmx_loc` (with or without a
+    trailing "/"), or the `gmx` on the PATH if `gmx_loc` is empty.
+    """
+    return str(Path(gmx_loc) / "gmx") if gmx_loc else "gmx"
 
 
 def _check_bins(edges, arg, span=None):
