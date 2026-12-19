@@ -1,7 +1,8 @@
 # Phase 3 plan: orchestrator and RulesDecider
 
-Draft 2026-12-19, for review. Context: `shaker-agent-roadmap.md` sections 6, 6b, 7 and 7b, and section 7a5 (Phase 2
-status); the workflow it automates: `agentic_automation/SKILL.md`; the building blocks: `phase2-plan.md`.
+Written 2026-12-19; decisions E–J taken the same day. Context: `shaker-agent-roadmap.md` sections 6, 6b, 7 and
+7b, and section 7a5 (Phase 2 status); the workflow it automates: `agentic_automation/SKILL.md`; the building blocks:
+`phase2-plan.md`.
 
 ## What Phase 3 delivers
 
@@ -33,21 +34,24 @@ The same as a Shaker notebook:
 - the mapping, as a Shaker mapping dict with bead types (S01: the user's, never changed).
 
 Options:
-- the profile;
-- the cores to use;
+- the profile (I);
+- for `smoke` and `dev`, the cores the project may use;
+- mdrun options, to replace the profile's defaults;
 - `force_mapping` (M11).
 
 The input files are read only. The project stores their paths and sha256, and a copy of the mapping.
 
-For the test molecules, a small script outside the package builds the inputs from `tutorials/param_examples`: the
-AA files, the `.map` file, and the bead types of the database itp. Only the types are taken from the itp; its
-bonded terms are not used (M4, M14).
+For the test molecules, a small script outside the package builds the inputs: for 1MNA, GPC, TPP and LTRP from
+`tutorials/param_examples` (the AA files, the `.map` file, and the bead types of the database itp), for NAPH and 2T
+from our own AA runs and their mappings. Only the types are taken from an itp; its bonded terms are not used (M4,
+M14).
 
 ## Project folder
 
 ```text
 <project>/
-  project.json     inputs (paths, sha256), resname, profile, cores, versions (Shaker commit, GROMACS, Python)
+  project.json     inputs (paths, sha256), resname, profile, cores, mdrun options, hardware (CPU model, cores,
+                   GPU), versions (Shaker commit, GROMACS, Python)
   state.json       stage, iteration, every iteration's topology, open objections, outcome; versioned schema
   journal.jsonl    one line per event (below)
   mapping.json
@@ -90,7 +94,7 @@ bonded terms are not used (M4, M14).
 | analyse | CG measured on the same targets; comparison with the previous run; SASA; overlap; history entry | `measure_bonded_terms`, `compare_bonded`, `run_SASA`, `assess_overlap_matrix`, `record_iteration` | |
 | judge | C1–C5, outcome | `criteria`, `outcome` | a label, or go on |
 | decide | iteration 2: D2; from 3: D3 (with objection resolutions); then D4 | decider, `Policy.check`, `apply_step` | |
-| reruns | the final itp N times in parallel on separate cores (M10) | `runSim` per `replicates/r*` | |
+| reruns | the final itp N times (M10); in `dev`, side by side on separate cores (I) | `runSim` per `replicates/r*` | |
 
 After "decide", the loop goes back to "run".
 
@@ -99,7 +103,7 @@ After "decide", the loop goes back to "run".
 - **Re-asks.** A decision the policy rejects is re-asked once with the reasons, as in Phase 0. For the
   RulesDecider a rejection is a bug, so it ends the run with `failed` and the reasons in the journal.
 
-## Decisions to take
+## Decisions
 
 **E. How a crashed run is recorded.** Today `runSim` raises on a crash and keeps nothing. It writes no `iter_*`
 folder and no `run.json`, and the next call's cleanup deletes the crash's logs and crash files. Three things need the
@@ -198,26 +202,60 @@ sign is set by the run (TPP's A03: k 58.7 → 59.3), and D3 now refines the S08 
 `needs_review` would throw away a run that could be accepted over a 1 % up-down-up on a term that passes C3.
 
 **I. Profiles and cores.**
+*Decided 2026-12-19 (user decision):* `smoke` and `dev` are for developing and evaluating the agent; `production` is
+for end users, whose machines won't be like ours.
 
-| profile | runs | reruns of the final itp | can be accepted |
-|---|---|---|---|
-| smoke | shipped MDPs, production cut to 10 ns with mdrun's `-nsteps` | 1 | never: C1 is `unknown` below 200 ns (P15) |
-| dev | shipped MDPs, 200 ns | 3 | yes |
-| production | shipped MDPs, 200 ns | 1 | yes, with the report note of M10 |
+| profile | for | runs | reruns of the final itp | can be accepted |
+|---|---|---|---|---|
+| smoke | development: plumbing checks (step 5) | shipped MDPs, production cut to 10 ns with mdrun's `-nsteps 500000` | none | never: C1 reads the override from the mdrun log and is `unknown` below 200 ns (P15) |
+| dev | development: evaluation and the exit (step 6) | shipped MDPs, 200 ns | 3 (M10) | yes |
+| production | end users | shipped MDPs, 200 ns | 1 | yes, with the report note of M10 |
 
-*Proposed default:* CPU only, `-ntmpi 1 -nt 4 -nb cpu -pin on`, each run at its own `-pinoffset` within the cores
-the caller gives. That measured 16–19k ns/day each with six runs side by side, against 21–26k for one run alone on
-the GPU (P10): a 200 ns run takes 13–16 min, and nothing shares the GPU.
-Iterations of one project run one after the other; the reruns, and several projects, run side by side on separate
-cores. A GPU option stays, for one run at a time.
+- **No reruns in smoke.** Reruns start only once C1–C5 pass, which never happens in smoke. The rerun path is tested
+  with the fake runner (step 4) and for real in the exit.
+- **Where runs go:**
+
+  | | development (`smoke`, `dev`) | end users (`production`) |
+  |---|---|---|
+  | runs at once | several: the reruns, and several projects | one: iterations run one after another, the decider is called between runs, one rerun |
+  | default mdrun options | `-ntmpi 1 -nt 4 -nb cpu -pin on -pinoffset <n>`, each run at its own offset inside the core set the caller gives the project | `-ntmpi 1 -nt 4 -nb cpu`, no pinning, so a run can't clash with programs pinned to the first cores |
+  | override | the caller's own mdrun options | the caller's own mdrun options |
+
+  Several projects at once need separate core sets. The exit's six molecules in `dev` run at most 18 simulations
+  at once, 72 cores.
+- **Why 4 CPU threads, on any machine.** Our systems are small (a few hundred to a few thousand particles), so
+  GROMACS gains little from more than a few threads, and on a GPU much of the time goes to launch overhead. On our
+  machine (P10: 2 × 64 cores, 256 hardware threads, one H200; 639 particles) one run alone gets 22–24k ns/day on
+  1–6 CPU threads, 15k on 8, and 21–26k on the GPU, so the GPU gains nothing. Six runs sharing the GPU got 1.28k
+  each; six on separate CPU cores got 16–19k each. A CPU run also never competes with Phase 4's local model, which
+  runs on the GPU. A user with a big machine or a GPU can pass their own options, as `runSim` already allows.
+- **Run times here:** a 200 ns production takes 12–13 min alone and 15–18 min with six side by side, plus 1–2 min for
+  the 10 ns relaxation. A `dev` project of up to 10 iterations takes about 3–3.5 h plus analysis, then about 20 min
+  for its reruns; a smoke iteration about 3 min. Other machines will differ: wall time is recorded, not limited.
+- **Recorded:** `project.json` keeps the CPU model, the core count, the GPU and the mdrun options, so results from
+  different machines can be compared.
+- **To check in the smoke run (step 5):** how `-pinoffset` maps to physical cores here (logical CPUs 0–127 are one
+  per physical core and 128–255 their second threads, but GROMACS counts offsets in its own order; the mdrun log
+  prints the pinning), and the speed with more than six runs at once, which wasn't measured. Keep a project's runs on
+  one NUMA node.
+- **End-user defaults get a second look in Phase 6** (CLI and packaging), once the agent runs on other machines.
+  `runSim`'s own default for manual users, `-pin on -nt 8` without an offset, has the same clash problem (P10) and
+  stays as it is in Phase 3.
 
 **J. Which molecules the exit is scored on.**
-- **The roadmap names** 1MNA, GPC and TPP.
-- **The 7b test set** has gained LTRP, for virtual sites.
-- **NAPH and 2T** are the reference cases for the two constructions.
-
-*Proposed:* the exit is scored on 1MNA, GPC, TPP and LTRP. NAPH and 2T are run as construction checks and reported,
-but not scored. The hold-outs (SPER, CIT, GSH, FMN) are not run before Phase 5.
+*Decided 2026-12-19 (user decision):* all six molecules of the 7b test set: 1MNA, GPC, TPP, LTRP (virtual sites),
+NAPH (the hinge) and 2T (divide and conquer). The hold-outs (SPER, CIT, GSH, FMN) are not run before Phase 5.
+- **Why all six.** The scores are the baseline that Phase 4's language model must match or beat, and the Phase 4 exit
+  compares on the whole test set. Without NAPH and 2T it would have no baseline for them. 2T is the only
+  divide-and-conquer molecule and has decisions to make after iteration 1. NAPH has little to decide (its five beads
+  are one rigid unit; only the hinge's improper can be refined), but it checks the construction path end to end.
+- **The roadmap's Phase 3 exit** named only 1MNA, GPC and TPP, written before the other three joined the test set
+  (M21, M22); it now names all six.
+- **A score isn't an acceptance.** A `not_acceptable` label is a valid result; the exit needs the runs done and
+  documented. From the existing runs, 1MNA and GPC may end `accepted_with_caveats` (SASA within 10 %, M41), TPP
+  likely `not_acceptable` (9 failing pairs with no allowed action, M39), NAPH accepted quickly; LTRP and 2T are open.
+  These come from snapshots, not RulesDecider runs.
+- **Cost:** the six side by side in `dev`, at most 18 simulations at once (72 cores), about 3.5–4 h.
 
 ## RulesDecider
 
