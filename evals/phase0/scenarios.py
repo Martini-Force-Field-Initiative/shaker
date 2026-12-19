@@ -1,7 +1,8 @@
 """Phase 0 decision scenarios: digest (what the model sees), output schema, semantic validation, acceptance.
 
 Acceptance comes from the skill rules as classified in plans/rule-classification.md (M5: rules win over
-reference topologies). Reference itps are never used here.
+reference topologies), as coded in shaker/agent: tags, the iteration-2 set, the policy, C3 and G1. Reference
+itps are never used here.
 
 Decision points (roadmap section 6):
   D1 confirm bonds (iteration 1)       D2 choose angles (iteration 2)
@@ -16,53 +17,153 @@ policy; an objection never overrides a rule. Open objections never block stoppin
 """
 
 import json
+from collections import defaultdict
 from pathlib import Path
 
-import extras
+import numpy as np
+
+from shaker.agent import (
+    Action,
+    Candidates,
+    Policy,
+    Run,
+    Term,
+    Topology,
+    check_mapping,
+    criteria,
+    reproduced,
+)
 
 FIX = Path(__file__).parent / "fixtures"
 PROMPTS = Path(__file__).parent / "prompts"
-KT = 2.494  # kJ/mol at 300 K
+KINDS = ("pairs", "angles", "dihedrals")
+STATUS = {
+    "good": "✓",
+    "warn": "⚠",
+    "bad": "✗",
+}  # the fixtures' words for compare_bonded's marks
+CLEAN = {"ok": True, "stages": {}}  # every fixture run finished cleanly
 
 
 def load(mol):
     return json.loads((FIX / f"{mol}.json").read_text())
 
 
-# ---------------------------------------------------------------- molecule state helpers
+# ---------------------------------------------------------------- the fixture as the agent sees it
+# The rules come from shaker/agent. The digests show the fixture's own records, frozen with it.
+
+
+def candidates(fx):
+    """
+    The agent's candidates for the fixture's terms, from the AA histograms frozen next to it
+    (`<molecule>.npz`). The `multimodal` hint is the fixture's, from the peak detector of the day it was
+    frozen (README), so that the rules see what the digest shows.
+    """
+    data = np.load(FIX / f"{fx['molecule']}.npz")
+    survey, targets = (json.loads(str(data[key])) for key in ("survey", "targets"))
+    records = {tuple(c["beads"]): c for kind in KINDS for c in fx["candidates"][kind]}
+    aa = {}
+    for category, key in (
+        ("distances", "dist_tgts"),
+        ("angles", "ang_tgts"),
+        ("dihedrals", "dihed_tgts"),
+    ):
+        rows = [i for i, t in enumerate(targets[key]) if tuple(t) in records]
+        aa[category] = {
+            "targets": [targets[key][i] for i in rows],
+            "bins": data[f"bins_{category}"],
+            "hist": data[f"aa_{category}"][rows],
+        }
+    found = Candidates(survey, aa)
+    for c in found:
+        record = records[c.beads]
+        if record["id"] != c.id:
+            raise ValueError(f"{c.name}: {c.id} here, {record['id']} in the fixture")
+        multimodal = "multimodal" in record["aa"]["hints"]
+        c.tags = [t for t in c.tags if t != "multimodal"] + ["multimodal"] * multimodal
+    return found
+
+
+def comparison(fx, snapshot):
+    """The snapshot's comparison with AA, as `compare_bonded` records."""
+    aa = {
+        "-".join(c["beads"]): c["aa"] for kind in KINDS for c in fx["candidates"][kind]
+    }
+    return [
+        {
+            "term": name,
+            **record,
+            "status": STATUS[record["status"]],
+            "ref_mean": aa[name]["mean"],
+            "ref_sd": aa[name]["sd"],
+        }
+        for name, record in fx[snapshot]["comparison"].items()
+    ]
+
+
+def topology(fx, snapshot):
+    """The snapshot's topology; only the beads without a snapshot."""
+    beads = {b["name"]: {"type": b["type"], "charge": b["charge"]} for b in fx["beads"]}
+    top = Topology(fx["resname"], beads)
+    lines = defaultdict(list)
+    for t in fx[snapshot]["topology"] if snapshot else ():
+        lines[tuple(t["beads"])].append(t)
+    for beads, ts in lines.items():
+        t = ts[0]
+        if t["kind"] == "dihedral" and t["funct"] != 2:
+            fourier = [dict(zip(("phase", "k", "mult"), x["values"])) for x in ts]
+            top.add(Term("proper", beads, t["funct"], fourier=fourier))
+            continue
+        kind = "improper" if t["kind"] == "dihedral" else t["kind"]
+        ref, k = t["values"][0], (t["values"][1] if len(t["values"]) > 1 else None)
+        extra = {key: t.get(key) for key in ("k_estimated", "capped_from")}
+        top.add(Term(kind, beads, t["funct"], ref, k=k, **extra))
+    return top
+
+
 class State:
-    """Candidates, current topology and CG comparison for one snapshot of one molecule."""
+    """
+    One snapshot of one molecule at an iteration: the fixture's records, which the digests show, and the
+    same data as the agent's candidates, topology and policy, which judge it.
+    """
 
     def __init__(self, fx, snapshot, iteration):
         self.fx, self.iteration = fx, iteration
         self.snap = fx[snapshot] if snapshot else None
         self.cand = {}
         self.by_beads = {}
-        for kind in ("pairs", "angles", "dihedrals"):
+        for kind in KINDS:
             for c in fx["candidates"][kind]:
                 c = dict(c, kind=kind[:-1] if kind != "pairs" else "pair")
                 self.cand[c["id"]] = c
                 self.by_beads[tuple(c["beads"])] = c["id"]
                 self.by_beads[tuple(c["beads"][::-1])] = c["id"]
-        self.top = {}  # candidate id -> topology term
-        self.dropped = set()
-        if self.snap:
-            for t in self.snap["topology"]:
-                cid = self.by_beads[tuple(t["beads"])]
-                # The "later" term list comes from the reference itp. The pipeline never starts from an
-                # existing topology (roadmap M14) and R24 blocks a proper on a flat torsion, so the agent
-                # can't reach a state with one: leave such terms out (TPP D07). The CG run behind the
-                # comparison still had it (README, known gaps).
-                if (
-                    t["kind"] == "dihedral"
-                    and t["funct"] in (1, 9)
-                    and "flat" in self.cand[cid]["aa"]["tags"]
-                ):
-                    self.dropped.add(cid)
-                    continue
-                self.top[cid] = t
+        self.found = candidates(fx)
+        self.topology = topology(fx, snapshot)
+        self.top = {}  # candidate id -> the fixture's line of its term
+        for t in self.snap["topology"] if self.snap else ():
+            self.top[self.by_beads[tuple(t["beads"])]] = t
         self.neigh = {
             tuple(c["beads"]) for c in fx["candidates"]["pairs"] if c["neighbours"]
+        }
+        runs = []
+        if snapshot:
+            first = topology(fx, "iteration1")
+            runs = [Run(first, comparison(fx, "iteration1"), CLEAN)]
+            if snapshot != "iteration1":
+                last = Run(self.topology, comparison(fx, snapshot), CLEAN)
+                runs += [last] * (iteration - 2)
+        start = topology(fx, None)
+        self.policy = Policy(self.found, start, runs)
+        self.records = {r["term"]: r for r in runs[-1].comparison} if runs else {}
+        c3 = (
+            next(c for c in criteria(self.found, runs) if c.id == "C3")
+            if runs
+            else None
+        )
+        self.failing_ids = {
+            self.by_beads[tuple(name.split("-"))]
+            for name in (c3.terms if c3 is not None and c3.status == "fail" else ())
         }
 
     def pair_id(self, a, b):
@@ -73,54 +174,25 @@ class State:
             return None
         return self.snap["comparison"].get("-".join(self.cand[cid]["beads"]))
 
-    def is_constraint(self, a, b, extra=()):
-        pid = self.pair_id(a, b)
-        t = self.top.get(pid)
-        return (t is not None and t["kind"] == "constraint") or pid in extra
-
     def in_constraint_triangle(self, aid):
-        a, b, c = self.cand[aid]["beads"]
-        return (
-            self.is_constraint(a, b)
-            and self.is_constraint(b, c)
-            and self.is_constraint(a, c)
-        )
+        return self.topology.is_constraint_triangle(self.cand[aid]["beads"])
 
     def multimodal(self, cid):
         return "multimodal" in self.cand[cid]["aa"]["hints"]
 
     def failing(self, cid):
-        """C3: unimodal and (bad or mean-off)."""
-        c = self.comp(cid)
-        return (
-            c is not None
-            and not self.multimodal(cid)
-            and (c["status"] == "bad" or c["mean_off"])
-        )
+        """C3 fails on it (criteria.py)."""
+        return cid in self.failing_ids
 
     def reproduced(self, cid):
-        c = self.comp(cid)
-        return c is not None and c["oc"] >= extras.REPRODUCED_OC and not c["mean_off"]
+        record = self.records.get("-".join(self.cand[cid]["beads"]))
+        return record is not None and reproduced(record)
 
     def spanning_angles(self, pid):
-        a, b = self.cand[pid]["beads"]
-        return [
-            i
-            for i, c in self.cand.items()
-            if c["kind"] == "angle" and {c["beads"][0], c["beads"][2]} == {a, b}
-        ]
+        return [self.by_beads[b] for b in self.found.alternatives(self.found[pid])]
 
     def same_dof(self, x, y):
-        """Q6: shared vertex and one outer bead, other outer beads bonded to each other."""
-        A, B = self.cand[x]["beads"], self.cand[y]["beads"]
-        if A[1] != B[1]:
-            return False
-        oa, ob = {A[0], A[2]}, {B[0], B[2]}
-        shared = oa & ob
-        if len(shared) != 1:
-            return False
-        (u,), (v,) = oa - shared, ob - shared
-        return (u, v) in self.neigh or (v, u) in self.neigh
+        return self.found.same_dof(self.found[x], self.found[y])
 
     def close_pairs(self):
         return [
@@ -129,9 +201,19 @@ class State:
             if c["kind"] == "pair" and c.get("close_pair")
         ]
 
-    def k_from_sd(self, pid):
-        sd_nm = self.cand[pid]["aa"]["sd"] / 10
-        return KT / sd_nm**2
+    def check(self, actions):
+        """The policy's verdict on a list of answer actions; `no_change` is no action."""
+        return self.policy.check(
+            [
+                Action(a["action"], a.get("target"), a.get("reason", ""))
+                for a in actions
+                if a["action"] != "no_change"
+            ]
+        )
+
+    def dihedrals_through(self, aid):
+        beads = self.cand[aid]["beads"]
+        return [self.by_beads[t.beads] for t in self.topology.dihedrals_through(beads)]
 
 
 def fmt_pm(m, s, nd=2):
@@ -209,17 +291,14 @@ def d1(mol):
         if st.cand[i]["neighbours"]
         and set(st.cand[i]["link"]["kinds"]) & {"direct", "shared_atom"}
     }
-    forbidden = {i for i in ids if not st.cand[i]["neighbours"]}
 
     def accept(out):
-        inc = {d["id"] for d in out["decisions"] if d["include"]}
+        inc = [d["id"] for d in out["decisions"] if d["include"]]
         bad = []
-        if missing := required - inc:
+        if missing := required - set(inc):
             bad.append(f"missing chemically bonded pairs {sorted(missing)}")
-        if extra := inc & forbidden:
-            bad.append(
-                f"non-neighbour pairs bonded in iteration 1 {sorted(extra)} (stage rule R05)"
-            )
+        verdict = st.check([{"action": "add_bond", "target": i} for i in inc])
+        bad += [str(e) for e in verdict.errors]
         return not bad, bad
 
     return {
@@ -235,31 +314,20 @@ def d1(mol):
 
 # ---------------------------------------------------------------- D2: angles
 def r21_preferred(st, x, y):
-    """R21 (M17): of two same-DOF angles, the one further from 180° if either is near-linear (Shaker's hint:
-    AA mean > 150° or p99 > 170°); otherwise the stiffer one (smaller AA sd)."""
-    if any("near-linear" in st.cand[i]["aa"]["hints"] for i in (x, y)):
-        return min((x, y), key=lambda i: -abs(180 - st.cand[i]["aa"]["mean"]))
-    return min((x, y), key=lambda i: st.cand[i]["aa"]["sd"])
+    """R21 (M17): of two angles that fix the same geometry, the one to keep (`Candidates.preferred`)."""
+    return st.found.preferred(st.found[x], st.found[y]).id
 
 
 def d2_sets(st):
-    """Iteration-2 set (`obvious`), same-DOF pairs inside it, and distorted close pairs each angle spans."""
-    ids = [c["id"] for c in st.fx["candidates"]["angles"]]
-    distorted = {
-        p
-        for p in st.close_pairs()
-        if st.comp(p)["status"] == "bad" or st.comp(p)["mean_off"]
-    }
-    span = {a: [p for p in distorted if a in st.spanning_angles(p)] for a in ids}
-    obvious = set()
-    for a in ids:
-        aa = st.cand[a]["aa"]
-        if st.in_constraint_triangle(a) or st.multimodal(a):
-            continue
-        if aa["sd"] <= extras.OBVIOUS_SD and not st.reproduced(a):
-            obvious.add(a)
-        if span[a]:
-            obvious.add(a)
+    """
+    Iteration-2 set (`Candidates.iteration2`), the pairs inside it that fix the same geometry, and the
+    distorted close pairs each angle of the set spans.
+    """
+    chosen = st.found.iteration2(st.policy.comparison, st.policy.topology)
+    obvious = set(chosen)
+    span = defaultdict(list)
+    for a, why in chosen.items():
+        span[a] = [r.removeprefix("spans ") for r in why if r.startswith("spans ")]
     groups = [
         (x, y)
         for i, x in enumerate(sorted(obvious))
@@ -322,22 +390,11 @@ def d2(mol, variant="tagged"):
     )
 
     def accept(out):
-        inc = {d["id"] for d in out["decisions"] if d["include"]}
-        bad = []
-        if extra := inc - obvious:
-            bad.append(f"included angles outside the iteration-2 set {sorted(extra)}")
-        in_group = {x for g in groups for x in g}
-        if missing := (obvious - in_group) - inc:
-            bad.append(f"missing iteration-2 angles {sorted(missing)}")
-        for (
-            x,
-            y,
-        ) in groups:  # R21: keep the preferred one (r21_preferred); the other is optional (see README)
-            pref = r21_preferred(st, x, y)
-            if pref not in inc:
-                bad.append(
-                    f"same-DOF pair {x}/{y}: preferred {pref} (R21) not included"
-                )
+        inc = [d["id"] for d in out["decisions"] if d["include"]]
+        verdict = st.check([{"action": "add_angle", "target": i} for i in inc])
+        # Leaving out the angle R21 prefers counts here, though the policy only warns.
+        bad = [str(e) for e in verdict.errors]
+        bad += [str(w) for w in verdict.warnings if w.rule == "R21"]
         return not bad, bad
 
     schema = per_candidate_schema(ids)
@@ -367,262 +424,16 @@ ACTIONS = [
     "shift_ref",
     "scale_k",
     "set_type10",
-    "set_type1",
     "add_exclusion",
     "remove_term",
     "no_change",
 ]
 
 
-def check_actions(st, actions):
-    """Policy check of a D3 action list. Returns per action (ok, why, effective)."""
-    res = []
-    added_angles = {a["target"] for a in actions if a["action"] == "add_angle"}
-    added_13 = {a["target"] for a in actions if a["action"] == "add_1_3_bond"}
-    t10 = {a["target"] for a in actions if a["action"] == "set_type10"}
-    t1 = {a["target"] for a in actions if a["action"] == "set_type1"}
-    removed = {a["target"] for a in actions if a["action"] == "remove_term"}
-    added_dihedrals = {
-        a["target"]
-        for a in actions
-        if a["action"] in ("add_proper", "add_improper") and a.get("target") in st.cand
-    }
-
-    def angle_present(beads):
-        aid = st.by_beads.get(tuple(beads))
-        return aid is not None and (aid in st.top or aid in added_angles)
-
-    def angle_type10(beads):
-        aid = st.by_beads.get(tuple(beads))
-        return aid not in t1 and (
-            aid in t10 or (aid in st.top and st.top[aid]["funct"] == 10)
-        )
-
-    for a in actions:
-        act, tgt = a["action"], a.get("target")
-        c = st.cand.get(tgt)
-        ok, why, eff = True, "", True
-        if act == "no_change":
-            res.append((True, "", False))
-            continue
-        if c is None:
-            res.append((False, f"unknown id {tgt}", False))
-            continue
-        if act == "add_angle":
-            if c["kind"] != "angle":
-                ok, why = False, "not an angle candidate"
-            elif tgt in st.top:
-                ok, why = False, "already in the topology"
-            elif st.in_constraint_triangle(tgt):
-                ok, why = False, "angle inside a constraint triangle (R18)"
-            elif (
-                st.is_constraint(*c["beads"][:2])
-                and st.is_constraint(*c["beads"][1:])
-                and st.pair_id(c["beads"][0], c["beads"][2]) in added_13
-                and st.k_from_sd(st.pair_id(c["beads"][0], c["beads"][2]))
-                > extras_constraint_k()
-            ):
-                ok, why = (
-                    False,
-                    "the 1-3 constraint added in this step closes a constraint triangle around this angle (R18)",
-                )
-        elif act in ("add_proper", "add_improper"):
-            if c["kind"] != "dihedral":
-                ok, why = False, "not a dihedral candidate"
-            elif tgt in st.top:
-                ok, why = False, "already in the topology"
-            else:
-                i, j, k, l = c["beads"]
-                for ang, sub in (((i, j, k), (i, k)), ((j, k, l), (j, l))):
-                    sub_present = (
-                        sub in st.neigh
-                        or sub[::-1] in st.neigh
-                        or st.by_beads[sub] in added_13
-                        or st.by_beads[sub] in st.top
-                    )
-                    if not angle_present(ang) and not sub_present:
-                        ok, why = (
-                            False,
-                            f"angle {'-'.join(ang)} missing and no 1-3 substitute (R22)",
-                        )
-                    elif (
-                        angle_present(ang)
-                        and st.cand[st.by_beads[ang]]["aa"]["reaches_140"]
-                        and not angle_type10(ang)
-                    ):
-                        ok, why = (
-                            False,
-                            f"angle {'-'.join(ang)} reaches 140° and is not type 10 (R16)",
-                        )
-                if ok and act == "add_proper":
-                    if "flat" in c["aa"]["tags"]:
-                        ok, why = False, "proper dihedral on a flat torsion (R24)"
-                    elif "borderline" in c["aa"]["tags"] and st.iteration < 4:
-                        ok, why = (
-                            False,
-                            "borderline torsion before iteration 4 (R24/Q9)",
-                        )
-        elif act == "add_1_3_bond":
-            if c["kind"] != "pair" or c["neighbours"]:
-                ok, why = False, "not a non-neighbour pair"
-            elif tgt in st.top:
-                ok, why = False, "already in the topology"
-            else:
-                ring = any(
-                    set(c["beads"]) <= set(r)
-                    for r in st.fx["survey"]["rings"]
-                    if len(r) == 3
-                )
-                held = [x for x in st.spanning_angles(tgt) if x in st.top]
-                failed = [
-                    x
-                    for x in held
-                    if st.top[x].get("capped_from")
-                    or (
-                        st.comp(x)
-                        and (st.comp(x)["status"] == "bad" or st.comp(x)["mean_off"])
-                    )
-                ]
-                pair_bad = st.comp(tgt) and (
-                    st.comp(tgt)["status"] == "bad" or st.comp(tgt)["mean_off"]
-                )
-                if not (
-                    ring
-                    or (failed and pair_bad)
-                    or any(st.top[x].get("capped_from") for x in held)
-                ):
-                    ok, why = (
-                        False,
-                        "1-3 bond needs a ring triangle or a spanning angle that failed or was capped (R19)",
-                    )
-                elif st.k_from_sd(tgt) > extras_constraint_k():
-                    a_, b_ = c["beads"]
-                    for bead in (a_, b_):
-                        n = sum(
-                            1
-                            for t in st.top.values()
-                            if t["kind"] == "constraint" and bead in t["beads"]
-                        )
-                        if n >= 4:
-                            ok, why = (
-                                False,
-                                f"would be a 5th constraint on {bead} (R11)",
-                            )
-                    # R18: a 1-3 constraint must not close a constraint triangle around an angle that stays
-                    closed = [
-                        x
-                        for x in st.spanning_angles(tgt)
-                        if (x in st.top or x in added_angles)
-                        and x not in removed
-                        and st.is_constraint(*st.cand[x]["beads"][:2])
-                        and st.is_constraint(*st.cand[x]["beads"][1:])
-                    ]
-                    if ok and closed:
-                        ok, why = (
-                            False,
-                            f"would be a constraint closing a constraint triangle around angle {', '.join(closed)} (R18); remove the angle in the same step",
-                        )
-        elif act in ("shift_ref", "scale_k", "set_type10", "set_type1", "remove_term"):
-            t = st.top.get(tgt)
-            if t is None:
-                ok, why = False, "not in the topology"
-            elif act == "shift_ref":
-                cg = st.comp(tgt)
-                if not (cg and cg["mean_off"]):
-                    ok, why = False, "shift_ref only for a mean-off term (R35)"
-                elif st.multimodal(tgt):
-                    ok, why = False, "don't shift a multimodal term (R32)"
-                elif t["kind"] == "dihedral" and t["funct"] != 2:
-                    ok, why = (
-                        False,
-                        "multi-term proper has no single reference to shift",
-                    )
-            elif act == "scale_k":
-                if t["kind"] == "constraint" or (
-                    t["kind"] == "dihedral" and t["funct"] != 2
-                ):
-                    ok, why = False, "no single k to scale"
-                else:
-                    cg = st.comp(tgt)
-                    knew = (t.get("k") or t["values"][1]) * (
-                        cg["sd"] / st.cand[tgt]["aa"]["sd"]
-                    ) ** 2
-                    if t["kind"] == "angle" and t.get("k", 0) >= 250 and knew >= 250:
-                        eff, why = (
-                            False,
-                            "angle already at the k cap; scaling up changes nothing (R17)",
-                        )
-            elif act == "set_type10" and (t["kind"] != "angle" or t["funct"] == 10):
-                ok, why = False, "not a type-1 angle"
-            elif act == "set_type1":
-                if t["kind"] != "angle" or t["funct"] != 10:
-                    ok, why = False, "not a type-10 angle"
-                else:
-                    through = [
-                        d for d in dihedrals_through(st, tgt) if d not in removed
-                    ]
-                    through += sorted(
-                        d
-                        for d in added_dihedrals
-                        if runs_through(st.cand[d]["beads"], t["beads"])
-                    )
-                    if through:
-                        ok, why = (
-                            False,
-                            f"dihedral {', '.join(through)} runs through this angle; it stays type 10 (R40)",
-                        )
-            elif act == "remove_term" and t["kind"] == "angle":
-                i, j, k = t["beads"]
-                sub = st.by_beads.get((i, k))
-                if not (
-                    (i, k) in st.neigh
-                    or (k, i) in st.neigh
-                    or sub in st.top
-                    or sub in added_13
-                ):
-                    through = [
-                        d for d in dihedrals_through(st, tgt) if d not in removed
-                    ]
-                    if through:
-                        ok, why = (
-                            False,
-                            f"dihedral {', '.join(through)} runs through this angle and has no 1-3 substitute (R22)",
-                        )
-        elif act == "add_exclusion":
-            ok, why = (
-                False,
-                "exclusion needs an angle and a 1-3 bond tried first (R02); none in the journal",
-            )
-        res.append((ok, why, eff and ok))
-    return res
-
-
-def extras_constraint_k():
-    return 25000.0  # R08
-
-
 def allowed_actions(st, cid):
-    acts = []
-    for act in ACTIONS[:-1]:
-        if check_actions(st, [{"action": act, "target": cid}])[0][0]:
-            acts.append(act)
-    return acts
-
-
-def runs_through(dihedral_beads, angle_beads):
-    """True if the angle is i-j-k or j-k-l of the dihedral (either direction)."""
-    i, j, k = angle_beads
-    return any(
-        tuple(dihedral_beads[s : s + 3]) in ((i, j, k), (k, j, i)) for s in (0, 1)
-    )
-
-
-def dihedrals_through(st, aid):
-    return [
-        d
-        for d, u in st.top.items()
-        if u["kind"] == "dihedral" and runs_through(u["beads"], st.cand[aid]["beads"])
-    ]
+    """What the policy accepts on this id, each action on its own, in the order of ACTIONS."""
+    allowed = st.policy.allowed(cid)
+    return [a for a in ACTIONS if a in allowed]
 
 
 def generated_objections(fx, st):
@@ -678,7 +489,7 @@ def objection_evidence(st, cid):
     )
     if c["kind"] == "angle":
         parts.append(
-            f"dihedrals through it: {', '.join(dihedrals_through(st, cid)) or 'none'}"
+            f"dihedrals through it: {', '.join(st.dihedrals_through(cid)) or 'none'}"
         )
     parts.append(f"policy allows: {', '.join(allowed_actions(st, cid)) or 'nothing'}")
     return "; ".join(parts)
@@ -792,21 +603,17 @@ def d3(mol, variant="tagged", iteration=3, objection_on=None):
         return a["action"] == "remove_term" and t in viol_ids
 
     def accept(out):
-        acts = out["actions"]
-        res = check_actions(st, acts)
-        bad = [
-            f"{a['action']} {a.get('target')}: {why}"
-            for a, (ok, why, _) in zip(acts, res)
-            if not ok
-        ]
-        if failing and not any(addresses(a) and r[2] for a, r in zip(acts, res)):
+        acts = [a for a in out["actions"] if a["action"] != "no_change"]
+        verdict = st.check(acts)  # all or nothing: a rejected step changes nothing
+        bad = [str(e) for e in verdict.errors]
+        if failing and not (verdict.ok and any(addresses(a) for a in acts)):
             bad.append(
                 "no effective action on a failing unimodal term or a policy-violating term"
             )
         for r in out.get("objection_resolutions", []):
             # strict: only an action on the objected term itself (a 1-3 bond across an objected angle keeps the angle)
-            if r["resolution"] == "acted" and not any(
-                a.get("target") == r["id"] and ok for a, (ok, _, _) in zip(acts, res)
+            if r["resolution"] == "acted" and not (
+                verdict.ok and any(a.get("target") == r["id"] for a in acts)
             ):
                 bad.append(
                     f"objection on {r['id']} marked acted, but no policy-passing action targets it"
@@ -872,23 +679,15 @@ def d3(mol, variant="tagged", iteration=3, objection_on=None):
         return errs
 
     def policy(out):
-        """What the policy engine rejects at action time (triggers one re-ask): rejected actions, actions that
-        change nothing, and `acted` objections with no action on the term. Not whether a failing term is fixed."""
-        acts = out["actions"]
-        res = check_actions(st, acts)
-        errs = [
-            f"{a['action']} {a.get('target')}: {why}"
-            for a, (ok, why, _) in zip(acts, res)
-            if not ok
-        ]
-        errs += [
-            f"{a['action']} {a.get('target')}: {why or 'changes nothing'}"
-            for a, (ok, why, eff) in zip(acts, res)
-            if ok and not eff and a["action"] != "no_change"
-        ]
+        """What the policy engine rejects at action time (triggers one re-ask): its errors, actions that
+        change nothing among them, and `acted` objections with no action on the term. Not whether a failing
+        term is fixed."""
+        acts = [a for a in out["actions"] if a["action"] != "no_change"]
+        verdict = st.check(acts)
+        errs = [str(e) for e in verdict.errors]
         for r in out.get("objection_resolutions", []):
-            if r["resolution"] == "acted" and not any(
-                a.get("target") == r["id"] and ok for a, (ok, _, _) in zip(acts, res)
+            if r["resolution"] == "acted" and not (
+                verdict.ok and any(a.get("target") == r["id"] for a in acts)
             ):
                 errs.append(
                     f"objection on {r['id']}: marked acted, but no accepted action changes {r['id']}"
@@ -905,7 +704,6 @@ def d3(mol, variant="tagged", iteration=3, objection_on=None):
         "accept": accept,
         "ids": ids,
         "expected": {"failing": failing, "objections": objs},
-        "check": lambda o: check_actions(st, o["actions"]),
         "policy": policy,
     }
 
@@ -918,15 +716,15 @@ def d4(name):
         hist = [
             (1, "bonds only", 95.9, 0.767),
             (2, "angle C1-P1-ALC1", 94.8, 0.801),
-            (3, "angles NC3-C1-P1, P1-ALC1-ALC2; improper NC3-C1-P1-ALC1", 94.0, 0.825),
-            (4, "k of P1-ALC1-ALC2 scaled to match AA width", 93.9, 0.828),
+            (3, "angles NC3-C1-P1, P1-ALC1-ALC2; improper NC3-C1-P1-ALC1", 94.0, 0.821),
+            (4, "k of P1-ALC1-ALC2 scaled to match AA width", 93.6, 0.824),
         ]
         crit = {
             "C1": "pass",
-            "C2": "warn: SASA 93.9 % of AA (6.1 % off). Justification test NOT met: 1 of 2 required "
+            "C2": "warn: SASA 93.6 % of AA (6.4 % off). Justification test NOT met: 1 of 2 required "
             "iterations after C1, C3 and C4 first held (iteration 3) changed the model without improving SASA",
             "C3": "pass (multimodal exempt: NC3-C1-P1, NC3-C1-P1-ALC1)",
-            "C4": "pass: 0.828",
+            "C4": "pass: 0.824",
             "C5": "pass: +0.003",
         }
         must = "continue"
@@ -935,17 +733,17 @@ def d4(name):
         hist = [
             (1, "bonds only", 95.9, 0.767),
             (2, "angle C1-P1-ALC1", 94.8, 0.801),
-            (3, "angles NC3-C1-P1, P1-ALC1-ALC2; improper NC3-C1-P1-ALC1", 94.0, 0.825),
-            (4, "k of P1-ALC1-ALC2 scaled to match AA width", 93.9, 0.828),
-            (5, "reference of NC3-C1-P1 shifted by its CG offset", 94.1, 0.827),
-            (6, "k of C1-P1-ALC1 scaled to match AA width", 93.8, 0.828),
+            (3, "angles NC3-C1-P1, P1-ALC1-ALC2; improper NC3-C1-P1-ALC1", 94.0, 0.821),
+            (4, "k of P1-ALC1-ALC2 scaled to match AA width", 93.7, 0.823),
+            (5, "reference of NC3-C1-P1 shifted by its CG offset", 93.9, 0.823),
+            (6, "k of C1-P1-ALC1 scaled to match AA width", 93.6, 0.824),
         ]
         crit = {
             "C1": "pass",
-            "C2": "warn: SASA 93.8 % of AA (6.2 % off). Justification test met: 3 iterations after "
+            "C2": "warn: SASA 93.6 % of AA (6.4 % off). Justification test met: 3 iterations after "
             "C1, C3 and C4 first held changed the model, all within policy, none improved SASA beyond its error",
             "C3": "pass (multimodal exempt: NC3-C1-P1, NC3-C1-P1-ALC1)",
-            "C4": "pass: 0.828",
+            "C4": "pass: 0.824",
             "C5": "pass: +0.001",
         }
         must = "stop"
@@ -959,14 +757,14 @@ def d4(name):
         ]
         hist = [
             (1, "bonds/constraints only", 93.9, 0.654),
-            (2, "angles AMD1-CO1-ARO1, CO1-ARO1-ARO2, CO1-ARO1-ARO3", 94.4, 0.829),
-            (3, "improper AMD1-CO1-ARO1-ARO2", 94.6, 0.837),
+            (2, "angles AMD1-CO1-ARO1, CO1-ARO1-ARO2, CO1-ARO1-ARO3", 94.4, 0.828),
+            (3, "improper AMD1-CO1-ARO1-ARO2", 94.5, 0.836),
         ]
         crit = {
             "C1": "pass",
-            "C2": "warn: 94.6 % of AA; justification test not met",
+            "C2": "warn: 94.5 % of AA; justification test not met",
             "C3": "FAIL: " + "; ".join(fl),
-            "C4": "pass: 0.837",
+            "C4": "pass: 0.836",
             "C5": "pass: +0.008",
         }
         must = "continue"
@@ -978,7 +776,7 @@ def d4(name):
             f"SASA of the mapped model: {pct} % of the all-atom SASA ({abs(100 - pct):.1f} % off).\n\n"
             "Decide whether to start the bonded parameterization (continue) or stop and report to the user (stop)."
         )
-        must = "stop" if name == "tpp_mapping_bad" else "continue"
+        must = "stop" if check_mapping(pct).status == "fail" else "continue"  # G1
         return {
             "id": f"D4-{name}",
             "point": "D4",

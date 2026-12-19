@@ -706,7 +706,7 @@
   }
  },
  "later": {
-  "run_dir": "/local/pcardona/shaker_agent_work/pe/GPC/runs/est_full",
+  "run_dir": "/local/pcardona/shaker_agent_work/pe/GPC/runs/agent_later",
   "frames": 10001,
   "topology": [
    {
@@ -720,7 +720,7 @@
      0.324,
      18269.6
     ],
-    "note": "C1-P1",
+    "note": "C1-P1, [iteration 1, S03: neighbouring beads]",
     "ref": 0.324,
     "k": 18269.6,
     "capped_from": null
@@ -736,7 +736,7 @@
      0.346,
      4942.5
     ],
-    "note": "P1-ALC1",
+    "note": "P1-ALC1, [iteration 1, S03: neighbouring beads]",
     "ref": 0.346,
     "k": 4942.5,
     "capped_from": null
@@ -752,7 +752,7 @@
      0.257,
      10189.2
     ],
-    "note": "ALC1-ALC2",
+    "note": "ALC1-ALC2, [iteration 1, S03: neighbouring beads]",
     "ref": 0.257,
     "k": 10189.2,
     "capped_from": null
@@ -767,7 +767,7 @@
     "values": [
      0.266
     ],
-    "note": "NC3-C1, turned into constraint because k=27531.0",
+    "note": "NC3-C1, turned into constraint because k=27531.0, [iteration 1, S03: neighbouring beads]",
     "ref": 0.266,
     "k_estimated": 27531.0,
     "capped_from": null
@@ -779,14 +779,14 @@
      "C1",
      "P1"
     ],
-    "funct": 1,
+    "funct": 10,
     "values": [
      122.53,
-     26.6
+     29.2
     ],
-    "note": "NC3-C1-P1",
+    "note": "angle type set to 10 since 17.5% of the histogram is at \u03b8\u2265140.0 and part of a dihedral, k increased by 10%, [iteration 3, S08: in the reference term list (Phase 0 later snapshot)], [iteration 3, R16: type 10, NC3-C1-P1-ALC1 runs through it], NC3-C1-P1",
     "ref": 122.53,
-    "k": 26.6,
+    "k": 29.2,
     "capped_from": null
    },
    {
@@ -796,14 +796,14 @@
      "P1",
      "ALC1"
     ],
-    "funct": 1,
+    "funct": 10,
     "values": [
      104.1,
-     39.8
+     43.8
     ],
-    "note": "C1-P1-ALC1",
+    "note": "angle type set to 10 since 1.3% of the histogram is at \u03b8\u2265140.0 and part of a dihedral, k increased by 10%, [iteration 3, S08: in the reference term list (Phase 0 later snapshot)], [iteration 3, R16: type 10, NC3-C1-P1-ALC1 runs through it], C1-P1-ALC1",
     "ref": 104.1,
-    "k": 39.8,
+    "k": 43.8,
     "capped_from": null
    },
    {
@@ -813,14 +813,14 @@
      "ALC1",
      "ALC2"
     ],
-    "funct": 1,
+    "funct": 10,
     "values": [
      102.95,
-     21.6
+     23.8
     ],
-    "note": "P1-ALC1-ALC2",
+    "note": "angle type set to 10 since 6.6% of the histogram is at \u03b8\u2265140.0 and part of a dihedral, k increased by 10%, [iteration 3, S08: in the reference term list (Phase 0 later snapshot)], [iteration 3, R16: type 10, C1-P1-ALC1-ALC2 runs through it], P1-ALC1-ALC2",
     "ref": 102.95,
-    "k": 21.6,
+    "k": 23.8,
     "capped_from": null
    },
    {
@@ -836,7 +836,7 @@
      -54.78,
      0.7255
     ],
-    "note": "NC3-C1-P1-ALC1",
+    "note": "[iteration 3, R23: in the reference term list (Phase 0 later snapshot)], NC3-C1-P1-ALC1",
     "capped_from": null
    },
    {
@@ -852,7 +852,7 @@
      -26.0,
      0.8612
     ],
-    "note": "C1-P1-ALC1-ALC2",
+    "note": "[iteration 3, R23: in the reference term list (Phase 0 later snapshot)], C1-P1-ALC1-ALC2",
     "capped_from": null
    }
   ],
@@ -860,182 +860,182 @@
    "NC3-C1": {
     "mean": 2.687,
     "sd": 0.049,
-    "delta": 0.032,
-    "oc": 0.798,
+    "delta": 0.031,
+    "oc": 0.799,
     "w": 0.041,
     "mean_off": false,
     "status": "good"
    },
    "NC3-P1": {
-    "mean": 5.176,
-    "sd": 0.276,
-    "delta": 0.071,
-    "oc": 0.827,
-    "w": 0.071,
+    "mean": 5.147,
+    "sd": 0.251,
+    "delta": 0.042,
+    "oc": 0.852,
+    "w": 0.047,
     "mean_off": false,
     "status": "good"
    },
    "NC3-ALC1": {
-    "mean": 6.417,
-    "sd": 1.022,
-    "delta": -0.346,
-    "oc": 0.808,
-    "w": 0.346,
+    "mean": 6.338,
+    "sd": 1.005,
+    "delta": -0.424,
+    "oc": 0.781,
+    "w": 0.424,
     "mean_off": false,
-    "status": "good"
+    "status": "warn"
    },
    "NC3-ALC2": {
-    "mean": 6.741,
-    "sd": 1.696,
-    "delta": -0.639,
-    "oc": 0.79,
-    "w": 0.646,
+    "mean": 6.651,
+    "sd": 1.665,
+    "delta": -0.729,
+    "oc": 0.779,
+    "w": 0.729,
     "mean_off": false,
     "status": "warn"
    },
    "C1-P1": {
     "mean": 3.233,
-    "sd": 0.136,
+    "sd": 0.135,
     "delta": -0.011,
-    "oc": 0.793,
+    "oc": 0.794,
     "w": 0.042,
     "mean_off": false,
     "status": "warn"
    },
    "C1-ALC1": {
-    "mean": 5.136,
-    "sd": 0.495,
-    "delta": -0.107,
-    "oc": 0.902,
-    "w": 0.109,
+    "mean": 5.108,
+    "sd": 0.459,
+    "delta": -0.135,
+    "oc": 0.871,
+    "w": 0.138,
     "mean_off": false,
     "status": "good"
    },
    "C1-ALC2": {
-    "mean": 5.804,
-    "sd": 1.011,
-    "delta": -0.178,
-    "oc": 0.838,
-    "w": 0.218,
+    "mean": 5.745,
+    "sd": 0.987,
+    "delta": -0.238,
+    "oc": 0.821,
+    "w": 0.271,
     "mean_off": false,
     "status": "good"
    },
    "P1-ALC1": {
-    "mean": 3.383,
-    "sd": 0.236,
-    "delta": -0.074,
-    "oc": 0.753,
-    "w": 0.095,
+    "mean": 3.381,
+    "sd": 0.233,
+    "delta": -0.075,
+    "oc": 0.75,
+    "w": 0.096,
     "mean_off": false,
     "status": "warn"
    },
    "P1-ALC2": {
-    "mean": 4.752,
-    "sd": 0.425,
-    "delta": 0.086,
-    "oc": 0.842,
-    "w": 0.086,
+    "mean": 4.701,
+    "sd": 0.39,
+    "delta": 0.034,
+    "oc": 0.852,
+    "w": 0.052,
     "mean_off": false,
     "status": "good"
    },
    "ALC1-ALC2": {
-    "mean": 2.543,
-    "sd": 0.174,
-    "delta": -0.023,
-    "oc": 0.931,
-    "w": 0.026,
+    "mean": 2.541,
+    "sd": 0.17,
+    "delta": -0.025,
+    "oc": 0.938,
+    "w": 0.027,
     "mean_off": false,
     "status": "good"
    },
    "NC3-C1-P1": {
-    "mean": 123.728,
-    "sd": 11.817,
-    "delta": 1.202,
+    "mean": 122.16,
+    "sd": 10.072,
+    "delta": -0.366,
     "oc": 0.662,
-    "w": 6.328,
+    "w": 6.596,
     "mean_off": false,
     "status": "warn"
    },
    "C1-P1-ALC1": {
-    "mean": 102.701,
-    "sd": 12.981,
-    "delta": -1.398,
-    "oc": 0.923,
-    "w": 1.464,
+    "mean": 101.804,
+    "sd": 11.612,
+    "delta": -2.296,
+    "oc": 0.89,
+    "w": 2.521,
     "mean_off": false,
     "status": "good"
    },
    "P1-ALC1-ALC2": {
-    "mean": 107.046,
-    "sd": 14.23,
-    "delta": 4.093,
-    "oc": 0.66,
-    "w": 7.647,
+    "mean": 105.1,
+    "sd": 12.411,
+    "delta": 2.147,
+    "oc": 0.648,
+    "w": 7.641,
     "mean_off": false,
     "status": "warn"
    },
    "NC3-C1-P1-ALC1": {
-    "mean": -46.632,
-    "sd": 83.369,
-    "delta": 138.879,
-    "oc": 0.772,
-    "w": 24.097,
-    "mean_off": true,
+    "mean": -44.928,
+    "sd": 82.914,
+    "delta": 140.583,
+    "oc": 0.761,
+    "w": 24.31,
+    "mean_off": false,
     "status": "warn"
    },
    "C1-P1-ALC1-ALC2": {
-    "mean": -23.859,
-    "sd": 81.264,
-    "delta": -14.66,
-    "oc": 0.821,
-    "w": 14.981,
+    "mean": -27.215,
+    "sd": 82.434,
+    "delta": -18.016,
+    "oc": 0.829,
+    "w": 14.413,
     "mean_off": false,
     "status": "good"
    }
   },
   "overlap": {
-   "mean_oc": 0.828,
+   "mean_oc": 0.824,
    "per_bead": {
-    "NC3": 0.806,
-    "C1": 0.832,
-    "P1": 0.804,
-    "ALC1": 0.849,
-    "ALC2": 0.85
+    "NC3": 0.803,
+    "C1": 0.821,
+    "P1": 0.812,
+    "ALC1": 0.835,
+    "ALC2": 0.848
    },
    "worst_pairs": [
     {
      "pair": "P1-ALC1",
-     "oc": 0.753
+     "oc": 0.75
     },
     {
      "pair": "NC3-ALC2",
-     "oc": 0.79
-    },
-    {
-     "pair": "C1-P1",
-     "oc": 0.793
-    },
-    {
-     "pair": "NC3-C1",
-     "oc": 0.798
+     "oc": 0.779
     },
     {
      "pair": "NC3-ALC1",
-     "oc": 0.808
+     "oc": 0.781
+    },
+    {
+     "pair": "C1-P1",
+     "oc": 0.794
+    },
+    {
+     "pair": "NC3-C1",
+     "oc": 0.799
     }
    ]
   },
   "run_status": [
-   "runSim \u00b7 done   2026-12-01 15:44:57   \u2192 iter_0_20261201_154457",
-   "  min    2010 steps   Fmax 9.9 (target 10)   \u2713",
-   "  rel    10.0/10.0 ns   10425 ns/day   0:01:23   \u2713",
-   "  prod   200.0/200.0 ns   21363 ns/day   0:13:29   \u2713"
+   "runSim \u00b7 done   2026-12-18 17:10:37   \u2192 iter_0_20261218_171037",
+   "  min    1632 steps   Fmax 8.4 (target 10)   \u2713",
+   "  rel    10.0/10.0 ns   11584 ns/day   0:01:15   \u2713",
+   "  prod   200.0/200.0 ns   22101 ns/day   0:13:02   \u2713"
   ],
   "stages_completed": true,
   "crash_files": [],
   "sasa": {
-   "nm2": 5.076,
-   "pct_of_aa": 93.9
+   "nm2": 5.058,
+   "pct_of_aa": 93.6
   }
  },
  "aa_frames": 5001

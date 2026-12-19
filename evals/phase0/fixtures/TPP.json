@@ -1790,7 +1790,7 @@
   }
  },
  "later": {
-  "run_dir": "/local/pcardona/shaker_agent_work/pe/TPP_v2/runs/cpu_r1",
+  "run_dir": "/local/pcardona/shaker_agent_work/pe/TPP/runs/agent_later",
   "frames": 10001,
   "topology": [
    {
@@ -1804,7 +1804,7 @@
      0.308,
      3622.4
     ],
-    "note": "PYR3-THA1",
+    "note": "PYR3-THA1, [iteration 1, S03: neighbouring beads]",
     "ref": 0.308,
     "k": 3622.4,
     "capped_from": null
@@ -1820,7 +1820,7 @@
      0.295,
      20803.5
     ],
-    "note": "PYR2-PYR3",
+    "note": "PYR2-PYR3, [iteration 1, S03: neighbouring beads]",
     "ref": 0.295,
     "k": 20803.5,
     "capped_from": null
@@ -1836,7 +1836,7 @@
      0.335,
      7397.6
     ],
-    "note": "THA2-C1",
+    "note": "THA2-C1, [iteration 1, S03: neighbouring beads]",
     "ref": 0.335,
     "k": 7397.6,
     "capped_from": null
@@ -1852,7 +1852,7 @@
      0.321,
      17510.9
     ],
-    "note": "C1-P1",
+    "note": "C1-P1, [iteration 1, S03: neighbouring beads]",
     "ref": 0.321,
     "k": 17510.9,
     "capped_from": null
@@ -1867,7 +1867,7 @@
     "values": [
      0.382
     ],
-    "note": "PYR1-PYR2, turned into constraint because k=25550.4",
+    "note": "PYR1-PYR2, turned into constraint because k=25550.4, [iteration 1, S03: neighbouring beads]",
     "ref": 0.382,
     "k_estimated": 25550.4,
     "capped_from": null
@@ -1882,7 +1882,7 @@
     "values": [
      0.451
     ],
-    "note": "PYR1-PYR3, turned into constraint because k=129005.4",
+    "note": "PYR1-PYR3, turned into constraint because k=129005.4, [iteration 1, S03: neighbouring beads]",
     "ref": 0.451,
     "k_estimated": 129005.4,
     "capped_from": null
@@ -1897,7 +1897,7 @@
     "values": [
      0.321
     ],
-    "note": "THA1-THA2, turned into constraint because k=25236.5",
+    "note": "THA1-THA2, turned into constraint because k=25236.5, [iteration 1, S03: neighbouring beads]",
     "ref": 0.321,
     "k_estimated": 25236.5,
     "capped_from": null
@@ -1912,7 +1912,7 @@
     "values": [
      0.268
     ],
-    "note": "P1-P2, turned into constraint because k=61374.5",
+    "note": "P1-P2, turned into constraint because k=61374.5, [iteration 1, S03: neighbouring beads]",
     "ref": 0.268,
     "k_estimated": 61374.5,
     "capped_from": null
@@ -1929,7 +1929,7 @@
      118.9,
      58.7
     ],
-    "note": "PYR1-PYR3-THA1",
+    "note": "[iteration 3, S08: in the reference term list (Phase 0 later snapshot)], PYR1-PYR3-THA1",
     "ref": 118.9,
     "k": 58.7,
     "capped_from": null
@@ -1946,7 +1946,7 @@
      96.65,
      10.3
     ],
-    "note": "angle type set to 10 since histogram has population at \u03b8\u2265140.0 and part of a dihedral, k increased by 10%, PYR2-PYR3-THA1",
+    "note": "angle type set to 10 since 17.0% of the histogram is at \u03b8\u2265140.0 and part of a dihedral, k increased by 10%, [iteration 3, S08: in the reference term list (Phase 0 later snapshot)], [iteration 3, R16: type 10, PYR2-PYR3-THA1-THA2 runs through it], PYR2-PYR3-THA1",
     "ref": 96.65,
     "k": 10.3,
     "capped_from": null
@@ -1963,7 +1963,7 @@
      62.94,
      126.3
     ],
-    "note": "PYR3-THA1-THA2",
+    "note": "[iteration 3, S08: in the reference term list (Phase 0 later snapshot)], PYR3-THA1-THA2",
     "ref": 62.94,
     "k": 126.3,
     "capped_from": null
@@ -1980,7 +1980,7 @@
      79.8,
      250.0
     ],
-    "note": "capped from k=567.5, THA1-THA2-C1",
+    "note": "capped from k=567.5, [iteration 3, S08: in the reference term list (Phase 0 later snapshot)], THA1-THA2-C1",
     "ref": 79.8,
     "k": 250.0,
     "capped_from": 567.5
@@ -1997,7 +1997,7 @@
      108.35,
      13.0
     ],
-    "note": "angle type set to 10 since histogram has population at \u03b8\u2265140.0 and part of a dihedral, k increased by 10%, THA2-C1-P1",
+    "note": "angle type set to 10 since 17.2% of the histogram is at \u03b8\u2265140.0 and part of a dihedral, k increased by 10%, [iteration 3, S08: in the reference term list (Phase 0 later snapshot)], [iteration 3, R16: type 10, THA1-THA2-C1-P1 runs through it], THA2-C1-P1",
     "ref": 108.35,
     "k": 13.0,
     "capped_from": null
@@ -2009,14 +2009,14 @@
      "P1",
      "P2"
     ],
-    "funct": 10,
+    "funct": 1,
     "values": [
      122.7,
-     53.3
+     48.4
     ],
-    "note": "angle type set to 10 since histogram has population at \u03b8\u2265140.0 and part of a dihedral, k increased by 10%, C1-P1-P2",
+    "note": "[iteration 3, S08: in the reference term list (Phase 0 later snapshot)], C1-P1-P2",
     "ref": 122.7,
-    "k": 53.3,
+    "k": 48.4,
     "capped_from": null
    },
    {
@@ -2033,7 +2033,7 @@
      2.562,
      1.0
     ],
-    "note": "THA1-THA2-C1-P1",
+    "note": "THA1-THA2-C1-P1, [iteration 3, R24: in the reference term list (Phase 0 later snapshot)]",
     "capped_from": null
    },
    {
@@ -2107,91 +2107,6 @@
    {
     "kind": "dihedral",
     "beads": [
-     "THA2",
-     "C1",
-     "P1",
-     "P2"
-    ],
-    "funct": 9,
-    "values": [
-     -0.3,
-     1.141,
-     1.0
-    ],
-    "note": "THA2-C1-P1-P2",
-    "capped_from": null
-   },
-   {
-    "kind": "dihedral",
-    "beads": [
-     "THA2",
-     "C1",
-     "P1",
-     "P2"
-    ],
-    "funct": 9,
-    "values": [
-     0.8,
-     0.243,
-     2.0
-    ],
-    "note": "",
-    "capped_from": null
-   },
-   {
-    "kind": "dihedral",
-    "beads": [
-     "THA2",
-     "C1",
-     "P1",
-     "P2"
-    ],
-    "funct": 9,
-    "values": [
-     150.98,
-     0.253,
-     3.0
-    ],
-    "note": "",
-    "capped_from": null
-   },
-   {
-    "kind": "dihedral",
-    "beads": [
-     "THA2",
-     "C1",
-     "P1",
-     "P2"
-    ],
-    "funct": 9,
-    "values": [
-     -173.86,
-     0.322,
-     4.0
-    ],
-    "note": "",
-    "capped_from": null
-   },
-   {
-    "kind": "dihedral",
-    "beads": [
-     "THA2",
-     "C1",
-     "P1",
-     "P2"
-    ],
-    "funct": 9,
-    "values": [
-     -140.13,
-     0.085,
-     5.0
-    ],
-    "note": "",
-    "capped_from": null
-   },
-   {
-    "kind": "dihedral",
-    "beads": [
      "PYR2",
      "PYR3",
      "THA1",
@@ -2202,7 +2117,7 @@
      -173.11,
      1.1033
     ],
-    "note": "PYR2-PYR3-THA1-THA2",
+    "note": "[iteration 3, R23: in the reference term list (Phase 0 later snapshot)], PYR2-PYR3-THA1-THA2",
     "capped_from": null
    },
    {
@@ -2218,454 +2133,454 @@
      -179.55,
      21.7942
     ],
-    "note": "PYR3-THA1-THA2-C1",
+    "note": "[iteration 3, R23: in the reference term list (Phase 0 later snapshot)], PYR3-THA1-THA2-C1",
     "capped_from": null
    }
   ],
   "comparison": {
    "PYR1-PYR2": {
-    "mean": 3.84,
+    "mean": 3.839,
     "sd": 0.092,
-    "delta": 0.018,
-    "oc": 0.909,
-    "w": 0.019,
+    "delta": 0.017,
+    "oc": 0.914,
+    "w": 0.017,
     "mean_off": false,
     "status": "good"
    },
    "PYR1-PYR3": {
     "mean": 4.502,
-    "sd": 0.022,
+    "sd": 0.021,
     "delta": -0.004,
-    "oc": 0.963,
-    "w": 0.007,
+    "oc": 0.962,
+    "w": 0.008,
     "mean_off": false,
     "status": "good"
    },
    "PYR1-THA1": {
-    "mean": 6.727,
-    "sd": 0.447,
-    "delta": 0.188,
-    "oc": 0.722,
-    "w": 0.209,
+    "mean": 6.713,
+    "sd": 0.45,
+    "delta": 0.174,
+    "oc": 0.729,
+    "w": 0.199,
     "mean_off": false,
     "status": "warn"
    },
    "PYR1-THA2": {
-    "mean": 7.093,
-    "sd": 1.39,
-    "delta": 0.309,
-    "oc": 0.341,
-    "w": 0.936,
+    "mean": 7.069,
+    "sd": 1.4,
+    "delta": 0.284,
+    "oc": 0.345,
+    "w": 0.935,
     "mean_off": false,
     "status": "bad"
    },
    "PYR1-C1": {
-    "mean": 9.732,
+    "mean": 9.708,
     "sd": 1.224,
-    "delta": 0.667,
-    "oc": 0.406,
-    "w": 0.879,
+    "delta": 0.644,
+    "oc": 0.407,
+    "w": 0.867,
     "mean_off": true,
     "status": "bad"
    },
    "PYR1-P1": {
-    "mean": 11.176,
-    "sd": 1.408,
-    "delta": 0.979,
-    "oc": 0.711,
-    "w": 0.98,
+    "mean": 11.042,
+    "sd": 1.338,
+    "delta": 0.845,
+    "oc": 0.735,
+    "w": 0.846,
     "mean_off": false,
     "status": "warn"
    },
    "PYR1-P2": {
-    "mean": 12.11,
-    "sd": 2.021,
-    "delta": 0.751,
-    "oc": 0.784,
-    "w": 0.753,
+    "mean": 11.628,
+    "sd": 1.99,
+    "delta": 0.269,
+    "oc": 0.76,
+    "w": 0.474,
     "mean_off": false,
     "status": "warn"
    },
    "PYR2-PYR3": {
-    "mean": 2.939,
-    "sd": 0.133,
-    "delta": -0.008,
-    "oc": 0.92,
-    "w": 0.018,
+    "mean": 2.935,
+    "sd": 0.132,
+    "delta": -0.012,
+    "oc": 0.921,
+    "w": 0.017,
     "mean_off": false,
     "status": "good"
    },
    "PYR2-THA1": {
-    "mean": 4.897,
-    "sd": 0.441,
-    "delta": 0.591,
-    "oc": 0.354,
-    "w": 0.591,
+    "mean": 4.902,
+    "sd": 0.444,
+    "delta": 0.595,
+    "oc": 0.355,
+    "w": 0.595,
     "mean_off": false,
     "status": "bad"
    },
    "PYR2-THA2": {
-    "mean": 5.915,
-    "sd": 0.879,
-    "delta": 0.827,
-    "oc": 0.442,
-    "w": 0.827,
+    "mean": 5.927,
+    "sd": 0.88,
+    "delta": 0.84,
+    "oc": 0.435,
+    "w": 0.84,
     "mean_off": true,
     "status": "bad"
    },
    "PYR2-C1": {
-    "mean": 8.363,
-    "sd": 0.792,
-    "delta": 0.862,
-    "oc": 0.438,
-    "w": 0.863,
+    "mean": 8.376,
+    "sd": 0.79,
+    "delta": 0.876,
+    "oc": 0.429,
+    "w": 0.877,
     "mean_off": true,
     "status": "bad"
    },
    "PYR2-P1": {
-    "mean": 9.732,
-    "sd": 1.19,
-    "delta": 0.802,
-    "oc": 0.773,
-    "w": 0.802,
+    "mean": 9.623,
+    "sd": 1.152,
+    "delta": 0.693,
+    "oc": 0.808,
+    "w": 0.693,
     "mean_off": false,
-    "status": "warn"
+    "status": "good"
    },
    "PYR2-P2": {
-    "mean": 10.638,
-    "sd": 1.98,
-    "delta": 0.402,
-    "oc": 0.781,
-    "w": 0.438,
+    "mean": 10.18,
+    "sd": 1.987,
+    "delta": -0.055,
+    "oc": 0.751,
+    "w": 0.465,
     "mean_off": false,
     "status": "warn"
    },
    "PYR3-THA1": {
-    "mean": 3.286,
+    "mean": 3.28,
     "sd": 0.257,
-    "delta": 0.209,
-    "oc": 0.746,
-    "w": 0.209,
+    "delta": 0.203,
+    "oc": 0.751,
+    "w": 0.203,
     "mean_off": false,
     "status": "warn"
    },
    "PYR3-THA2": {
-    "mean": 4.131,
-    "sd": 0.194,
-    "delta": 0.86,
-    "oc": 0.133,
-    "w": 0.86,
+    "mean": 4.128,
+    "sd": 0.193,
+    "delta": 0.857,
+    "oc": 0.132,
+    "w": 0.857,
     "mean_off": true,
     "status": "bad"
    },
    "PYR3-C1": {
-    "mean": 6.843,
-    "sd": 0.283,
-    "delta": 0.793,
-    "oc": 0.142,
-    "w": 0.793,
+    "mean": 6.84,
+    "sd": 0.28,
+    "delta": 0.791,
+    "oc": 0.14,
+    "w": 0.791,
     "mean_off": true,
     "status": "bad"
    },
    "PYR3-P1": {
-    "mean": 8.435,
-    "sd": 0.822,
-    "delta": 0.837,
-    "oc": 0.59,
-    "w": 0.837,
-    "mean_off": true,
+    "mean": 8.33,
+    "sd": 0.792,
+    "delta": 0.733,
+    "oc": 0.599,
+    "w": 0.733,
+    "mean_off": false,
     "status": "bad"
    },
    "PYR3-P2": {
-    "mean": 9.52,
-    "sd": 1.636,
-    "delta": 0.463,
-    "oc": 0.692,
-    "w": 0.522,
+    "mean": 9.102,
+    "sd": 1.633,
+    "delta": 0.045,
+    "oc": 0.681,
+    "w": 0.47,
     "mean_off": false,
     "status": "warn"
    },
    "THA1-THA2": {
-    "mean": 3.221,
+    "mean": 3.222,
     "sd": 0.098,
-    "delta": 0.01,
-    "oc": 0.949,
-    "w": 0.01,
+    "delta": 0.011,
+    "oc": 0.945,
+    "w": 0.011,
     "mean_off": false,
     "status": "good"
    },
    "THA1-C1": {
-    "mean": 4.375,
-    "sd": 0.209,
-    "delta": 0.169,
-    "oc": 0.588,
-    "w": 0.169,
+    "mean": 4.372,
+    "sd": 0.207,
+    "delta": 0.166,
+    "oc": 0.591,
+    "w": 0.166,
     "mean_off": true,
     "status": "bad"
    },
    "THA1-P1": {
-    "mean": 5.791,
-    "sd": 1.003,
-    "delta": -0.389,
-    "oc": 0.406,
-    "w": 0.601,
-    "mean_off": false,
+    "mean": 5.648,
+    "sd": 0.975,
+    "delta": -0.532,
+    "oc": 0.366,
+    "w": 0.671,
+    "mean_off": true,
     "status": "bad"
    },
    "THA1-P2": {
-    "mean": 6.953,
-    "sd": 1.739,
-    "delta": -0.736,
-    "oc": 0.597,
-    "w": 0.919,
-    "mean_off": false,
+    "mean": 6.556,
+    "sd": 1.757,
+    "delta": -1.133,
+    "oc": 0.524,
+    "w": 1.249,
+    "mean_off": true,
     "status": "bad"
    },
    "THA2-C1": {
-    "mean": 3.414,
-    "sd": 0.185,
-    "delta": 0.066,
-    "oc": 0.881,
-    "w": 0.066,
+    "mean": 3.416,
+    "sd": 0.188,
+    "delta": 0.068,
+    "oc": 0.882,
+    "w": 0.068,
     "mean_off": false,
     "status": "good"
    },
    "THA2-P1": {
-    "mean": 5.695,
-    "sd": 0.319,
-    "delta": 0.534,
-    "oc": 0.439,
+    "mean": 5.686,
+    "sd": 0.313,
+    "delta": 0.526,
+    "oc": 0.436,
     "w": 0.583,
     "mean_off": false,
     "status": "bad"
    },
    "THA2-P2": {
-    "mean": 7.359,
-    "sd": 0.711,
-    "delta": 0.412,
-    "oc": 0.807,
-    "w": 0.412,
+    "mean": 7.189,
+    "sd": 0.715,
+    "delta": 0.241,
+    "oc": 0.854,
+    "w": 0.249,
     "mean_off": false,
     "status": "good"
    },
    "C1-P1": {
     "mean": 3.231,
-    "sd": 0.138,
-    "delta": 0.023,
-    "oc": 0.912,
-    "w": 0.023,
+    "sd": 0.137,
+    "delta": 0.024,
+    "oc": 0.917,
+    "w": 0.024,
     "mean_off": false,
     "status": "good"
    },
    "C1-P2": {
-    "mean": 5.257,
-    "sd": 0.224,
-    "delta": 0.152,
-    "oc": 0.602,
-    "w": 0.178,
+    "mean": 5.295,
+    "sd": 0.236,
+    "delta": 0.19,
+    "oc": 0.581,
+    "w": 0.196,
     "mean_off": false,
     "status": "bad"
    },
    "P1-P2": {
     "mean": 2.696,
-    "sd": 0.029,
+    "sd": 0.027,
     "delta": 0.019,
-    "oc": 0.906,
+    "oc": 0.904,
     "w": 0.019,
     "mean_off": false,
     "status": "good"
    },
    "PYR1-PYR2-PYR3": {
-    "mean": 82.657,
-    "sd": 1.812,
-    "delta": 0.011,
-    "oc": 0.976,
-    "w": 0.084,
+    "mean": 82.701,
+    "sd": 1.788,
+    "delta": 0.055,
+    "oc": 0.971,
+    "w": 0.075,
     "mean_off": false,
     "status": "good"
    },
    "PYR1-PYR3-PYR2": {
-    "mean": 57.097,
-    "sd": 1.001,
-    "delta": 0.129,
-    "oc": 0.764,
-    "w": 0.542,
+    "mean": 57.11,
+    "sd": 1.004,
+    "delta": 0.142,
+    "oc": 0.767,
+    "w": 0.536,
     "mean_off": false,
     "status": "warn"
    },
    "PYR1-PYR3-THA1": {
-    "mean": 119.391,
-    "sd": 11.799,
-    "delta": 0.488,
-    "oc": 0.741,
-    "w": 2.926,
+    "mean": 119.101,
+    "sd": 11.87,
+    "delta": 0.198,
+    "oc": 0.737,
+    "w": 2.945,
     "mean_off": false,
     "status": "warn"
    },
    "PYR2-PYR1-PYR3": {
-    "mean": 40.248,
-    "sd": 1.895,
-    "delta": -0.128,
-    "oc": 0.884,
-    "w": 0.409,
+    "mean": 40.208,
+    "sd": 1.876,
+    "delta": -0.168,
+    "oc": 0.877,
+    "w": 0.419,
     "mean_off": false,
     "status": "good"
    },
    "PYR2-PYR3-THA1": {
-    "mean": 104.868,
-    "sd": 14.049,
-    "delta": 8.215,
-    "oc": 0.29,
-    "w": 18.529,
+    "mean": 105.236,
+    "sd": 14.3,
+    "delta": 8.583,
+    "oc": 0.296,
+    "w": 18.51,
     "mean_off": false,
     "status": "bad"
    },
    "PYR3-THA1-THA2": {
-    "mean": 79.063,
-    "sd": 4.93,
-    "delta": 16.118,
-    "oc": 0.234,
-    "w": 16.118,
+    "mean": 79.054,
+    "sd": 4.829,
+    "delta": 16.109,
+    "oc": 0.23,
+    "w": 16.109,
     "mean_off": true,
     "status": "bad"
    },
    "THA1-THA2-C1": {
-    "mean": 82.642,
-    "sd": 4.515,
-    "delta": 2.842,
-    "oc": 0.706,
-    "w": 2.843,
+    "mean": 82.547,
+    "sd": 4.473,
+    "delta": 2.747,
+    "oc": 0.712,
+    "w": 2.748,
     "mean_off": false,
     "status": "warn"
    },
    "THA2-C1-P1": {
-    "mean": 118.829,
-    "sd": 10.617,
-    "delta": 10.475,
-    "oc": 0.368,
-    "w": 17.83,
+    "mean": 118.464,
+    "sd": 10.435,
+    "delta": 10.11,
+    "oc": 0.36,
+    "w": 17.809,
     "mean_off": false,
     "status": "bad"
    },
    "C1-P1-P2": {
-    "mean": 125.982,
-    "sd": 8.432,
-    "delta": 3.282,
-    "oc": 0.584,
-    "w": 6.579,
+    "mean": 127.758,
+    "sd": 9.707,
+    "delta": 5.059,
+    "oc": 0.561,
+    "w": 7.187,
     "mean_off": false,
     "status": "bad"
    },
    "PYR1-PYR2-PYR3-THA1": {
-    "mean": 175.421,
-    "sd": 65.761,
-    "delta": -7.143,
-    "oc": 0.697,
-    "w": 13.662,
+    "mean": -179.998,
+    "sd": 66.393,
+    "delta": -2.562,
+    "oc": 0.693,
+    "w": 12.991,
     "mean_off": false,
     "status": "warn"
    },
    "PYR1-PYR3-THA1-THA2": {
-    "mean": -166.031,
-    "sd": 95.088,
-    "delta": 20.982,
-    "oc": 0.464,
-    "w": 30.033,
+    "mean": -176.521,
+    "sd": 96.19,
+    "delta": 10.492,
+    "oc": 0.463,
+    "w": 30.062,
     "mean_off": false,
     "status": "bad"
    },
    "PYR2-PYR1-PYR3-THA1": {
-    "mean": -43.245,
-    "sd": 98.567,
-    "delta": -51.683,
+    "mean": -3.365,
+    "sd": 91.252,
+    "delta": -11.803,
     "oc": 0.45,
-    "w": 22.05,
+    "w": 21.242,
     "mean_off": false,
     "status": "bad"
    },
    "PYR2-PYR3-THA1-THA2": {
-    "mean": -172.939,
-    "sd": 76.181,
-    "delta": 8.212,
-    "oc": 0.662,
-    "w": 19.736,
+    "mean": -176.386,
+    "sd": 75.718,
+    "delta": 4.765,
+    "oc": 0.663,
+    "w": 19.358,
     "mean_off": false,
     "status": "warn"
    },
    "PYR3-THA1-THA2-C1": {
-    "mean": -179.809,
-    "sd": 19.994,
-    "delta": -0.257,
-    "oc": 0.906,
-    "w": 1.334,
+    "mean": -179.502,
+    "sd": 19.633,
+    "delta": 0.05,
+    "oc": 0.89,
+    "w": 1.504,
     "mean_off": false,
     "status": "good"
    },
    "THA1-THA2-C1-P1": {
-    "mean": 1.063,
-    "sd": 85.25,
-    "delta": 177.114,
-    "oc": 0.543,
-    "w": 38.604,
+    "mean": 10.507,
+    "sd": 79.732,
+    "delta": -173.442,
+    "oc": 0.475,
+    "w": 45.399,
     "mean_off": true,
     "status": "bad"
    },
    "THA2-C1-P1-P2": {
-    "mean": -20.584,
-    "sd": 102.875,
-    "delta": 160.582,
-    "oc": 0.831,
-    "w": 15.754,
-    "mean_off": true,
-    "status": "good"
+    "mean": -3.162,
+    "sd": 88.011,
+    "delta": 178.004,
+    "oc": 0.681,
+    "w": 32.323,
+    "mean_off": false,
+    "status": "warn"
    }
   },
   "overlap": {
-   "mean_oc": 0.641,
+   "mean_oc": 0.638,
    "per_bead": {
-    "PYR1": 0.691,
-    "PYR2": 0.66,
+    "PYR1": 0.693,
+    "PYR2": 0.659,
     "PYR3": 0.598,
-    "THA1": 0.623,
-    "THA2": 0.57,
-    "C1": 0.567,
-    "P1": 0.677,
-    "P2": 0.738
+    "THA1": 0.609,
+    "THA2": 0.576,
+    "C1": 0.564,
+    "P1": 0.681,
+    "P2": 0.722
    },
    "worst_pairs": [
     {
      "pair": "PYR3-THA2",
-     "oc": 0.133
+     "oc": 0.132
     },
     {
      "pair": "PYR3-C1",
-     "oc": 0.142
+     "oc": 0.14
     },
     {
      "pair": "PYR1-THA2",
-     "oc": 0.341
+     "oc": 0.345
     },
     {
      "pair": "PYR2-THA1",
-     "oc": 0.354
+     "oc": 0.355
     },
     {
-     "pair": "PYR1-C1",
-     "oc": 0.406
+     "pair": "THA1-P1",
+     "oc": 0.366
     }
    ]
   },
   "run_status": [
-   "runSim \u00b7 done   2026-12-03 16:44:29   \u2192 iter_0_20261203_164429",
-   "  min    2031 steps   Fmax 9.5 (target 10)   \u2713",
-   "  rel    10.0/10.0 ns   10955 ns/day   0:01:19   \u2713",
-   "  prod   200.0/200.0 ns   21397 ns/day   0:13:28   \u2713"
+   "runSim \u00b7 done   2026-12-18 17:11:04   \u2192 iter_0_20261218_171104",
+   "  min    1927 steps   Fmax 7.3 (target 10)   \u2713",
+   "  rel    10.0/10.0 ns   11158 ns/day   0:01:17   \u2713",
+   "  prod   200.0/200.0 ns   21448 ns/day   0:13:26   \u2713"
   ],
   "stages_completed": true,
   "crash_files": [],
   "sasa": {
-   "nm2": 7.388,
-   "pct_of_aa": 104.1
+   "nm2": 7.337,
+   "pct_of_aa": 103.4
   }
  },
  "aa_frames": 5001

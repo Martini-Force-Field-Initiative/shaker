@@ -45,6 +45,7 @@ M7). Last updated 2026-12-04.
 | M34 | **Code sets the angle type, 1 or 10 (2026-12-17, user decision).** An angle becomes type 10 when a dihedral is added through it and at least 1 % of its AA distribution is at ≥ 140° (R16, M18), and type 1 again when the last dihedral through it is removed (R40). | Either switch re-estimates the angle from the AA data; an earlier shift or scaling of it is lost and the journal says so. The D3 action `set_type1` goes; `set_type10` stays as a repair after a crash or LINCS warnings (SKILL.md step 5). R16, R40. The notebook skill doesn't change: there the agent still edits the type by hand. |
 | M35 | **No multimodal angle or distance before iteration 3, without exceptions (2026-12-17, user decision).** This includes the angles of a divide-and-conquer link, but not its torsion: a proper dihedral can fit several sharp peaks, so it still goes in in iteration 1 (R24, X08). An angle that spans a distorted close pair joins the iteration-2 set only if it is unimodal (narrows M16). | SKILL.md steps 3 and 4, `martini_rules.md` ("Multimodal distributions" and the close-pair rule), S15, `Candidates.iteration2`, the Phase 0 D2 set and prompts (`rule-changes.md` RC11, RC13). S15 and R32 contradicted each other for such angles since Shaker's current peak detector (2026-12-08) finds two peaks in them. R21 and the fit (one harmonic on mean and sd) don't change. |
 | M36 | **No step may split the molecule (2026-12-17, user decision).** After every step all beads are connected through bonds, constraints and virtual sites. | R41, `martini_rules.md` ("Bonds and constraints"), `policy.py` (`rule-changes.md` RC12). Until then nothing stopped an iteration 1 with a bond missing, or removing a bond that holds a part of the molecule. |
+| M37 | **C3 judges every candidate, not only the terms in the itp (2026-12-18, user decision).** Every coordinate measured in AA and CG counts: neighbour, close and other pairs, chain, skip-bead and link angles, and dihedrals, with the exemptions of M32 and multimodal terms. | C3 (6b), `criteria.py`, R39. Only the terms in the itp would let every bonds-only run pass C3: no bond failed in 1MNA, TPP, 2T or LTRP at iteration 1, while 12–23 other coordinates were off. Counting skip-bead angles and pairs that are neither neighbours nor close only as caveats changed no verdict on our runs (phase 2 step 5 review), so the simplest reading stays. |
 
 ## 1. Summary of recommendations
 
@@ -369,7 +370,7 @@ them (P5). "Missing data" makes a criterion `unknown`, never `pass`.
 |---|---|---|---|
 | C1 | stability | every stage finished (`runSim` ✓ means the stage completed; reaching the minimisation force target is not required), no LINCS warnings, no crash files | one clean run is necessary, not sufficient; see "replicates" below |
 | C2 | SASA vs AA | ≤ 5 % pass; ≤ 10 % `pass_justified` only if the justification test holds; > 10 % fail | **Justification test (M1):** after C1, C3 and C4 first held, at least 2 iterations changed the bonded model, every change passed policy, and neither of the last 2 brought SASA more than 0.5 points (of % AA) closer to AA than the iteration before it (M33); D4 lists those changes. Bond-length scaling for SASA is forbidden by policy, so it can't be one of them. |
-| C3 | unimodal terms | each unimodal term ✓/⚠ (OC ≥ 0.65) and not `mean-off` | exempt, and listed in the report: multimodal terms handled per the rules; terms with every bead inside a built rigid unit, except a hinge's improper (M32). A pass with OC < 0.67 gets a caveat (M33) |
+| C3 | unimodal terms | each unimodal candidate ✓/⚠ (OC ≥ 0.65) and not `mean-off`, whether or not the itp has a term for it (M37) | exempt, and listed in the report: multimodal terms handled per the rules; terms with every bead inside a built rigid unit, except a hinge's improper (M32). A pass with OC < 0.67 gets a caveat (M33) |
 | C4 | global shape | mean OC of the overlap matrix ≥ 0.50 (M3) | floor; a pass below 0.51 gets a caveat (M33) |
 | C5 | plateau | mean OC improved by < 0.01 vs the previous iteration | never overrides an open C3 failure (skill step 6) |
 
@@ -545,6 +546,46 @@ Data: `/local/pcardona/shaker_agent_work/strategies/` (`NAPH/`, `2T/`, `geomchec
 every 160 ps (3126 frames; `DT=160 postprocess.sh`, folders `aa500/`, builds `iter1_500/`). Same
 constructions and results as with 200 ns (`rule-changes.md`). New AA references: write every 200 ps
 (or 40 ps) from the start.
+
+## 7a5. Phase 2 status (2026-12-19)
+
+All six steps of `phase2-plan.md` are done. `shaker/agent/` has six modules: `topology.py`, `tags.py`, `build.py`,
+`constructions.py`, `policy.py` and `criteria.py`. `uv run pytest` is green (606 tests, 288 of them for
+`shaker/agent`) and ruff is clean. Decisions taken along the way: M32–M37. The existing Shaker modules are
+unchanged, except that the estimator also writes a proper dihedral's notes.
+
+**Exit criterion, checked 2026-12-19:**
+- **Every I, C, T and G row has a test.** These are the rows that `phase2-plan.md` assigns to a module
+  (`rule-classification.md`). Checked by rule ID:
+  - 14 rows were covered by tests that didn't name them: R01, R04, R09, R12, R14, R15, R23, R27, R29, R37, R39, S01,
+    S04 and S05. Those tests now name them, as the others do.
+  - Left to later phases: R06, R26, R38, X06 (choice) and X09 (choice) go to the prompts; S13 is replaced by
+    rewriting the itp; S14 is for notebooks only.
+- **Every gate and criterion has a test.** G1–G3 and C1–C5 have one test each, each with a missing-data case that
+  must give `unknown`.
+- **Every outcome label has a test, except `failed`.** `accepted`, `accepted_with_caveats`, `not_acceptable`,
+  `needs_mapping` and `needs_review` have one each. `failed` and oscillation (P6) are left to the orchestrator
+  (Phase 3), as step 5 decided.
+- **Known itps.** The test suite writes the BasicParam estimator itp, the NAPH hinge and 2T again, term by term.
+  Checked once outside the suite:
+  - NAPH, 2T and LTRP built from their AA data match the runs line by line (constraint lengths to 0.001 nm);
+  - the iteration-1 topologies of 1MNA, GPC and TPP come out of the policy as in the fixture runs;
+  - `gmx grompp` accepts the written files.
+
+Exit criterion met.
+
+**Phase 0 on the agent's rules.** Since step 6, the Phase 0 harness takes its tags, policy, C3 and G1 from
+`shaker/agent`. The `later` snapshots were rebuilt by the agent and run again for 200 ns. A fresh run of the three
+models (2026-12-18, `evals/phase0/results/2026-12-18_phase2_rerun.md`) gave Opus 250/250, qwen4 246/250 and gpt-oss
+230/250. D2 tagged, D3 tagged and D3 objections are 100 % for all three, apart from one gpt-oss D3 objection answer.
+After a wording fix in the raw D2 prompt, raw D2 reached 24/30 for gpt-oss and 29/30 for qwen4.
+
+**Still open, none of it blocking Phase 3:**
+- O9–O12;
+- type 10 triggered by the CG angle distribution (M18 candidate);
+- the `multimodal` hints of the Phase 0 fixtures, which come from the old peak detector.
+
+Next: Phase 3, orchestrator and RulesDecider.
 
 ## 7b. Evaluation protocol and over-fitting guard
 

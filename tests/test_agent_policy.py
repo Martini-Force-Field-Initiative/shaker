@@ -91,7 +91,8 @@ class Chain:
             cg[KIND[len(name.split("-"))]][name] = OFF[name]
         comparison = compare_bonded(measured(**self.aa), measured(**cg))
         top = terms[0] if terms and isinstance(terms[0], Topology) else None
-        self.runs.append(Run(top or self.topology(*terms), comparison, stable))
+        result = {"ok": stable}
+        self.runs.append(Run(top or self.topology(*terms), comparison, result))
         return self
 
     def check(self, *actions):
@@ -212,7 +213,7 @@ class TestStages:
 
     def test_iteration2_without_a_comparison(self):
         chain = Chain()
-        chain.runs.append(Run(chain.topology(), None, stable=False))
+        chain.runs.append(Run(chain.topology(), None, {"ok": False}))
         assert chain.errors(("add_angle", "ABC")) == {"R05"}
 
     def test_one_angle_per_geometry_in_iteration2(self):  # R20, R21
@@ -316,7 +317,7 @@ class TestConstraints:
 class TestClosePairs:
     """R19 and R02: angle first, then a 1-3 bond, an exclusion last."""
 
-    def test_1_3_bond_after_an_angle_that_fails(self):  # R19
+    def test_1_3_bond_after_an_angle_that_fails(self):  # R15, R19
         bond = ("add_1_3_bond", "AC")
         assert later(off=["A-C"]).errors(bond) == {"R19"}
         assert later("ABC", off=["A-C"]).errors(bond) == set()
@@ -469,7 +470,7 @@ class TestCorrections:
 
     def test_after_a_run_without_a_comparison(self):
         chain = later("ABC")
-        chain.runs.append(Run(chain.topology("ABC"), None, stable=False))
+        chain.runs.append(Run(chain.topology("ABC"), None, {"ok": False}))
         assert chain.errors(("shift_ref", "ABC")) == {"R35"}
         assert chain.errors(("scale_k", "ABC")) == {"R36"}
 
@@ -484,6 +485,8 @@ class TestCorrections:
         ten = ("set_type10", "ABC")
         chain = later("ABC", "BCD", "ABCD")
         assert chain.errors(ten) == {"R16"}  # the run was stable
+        chain.runs[-1].result = None  # stability unknown
+        assert chain.errors(ten) == {"R16"}
         chain.run("ABC", "BCD", "ABCD", stable=False)
         assert chain.errors(ten) == set()
         assert chain.errors(ten, ("remove_term", "ABCD")) == {"R16"}

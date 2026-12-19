@@ -1,7 +1,7 @@
 """Molecules for the tests of shaker/agent: three frozen real ones and made-up chains.
 
-`data/distributions` holds the survey and the AA and iteration-1 CG histograms
-of three molecules (200 ns runs), the ones behind the Phase 0 fixtures.
+Next to each Phase 0 fixture (`evals/phase0/fixtures`), `<molecule>.npz` holds
+the survey and the AA and iteration-1 CG histograms of the same 200 ns runs.
 """
 
 import json
@@ -28,7 +28,7 @@ class Molecule:
     """A frozen molecule: candidates, comparison and its bonds-only topology."""
 
     def __init__(self, name):
-        data = np.load(HERE / "data" / "distributions" / f"{name}.npz")
+        data = np.load(FIXTURES / f"{name}.npz")
         self.survey = json.loads(str(data["survey"]))
         self.targets = json.loads(str(data["targets"]))
         aa, cg = (

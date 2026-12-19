@@ -37,7 +37,7 @@ class TestFrozenMolecules:
     """Same tags as the Phase 0 fixtures. Their `hints` are older than Shaker's
     peak detector (evals/phase0/README.md), so peaks are checked against that."""
 
-    def test_same_candidates_numbers_and_tags(self, molecule):
+    def test_same_candidates_numbers_and_tags(self, molecule):  # R15, S05
         by_kind = molecule.fixture["candidates"]
         for old in by_kind["pairs"] + by_kind["angles"] + by_kind["dihedrals"]:
             new = molecule.candidates[old["id"]]
@@ -112,7 +112,7 @@ class TestFrozenMolecules:
 
 
 class TestTargets:
-    def test_all_pairs_chain_and_skip_bead_terms(self):
+    def test_all_pairs_chain_and_skip_bead_terms(self):  # R39
         got = targets(survey_of("AB", "BC", "CD", beads="ABCD"))
         assert len(got["dist_tgts"]) == 6
         assert ("A", "B", "C") in got["ang_tgts"]
@@ -156,7 +156,7 @@ class TestTags:
         "term, mean, expected",
         [("A-C", 5.0, True), ("A-C", 6.0, False), ("A-B", 3.0, False)],
     )
-    def test_close_pair(self, term, mean, expected):
+    def test_close_pair(self, term, mean, expected):  # S04
         c = tags_of(CHAIN, "distances", term, (mean, 0.2, 1))
         assert ("close_pair" in c.tags) is expected
         assert (c.link is not None) is (term == "A-B")
@@ -261,7 +261,7 @@ class TestSameGeometry:
         # unless one is near-linear: then the one further from 180°
         assert keep((110, 12, 1), (160, 8, 1)) == "A-B-C"
 
-    def test_alternatives(self):
+    def test_alternatives(self):  # R27, R29
         ring = survey_of("AB", "BC", "BD", "CD", "DE", beads="ABCDE")
         c = self.candidates(ring, ["A-B-C", "A-B-D", "B-D-E", "A-C-D"])
         c.add(
@@ -374,7 +374,7 @@ class TestWithTopology:
         self.top.add(Exclusion("AC"))
         assert "A-B-C" not in self.iteration2()
 
-    def test_open_close_pairs(self):
+    def test_open_close_pairs(self):  # R37
         names = lambda: [c.name for c in self.candidates.open_close_pairs(self.top)]
         assert names() == ["A-C", "B-D", "C-E", "D-F"]
         self.top.add(Term("angle", "ABC", 1, 110.0, k=20.0))
@@ -383,7 +383,7 @@ class TestWithTopology:
         assert names() == ["D-F"]
 
 
-def test_obtuse_triangles():
+def test_obtuse_triangles():  # R12
     ring = survey_of("AB", "BC", "AC", beads="ABC")
     angles = {"A-B-C": [(160, 3, 1)], "B-A-C": [(10, 3, 1)]}
     candidates = Candidates(ring, measured(angles=angles))

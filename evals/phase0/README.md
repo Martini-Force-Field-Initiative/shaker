@@ -9,10 +9,10 @@ Reference topologies are never used as answers (M4/M5).
 
 | file | what it is |
 |---|---|
-| `build_fixtures.py` | Freezes one JSON per test molecule from the AA reference and existing CG runs. Uses Shaker for neighbours, rings, measurements, hints, comparisons, overlap, SASA and the estimator. |
-| `extras.py` | The few things Shaker doesn't return yet ("reaches 140°", estimator values as data, review thresholds). Each item names where it moves (Phase 1 S3/S4, Phase 2 policy). Link provenance, neighbours, rings and chain paths now come from `shaker.bead_neighbours` (S1). |
-| `fixtures/*.json` | 1MNA, GPC, TPP: candidates (pairs, chain angles, chain dihedrals) with AA statistics and tags, plus two snapshots: `iteration1` (bonds only) and `later` (estimator topology for the reference's term list; TPP with the new type-10 rule). |
-| `scenarios.py` | 25 scenarios: digest shown to the model, output schema, semantic validation, acceptance check, and the D3 policy checker. |
+| `build_fixtures.py` | Freezes one JSON per test molecule from the AA reference and existing CG runs. Uses Shaker for neighbours, rings, measurements, hints, comparisons, overlap, SASA and the estimator, and the agent's candidates (`shaker/agent`) for the tags. |
+| `fixtures/*.json` | 1MNA, GPC, TPP: candidates (pairs, chain angles, chain dihedrals) with AA statistics and tags, plus two snapshots: `iteration1` (bonds only) and `later` (since 2026-12-18: the reference's term list built by `shaker/agent` on top of the iteration-1 bonds, and its own 200 ns run). |
+| `fixtures/*.npz` | The survey and the AA and iteration-1 CG histograms of the same runs, from which `scenarios.py` builds the agent's candidates. The tests of `shaker/agent` use them too. |
+| `scenarios.py` | 25 scenarios: digest shown to the model, output schema, semantic validation and acceptance check. The rules come from `shaker/agent` (since 2026-12-18, Phase 2 step 6): candidates and tags, the iteration-2 set, same-geometry pairs and R21, the policy that judges D1–D3 answers and lists the actions it allows, C3 and G1. The digests show the fixture's own records. |
 | `prompts/` | System prompt and one instruction file per decision point; `*_raw.md` variants state the thresholds instead of showing code tags. |
 | `llm.py` | One decision call via LiteLLM in `json` (response_format json_schema) or `tool` (one `submit_decision` tool) mode; schema + semantic validation with up to 2 re-asks; Ollama 5xx retries; token counts and a truncation check. Local models only. |
 | `run_eval.py` | Runner: model × mode × scenario × seed → `results.jsonl` and `summary.md` (default output under `/local/pcardona/shaker_agent_work/evals_logs/phase0/`). "Seed" is the repeat index (`--n` repeats) and is passed to Ollama as the sampling seed, so Ollama runs are reproducible per repeat. Claude Code has no seed, so Opus repeats are independent. D3 answers get one policy re-ask (below). |
@@ -22,8 +22,8 @@ Reference topologies are never used as answers (M4/M5).
 | id | decision | what is checked |
 |---|---|---|
 | D1-{1MNA,GPC,TPP} | bonds for iteration 1, among neighbour pairs and close non-neighbour pairs | every chemically bonded pair included; no non-neighbour pair (R05) |
-| D2-{mol}-{tagged,raw} | angles for iteration 2, from the bonds-only run | only angles in the iteration-2 set (unimodal, and either stiff and not reproduced or spanning a distorted close pair; never in a constraint triangle), all of them included, R21 preference in same-DOF pairs. The set is binding (M13); optional objections are validated (candidate ids, fixed codes, one per id, no `redundant` objection on an angle the answer excludes) but not scored |
-| D3-{mol}-{tagged,raw} | diagnose and fix at iteration 3, from the `later` run | every action passes policy (R02, R11, R16, R18, R19, R22, R24, R32, R35, R40, R17 effectiveness) and at least one effective action addresses a failing unimodal term or a policy-violating term |
+| D2-{mol}-{tagged,raw} | angles for iteration 2, from the bonds-only run | only angles in the iteration-2 set (unimodal, and either stiff and not reproduced or spanning a distorted close pair; never in a constraint triangle), all of them included, except that of two angles on the same geometry only the one R21 prefers goes in (R20: the other waits for iteration 3). The set is binding (M13); optional objections are validated (candidate ids, fixed codes, one per id, no `redundant` objection on an angle the answer excludes) but not scored |
+| D3-{mol}-{tagged,raw} | diagnose and fix at iteration 3, from the `later` run | the step passes the policy of `shaker/agent` as a whole (one rejected action rejects the step, as in the pipeline) and at least one action addresses a failing unimodal term or a policy-violating term |
 | D3-{mol}-objection-{angle} (1MNA A02, A03; TPP A03, A05) | as D3-tagged, plus one open objection with code-computed evidence | as D3, plus exactly one resolution per open objection, and `acted` only with a policy-passing action on that term itself |
 | D4-gpc_sasa_unjustified / _justified | continue or stop with SASA ⚠ | follows the C2 justification test (synthetic history on the real GPC snapshot) |
 | D4-gpc_sasa_justified_open_objection | as _justified, plus one open objection on a reproduced angle | stop: open objections never block stopping (M13) |
@@ -63,16 +63,26 @@ uv run --no-sync --project /local/pcardona/shaker python run_eval.py \
   this; runs recorded before that date used the old wording.
 - **R21 vs close pairs (1MNA).** CO1-ARO1-ARO2 and CO1-ARO1-ARO3 fix the same geometry, so R21 keeps the
   one further from 180° (ARO2), but ARO3's angle also spans a distorted close pair. Acceptance requires
-  the preferred angle and accepts the other either way.
+  the preferred angle and rejects the two together (R20: a second angle on the same geometry waits for iteration 3).
+  Until 2026-12-18 the D2 prompts called the other angle optional and the scoring accepted both, against R20
+  (user decision, Phase 2 step 6). The prompts now say to leave it out; re-scoring, 161 recorded D2 answers that
+  were accepted are now rejected (1MNA 66, TPP 95).
+- **Same geometry in `D2_raw.md` (fixed 2026-12-19).** It said the other outer beads are "bonded to each other". In
+  1MNA and TPP they are joined by a constraint, and the local models read "bonded" as a bond only, so they kept both
+  angles. It now says "joined by a bond or a constraint", as `same_dof` does (neighbours). Raw D2 went from 14/30 to
+  24/30 for gpt-oss and from 26/30 to 29/30 for qwen4 (`results/2026-12-18_phase2_rerun.md`).
 - **R21 changed 2026-12-07 (roadmap M17).** "Further from 180°" now applies only when one of the two angles is
   near-linear; otherwise the stiffer one is kept. On TPP this flips the choice from PYR2-PYR3-THA1
   (96.7 ± 29.5°) to PYR1-PYR3-THA1 (118.9 ± 11.8°), backed by a test run
   (`results/2026-12-07_o3_r21_tpp_test.md`). 1MNA is unchanged (CO1-ARO1-ARO3 is near-linear).
 - **`near-linear` is not the type-10 test (roadmap M19, 2026-12-08).** The hint is mean > 150° or p99 > 170°;
   type 10 (and `reaches_140`) is at least 1 % at ≥ 140°. Unifying them regressed TPP either way, so both stay.
-- **Later snapshots come from the reference term list**, not from a staged agent run, so they contain
-  terms the policy would not have allowed. Proper dihedrals on flat torsions (TPP D07; until 2026-12-16 also D06) are dropped
-  from the snapshot (see below); the other reference terms stay.
+- **Later snapshots come from the reference term list**, not from a staged agent run. Since 2026-12-18 they are built
+  by `shaker/agent`: the iteration-1 bonds, then the reference's other terms in one step at iteration 3, with values and
+  angle types from `apply_step` and only the terms the policy accepts (TPP loses D07, a proper on a flat torsion, R24).
+  Each was run again for 200 ns (shipped MDPs, `pe/<mol>/runs/agent_later`) and only the `later` part of the fixtures
+  was re-frozen (`build_fixtures.py --later`); candidates, hints and iteration-1 snapshots stay as they were. The
+  staging inside the snapshot (dihedrals already in at iteration 3) still isn't one an agent run would follow.
 - **Objections are generated, not hand-written.** For every same-DOF pair of the D2 iteration-2 set with
   both angles in the `later` topology, code builds two D3 `objection` scenarios, one with a `redundant`
   objection on each angle; molecules without such a pair (GPC) get none. On 1MNA A02 and TPP A05
@@ -84,27 +94,41 @@ uv run --no-sync --project /local/pcardona/shaker python run_eval.py \
 - **R22 now covers `remove_term`** (added with M13): removing an angle that a dihedral in the topology
   runs through, with no 1-3 substitute, is rejected. Re-scoring all 677 earlier D3 answers changed no
   acceptance (none removed an angle).
-- **R18 now covers 1-3 constraints.** An `add_1_3_bond` whose k (from the AA sd) is above 25 000, so it
+- **R18 now covers 1-3 constraints.** An `add_1_3_bond` whose k is above 25 000, so it
   becomes a constraint (R08), is rejected if it closes a triangle of three constraints around an angle in
   the topology, unless the same answer removes that angle. Adding an angle together with the 1-3
-  constraint that closes its triangle is rejected too. No fixture triggers it (closest: 1MNA P02,
-  k 24 940, around A01); re-scoring all 797 earlier D3 answers changed nothing. The "actions policy
+  constraint that closes its triangle is rejected too. The "actions policy
   allows" column checks single actions, so it doesn't show the "bond plus remove the angle" combination.
+  Until 2026-12-18 no fixture triggered it: the harness took k from the AA sd rounded to 0.1 Å, which gave
+  1MNA P02 (AMD1-ARO1, around A01) k 24 940. The agent estimates it from the histogram: k 26 557, a
+  constraint, so a 1-3 bond on P02 is now rejected unless A01 goes in the same step.
 - **D4 histories are synthetic** (iteration notes and earlier values), built on the real final snapshot.
 - **Skip-bead angles and alternative coordinates are not in the fixtures yet** (S11, R29); D3 offers
   chain terms and 1-3 pairs only.
 - **No few-shot examples yet.** They must come from molecules outside the test and hold-out sets (7b).
 - **Multimodality comes from Shaker's current peak detector**, which is known to be unreliable (roadmap 4).
-- **The D3 "later" snapshot leaves out proper dihedrals on `flat` torsions (2026-12-07).** Its term list comes from the
-  reference itp, but the pipeline never starts from an existing topology (roadmap M14) and R24 blocks such terms, so
-  `State` drops them. This affects only TPP D07 (the GPC terms on flat torsions are impropers; D06 was dropped too until
-  R24 was judged per peak, 2026-12-16). The CG run behind the comparison still had D07, so the CG stats and overlaps are from a slightly different topology than the digest
-  shows. A consistent snapshot would need a new 200 ns TPP run without it.
-- **New D3 action `set_type1` (2026-12-08, rule R40).** It sets a type-10 angle back to type 1 when no dihedral runs
-  through it, counting the same answer's removals and additions; otherwise it is rejected. Prompts (`D3.md`,
-  `D3_raw.md`) and the action enum changed, so D3 runs recorded before this date used the old action set. In D3-TPP,
-  A09 (C1-P1-P2) lists it: it is type 10 only because of D07, which the snapshot leaves out (A08, THA2-C1-P1,
-  listed it too until D06 came back, 2026-12-16). It is never required for acceptance.
+- **Proper dihedrals on `flat` torsions in the D3 "later" snapshot (2026-12-07, resolved 2026-12-18).** The reference
+  term list has one, TPP D07. From 2026-12-07 `State` dropped it, but the CG run behind the comparison still had it.
+  Since the rebuild above, the snapshot and its run are both without it.
+- **New D3 action `set_type1` (2026-12-08, rule R40), removed 2026-12-18 (roadmap M34).** Code now sets the angle
+  types: type 10 when a dihedral runs through an angle that reaches 140°, type 1 again when none does. `set_type10`
+  stays only as a repair after a run that crashed or had LINCS warnings; every fixture run is clean, so the policy never
+  allows it here. Prompts (`D3.md`, `D3_raw.md`) and the action enum changed.
+- **Angle types in the `later` snapshots (resolved 2026-12-18).** The old snapshots, written by Shaker's estimator on
+  2026-12-01, had type-1 angles that code would make type 10 (1MNA A02; GPC A01, A02, A03: they reach 140° and a
+  dihedral runs through them), and TPP A09 was type 10 only because of D07. Every step switched them, so a correction
+  on them was refused (R35, R36), a state no agent run reaches. The rebuild above gives them the types code sets.
+- **One copy of the rules (2026-12-18, Phase 2 step 6).** The harness's own checks were replaced by `shaker/agent`.
+  The `multimodal` hint stays the fixture's (above), so the rules see what the digests show. D1, D2 and D4 digests are
+  unchanged, and so are the verdicts on all recorded D1 and D4 answers; in D2, only R20 changed them (above). In D3 the
+  "actions policy allows" column changed, and the D3 and D4 digests changed again with the rebuilt `later` snapshots
+  (above; the D4 histories end on the new runs' SASA and overlap). Re-scoring the 1 217 recorded D3 answers, 1 039 were
+  accepted before and 630 now: `set_type10` outside a repair (274 answers, M34), a 1-3 constraint closing a triangle
+  (113, R18 above), and a correction that changes nothing (25, R17; it was only a re-ask before); 2 answers have two of
+  these. Those answers were given under the old prompts, which offered `set_type10`, and on the old snapshots. The
+  models were re-run on 2026-12-18 with the new prompts and snapshots: D2 tagged, D3 tagged and D3 objections are
+  100 % for all three, apart from one gpt-oss D3 objection answer (`results/2026-12-18_phase2_rerun.md`). D4 verdicts are unchanged. Also: `remove_term` on a bond that holds the molecule together is no longer allowed
+  (R41), and a dihedral over a type-1 angle that reaches 140° is (code switches the angle).
 
 ## To do
 
@@ -137,5 +161,5 @@ uv run --no-sync --project /local/pcardona/shaker python run_eval.py \
     - Plan: give Shaker a better peak detector (S3, roadmap 4), then base R24 on the sd of each peak instead of the overall circular sd (roadmap 10, O1).
     - **`check_flat.py` is temporary.** It lives at `/local/pcardona/shaker_agent_work/flat_check/`, outside the repo, and is replaced by Shaker's peak detector once that exists.
     - **S3 done (2026-12-08).** `shaker.describe_distribution` now gives each term's peaks (position, weight, sd), and the bonded report's hints are its flags, so `check_flat.py` is superseded (it no longer runs).
-    - **R24 changed (2026-12-16, roadmap M26).** `extras.torsion_tag` uses the widest peak's sd instead of the whole torsion's. Only the dihedrals' `tags` (and new `peaks`) were updated in the fixtures; the rest stays frozen. `raw` digests list the peaks and `D3_raw.md` states the rule per peak. Tags that changed: 1MNA D02, TPP D02, D03, D06 (`flat` → `sharp`), TPP D04 (`flat` → `borderline`), TPP D01 (`borderline` → `sharp`). `stiff_enough` (S08) uses the widest peak too, so the five now `sharp` gain it. D06 is back in the D3-TPP snapshot, and only D07 is dropped. D3 runs recorded before this date used the old tags. The models haven't been re-run.
+    - **R24 changed (2026-12-16, roadmap M26).** `extras.torsion_tag` (now in `shaker/agent/tags.py`) uses the widest peak's sd instead of the whole torsion's. Only the dihedrals' `tags` (and new `peaks`) were updated in the fixtures; the rest stays frozen. `raw` digests list the peaks and `D3_raw.md` states the rule per peak. Tags that changed: 1MNA D02, TPP D02, D03, D06 (`flat` → `sharp`), TPP D04 (`flat` → `borderline`), TPP D01 (`borderline` → `sharp`). `stiff_enough` (S08) uses the widest peak too, so the five now `sharp` gain it. D06 is back in the D3-TPP snapshot, and only D07 is dropped. D3 runs recorded before this date used the old tags. The models haven't been re-run.
     - **The fixtures are frozen with the old hints.** A rebuild (`build_fixtures.py`) would change 11 of them: GPC D01, D02 and TPP D07 go from `multimodal` to `flat`; 1MNA D01 and 7 angles gain `multimodal` (1MNA A02, A03; GPC A03; TPP A03, A05, A06, A09). Scenarios that test `"multimodal" in hints` would need re-checking.

@@ -105,7 +105,7 @@ Each step ends with its tests passing, for you to review.
 2. **Tags and candidates. Done 2026-12-17.** Same candidates, IDs and tags as the frozen 1MNA, GPC and TPP
    fixtures, except `multimodal` and `flat` hints: the fixtures keep those of the old peak detector, the
    code uses Shaker's current one (`evals/phase0/README.md`). The tests run on the AA and iteration-1 CG
-   histograms of the same runs (`tests/data/distributions/`). X01 needed no code: `rigid_units` tags the
+   histograms of the same runs (`evals/phase0/fixtures/*.npz`, moved there from `tests/data/distributions/` in step 6). X01 needed no code: `rigid_units` tags the
    units. Decision D came out of this step.
 3. **Values and checks. Done 2026-12-17.** One accepted and one rejected case per rule
    (`tests/test_agent_policy.py`, `tests/test_agent_build.py`), and the iteration-1 topologies of 1MNA, GPC
@@ -152,12 +152,48 @@ Each step ends with its tests passing, for you to review.
      linear of all of them;
    - another frame than the first one needs a reason and has to pass `check_frame`. Each unit keeps its worst
      reconstruction error and the reason, for the report.
-5. **Gates, criteria and labels.** One test per gate, criterion and label, each with a missing-data case
-   that must give `unknown`, never a pass. Also, once: apply them to our existing runs and review the
-   labels together.
-6. **One copy of the rules.** The Phase 0 harness imports tags and checks from `shaker/agent/` and its
-   own copies are deleted. The scenario texts must not change, except where decision C removes
-   `set_type1`.
+5. **Gates, criteria and labels. Done 2026-12-18.** One test per gate, criterion and label, each with a
+   missing-data case that must give `unknown`, never a pass (`tests/test_agent_criteria.py`). Choices where
+   the rules left room:
+   - a `Run` keeps what the history records already hold: runSim's result, the SASA and the mean overlap;
+   - C1 is `unknown` if the production run is shorter than the shipped one (200 ns, read from `prod.mdp`);
+     a longer one counts;
+   - C2 counts as a change any run whose topology differs from the one before. It assumes each change passed
+     the policy;
+   - C3: an exempt multimodal term is a caveat only if ✗, because its mean isn't a target (R32). An exempt
+     term inside a rigid unit is a caveat if ✗ or `mean-off`;
+   - `accepted` needs N clean reruns of the final itp (M10: 3 in dev, 1 in production). With fewer, the outcome
+     stays open and says to rerun;
+   - a rigid unit with no buildable frame already stops in `start_topology`, so G2 doesn't see it;
+   - the `failed` label and oscillation (P6) are left to the orchestrator (Phase 3).
+
+   Applied once to our existing runs (`phase2/review/review.py`, outside the repo): 1MNA, GPC and TPP
+   (bonds only, estimator, target), the NAPH hinge, three 2T versions and the LTRP hinge. No run gets a label
+   on its own: C5 needs an earlier iteration and acceptance needs reruns. C3 counts every candidate (M37).
+6. **One copy of the rules. Done 2026-12-18.** The Phase 0 harness
+   (`evals/phase0/scenarios.py`) builds the agent's candidates, topology and policy from each fixture and takes
+   from them the tags, the iteration-2 set, same-geometry pairs and R21, the verdict on D1–D3 answers, the actions
+   the policy allows, C3 and G1. `extras.py` is deleted. `build_fixtures.py` takes its tags from the agent's
+   candidates and builds the same fixtures as before, byte for byte. The AA histograms moved from
+   `tests/data/distributions/` to `evals/phase0/fixtures/`. Checked once (`phase2/step6/`, outside the repo):
+   - D1, D2 and D4 digests are unchanged, and so are the verdicts on every recorded D1 and D4 answer;
+   - the fixtures keep their `multimodal` hints (the peak detector of the day they were frozen), so the rules see
+     what the digests show;
+   - D3 changed where decision C and step 3 said it would: no `set_type1`, `set_type10` only as a repair, code sets
+     the angle types (prompts and action list), and the "actions policy allows" column follows the policy. Of 1 217
+     recorded D3 answers, 1 039 were accepted before and 447 now (`evals/phase0/README.md`);
+   - D2 follows R20 (user decision): of two angles on the same geometry, only the one R21 prefers goes in; the other
+     waits for iteration 3. The D2 prompts called it optional before. Re-scoring, 161 recorded D2 answers that were
+     accepted are now rejected (1MNA 66, TPP 95).
+   - the `later` snapshots are rebuilt with the agent (user decision): the old ones had angle types code would change at
+     the next step (1MNA A02, GPC A01–A03 type 1 under an improper; TPP A09 type 10 only because of the flat D07). Now
+     the reference's term list goes in through `apply_step` and the policy (TPP loses D07), each was run again for 200 ns
+     (all clean) and only that part of the fixtures was re-frozen. With these, 630 of the 1 217 recorded D3 answers are
+     accepted.
+   - Phase 0 re-run with the three models (2026-12-18, `evals/phase0/results/2026-12-18_phase2_rerun.md`): Opus
+     250/250, qwen4 246/250, gpt-oss 230/250. D2 tagged, D3 tagged and D3 objections are 100 % for all three, apart from
+     one gpt-oss D3 objection answer. The misses are mostly raw D2. After a wording fix in `D2_raw.md` ("joined by a bond
+     or a constraint"), raw D2 went from 14/30 to 24/30 for gpt-oss and from 26/30 to 29/30 for qwen4.
 
 ## Not in Phase 2
 
@@ -170,3 +206,6 @@ it); open questions O9–O12.
 - every I, C, T and G row above has a test, and so has every gate, criterion and label;
 - the three known itps are reproduced;
 - the full test suite and ruff pass.
+
+Met 2026-12-19 (`shaker-agent-roadmap.md` 7a5). Every row has a test, and the tests of 14 rows that didn't name their
+row now do. The `failed` label is left to Phase 3 (step 5).

@@ -38,14 +38,36 @@ _TARGETS = {
 @dataclass
 class Run:
     """
-    One finished iteration: the topology it ran, its `compare_bonded` against
-    AA for all candidates (None if the run gave no usable trajectory) and
-    whether it was stable (no crash, no LINCS warnings).
+    One finished iteration: the topology it ran and what `iteration_history`
+    stored for it. None wherever nothing was stored.
+
+    comparison : `compare_bonded` against AA for all candidates ("terms").
+    result : `runSim`'s result ("run"): ok and the stages.
+    sasa : SASA as % of AA ("sasa_pct").
+    overlap : mean OC of the overlap matrix ("overlap_mean_oc").
     """
 
     topology: Topology
     comparison: list | None = None
-    stable: bool = True
+    result: dict | None = None
+    sasa: float | None = None
+    overlap: float | None = None
+
+    @classmethod
+    def from_history(cls, topology, entry):
+        """From one entry of `iteration_history` and the topology it ran."""
+        return cls(
+            topology,
+            entry.get("terms"),
+            entry.get("run"),
+            entry.get("sasa_pct"),
+            entry.get("overlap_mean_oc"),
+        )
+
+    @property
+    def stable(self):
+        """No crash, no LINCS warnings, every stage finished; None if unknown."""
+        return None if self.result is None else bool(self.result["ok"])
 
 
 @dataclass
@@ -384,7 +406,7 @@ class Policy:
         ]
         if not through:
             return [("R16", "no dihedral runs through it, so type 1 is fine")]
-        if self.runs[-1].stable:
+        if self.runs[-1].stable is not False:
             message = "only to repair a run that crashed or had LINCS warnings"
             return [("R16", message)]
         return []

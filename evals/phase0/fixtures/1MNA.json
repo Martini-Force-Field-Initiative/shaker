@@ -940,7 +940,7 @@
   }
  },
  "later": {
-  "run_dir": "/local/pcardona/shaker_agent_work/pe/1MNA/runs/est_full",
+  "run_dir": "/local/pcardona/shaker_agent_work/pe/1MNA/runs/agent_later",
   "frames": 10001,
   "topology": [
    {
@@ -953,7 +953,7 @@
     "values": [
      0.237
     ],
-    "note": "AMD1-CO1, turned into constraint because k=26643.2",
+    "note": "AMD1-CO1, turned into constraint because k=26643.2, [iteration 1, S03: neighbouring beads]",
     "ref": 0.237,
     "k_estimated": 26643.2,
     "capped_from": null
@@ -968,7 +968,7 @@
     "values": [
      0.222
     ],
-    "note": "CO1-ARO1, turned into constraint because k=26519.0",
+    "note": "CO1-ARO1, turned into constraint because k=26519.0, [iteration 1, S03: neighbouring beads]",
     "ref": 0.222,
     "k_estimated": 26519.0,
     "capped_from": null
@@ -983,7 +983,7 @@
     "values": [
      0.188
     ],
-    "note": "ARO1-ARO2, turned into constraint because k=67973.9",
+    "note": "ARO1-ARO2, turned into constraint because k=67973.9, [iteration 1, S03: neighbouring beads]",
     "ref": 0.188,
     "k_estimated": 67973.9,
     "capped_from": null
@@ -991,14 +991,14 @@
    {
     "kind": "constraint",
     "beads": [
-     "ARO3",
-     "ARO1"
+     "ARO1",
+     "ARO3"
     ],
     "funct": 1,
     "values": [
      0.195
     ],
-    "note": "ARO3-ARO1, turned into constraint because k=31627.2",
+    "note": "ARO1-ARO3, turned into constraint because k=31627.2, [iteration 1, S03: neighbouring beads]",
     "ref": 0.195,
     "k_estimated": 31627.2,
     "capped_from": null
@@ -1013,7 +1013,7 @@
     "values": [
      0.209
     ],
-    "note": "ARO2-ARO3, turned into constraint because k=253900.8",
+    "note": "ARO2-ARO3, turned into constraint because k=253900.8, [iteration 1, S03: neighbouring beads]",
     "ref": 0.209,
     "k_estimated": 253900.8,
     "capped_from": null
@@ -1030,7 +1030,7 @@
      110.64,
      250.0
     ],
-    "note": "capped from k=1122.8, AMD1-CO1-ARO1",
+    "note": "capped from k=1122.8, [iteration 3, S08: in the reference term list (Phase 0 later snapshot)], AMD1-CO1-ARO1",
     "ref": 110.64,
     "k": 250.0,
     "capped_from": 1122.8
@@ -1042,14 +1042,14 @@
      "ARO1",
      "ARO2"
     ],
-    "funct": 1,
+    "funct": 10,
     "values": [
      134.36,
-     95.2
+     104.8
     ],
-    "note": "CO1-ARO1-ARO2",
+    "note": "angle type set to 10 since 11.6% of the histogram is at \u03b8\u2265140.0 and part of a dihedral, k increased by 10%, [iteration 3, S08: in the reference term list (Phase 0 later snapshot)], [iteration 3, R16: type 10, AMD1-CO1-ARO1-ARO2 runs through it], CO1-ARO1-ARO2",
     "ref": 134.36,
-    "k": 95.2,
+    "k": 104.8,
     "capped_from": null
    },
    {
@@ -1064,7 +1064,7 @@
      157.86,
      87.6
     ],
-    "note": "CO1-ARO1-ARO3",
+    "note": "[iteration 3, S08: in the reference term list (Phase 0 later snapshot)], CO1-ARO1-ARO3",
     "ref": 157.86,
     "k": 87.6,
     "capped_from": null
@@ -1082,7 +1082,7 @@
      179.42,
      2.9589
     ],
-    "note": "AMD1-CO1-ARO1-ARO2",
+    "note": "[iteration 3, R23: in the reference term list (Phase 0 later snapshot)], AMD1-CO1-ARO1-ARO2",
     "capped_from": null
    },
    {
@@ -1098,80 +1098,80 @@
      -179.71,
      33.4676
     ],
-    "note": "CO1-ARO1-ARO2-ARO3",
+    "note": "[iteration 3, R23: in the reference term list (Phase 0 later snapshot)], CO1-ARO1-ARO2-ARO3",
     "capped_from": null
    }
   ],
   "comparison": {
    "AMD1-CO1": {
-    "mean": 2.351,
-    "sd": 0.087,
-    "delta": -0.023,
-    "oc": 0.886,
-    "w": 0.023,
+    "mean": 2.349,
+    "sd": 0.086,
+    "delta": -0.024,
+    "oc": 0.878,
+    "w": 0.024,
     "mean_off": false,
     "status": "good"
    },
    "AMD1-ARO1": {
-    "mean": 3.775,
-    "sd": 0.147,
+    "mean": 3.774,
+    "sd": 0.144,
     "delta": 0.002,
-    "oc": 0.83,
-    "w": 0.043,
+    "oc": 0.842,
+    "w": 0.04,
     "mean_off": false,
     "status": "good"
    },
    "AMD1-ARO2": {
-    "mean": 5.423,
-    "sd": 0.278,
-    "delta": -0.061,
-    "oc": 0.722,
-    "w": 0.097,
+    "mean": 5.42,
+    "sd": 0.279,
+    "delta": -0.065,
+    "oc": 0.724,
+    "w": 0.098,
     "mean_off": false,
     "status": "warn"
    },
    "AMD1-ARO3": {
-    "mean": 5.216,
-    "sd": 0.267,
-    "delta": -0.077,
-    "oc": 0.666,
-    "w": 0.116,
+    "mean": 5.226,
+    "sd": 0.261,
+    "delta": -0.067,
+    "oc": 0.673,
+    "w": 0.111,
     "mean_off": false,
     "status": "warn"
    },
    "CO1-ARO1": {
-    "mean": 2.242,
-    "sd": 0.091,
-    "delta": 0.018,
-    "oc": 0.91,
-    "w": 0.018,
+    "mean": 2.243,
+    "sd": 0.09,
+    "delta": 0.019,
+    "oc": 0.906,
+    "w": 0.019,
     "mean_off": false,
     "status": "good"
    },
    "CO1-ARO2": {
-    "mean": 3.757,
-    "sd": 0.126,
-    "delta": 0.038,
-    "oc": 0.722,
-    "w": 0.056,
+    "mean": 3.749,
+    "sd": 0.13,
+    "delta": 0.03,
+    "oc": 0.723,
+    "w": 0.057,
     "mean_off": false,
     "status": "warn"
    },
    "CO1-ARO3": {
-    "mean": 4.085,
-    "sd": 0.067,
-    "delta": -0.01,
-    "oc": 0.87,
-    "w": 0.03,
+    "mean": 4.089,
+    "sd": 0.061,
+    "delta": -0.006,
+    "oc": 0.851,
+    "w": 0.034,
     "mean_off": false,
     "status": "good"
    },
    "ARO1-ARO2": {
     "mean": 1.896,
-    "sd": 0.029,
-    "delta": 0.016,
-    "oc": 0.919,
-    "w": 0.016,
+    "sd": 0.027,
+    "delta": 0.017,
+    "oc": 0.917,
+    "w": 0.017,
     "mean_off": false,
     "status": "good"
    },
@@ -1179,124 +1179,124 @@
     "mean": 1.927,
     "sd": 0.068,
     "delta": -0.027,
-    "oc": 0.865,
+    "oc": 0.863,
     "w": 0.027,
     "mean_off": false,
     "status": "good"
    },
    "ARO2-ARO3": {
     "mean": 2.099,
-    "sd": 0.02,
+    "sd": 0.022,
     "delta": 0.004,
-    "oc": 0.983,
+    "oc": 0.984,
     "w": 0.004,
     "mean_off": false,
     "status": "good"
    },
    "AMD1-CO1-ARO1": {
-    "mean": 110.664,
-    "sd": 5.886,
-    "delta": 0.027,
-    "oc": 0.644,
-    "w": 2.57,
+    "mean": 110.686,
+    "sd": 5.771,
+    "delta": 0.049,
+    "oc": 0.658,
+    "w": 2.472,
     "mean_off": false,
-    "status": "bad"
+    "status": "warn"
    },
    "CO1-ARO1-ARO2": {
-    "mean": 132.895,
-    "sd": 7.468,
-    "delta": -1.461,
-    "oc": 0.527,
-    "w": 4.239,
+    "mean": 132.302,
+    "sd": 7.441,
+    "delta": -2.054,
+    "oc": 0.528,
+    "w": 4.419,
     "mean_off": false,
     "status": "bad"
    },
    "CO1-ARO1-ARO3": {
-    "mean": 157.074,
-    "sd": 6.727,
-    "delta": -0.786,
-    "oc": 0.563,
-    "w": 4.219,
+    "mean": 157.54,
+    "sd": 6.505,
+    "delta": -0.32,
+    "oc": 0.575,
+    "w": 4.112,
     "mean_off": false,
     "status": "bad"
    },
    "ARO1-ARO2-ARO3": {
-    "mean": 58.552,
-    "sd": 1.548,
-    "delta": -3.01,
-    "oc": 0.204,
-    "w": 3.01,
+    "mean": 58.532,
+    "sd": 1.544,
+    "delta": -3.029,
+    "oc": 0.196,
+    "w": 3.029,
     "mean_off": true,
     "status": "bad"
    },
    "ARO1-ARO3-ARO2": {
-    "mean": 55.328,
-    "sd": 1.519,
-    "delta": 1.456,
-    "oc": 0.622,
-    "w": 1.456,
+    "mean": 55.335,
+    "sd": 1.511,
+    "delta": 1.463,
+    "oc": 0.619,
+    "w": 1.463,
     "mean_off": true,
     "status": "bad"
    },
    "ARO2-ARO1-ARO3": {
-    "mean": 66.134,
-    "sd": 1.655,
-    "delta": 1.557,
-    "oc": 0.522,
-    "w": 1.557,
+    "mean": 66.141,
+    "sd": 1.637,
+    "delta": 1.564,
+    "oc": 0.52,
+    "w": 1.564,
     "mean_off": true,
     "status": "bad"
    },
    "AMD1-CO1-ARO1-ARO2": {
-    "mean": 179.567,
-    "sd": 52.763,
-    "delta": -1.438,
-    "oc": 0.547,
-    "w": 21.74,
+    "mean": 179.898,
+    "sd": 52.481,
+    "delta": -1.107,
+    "oc": 0.55,
+    "w": 21.759,
     "mean_off": false,
     "status": "bad"
    },
    "AMD1-CO1-ARO1-ARO3": {
-    "mean": 0.043,
-    "sd": 65.23,
-    "delta": -0.839,
-    "oc": 0.739,
-    "w": 14.679,
+    "mean": -0.241,
+    "sd": 66.235,
+    "delta": -1.123,
+    "oc": 0.742,
+    "w": 14.903,
     "mean_off": false,
     "status": "warn"
    },
    "CO1-ARO1-ARO2-ARO3": {
-    "mean": -179.764,
-    "sd": 14.967,
-    "delta": -0.037,
-    "oc": 0.919,
-    "w": 1.209,
+    "mean": 179.922,
+    "sd": 14.764,
+    "delta": -0.351,
+    "oc": 0.923,
+    "w": 1.243,
     "mean_off": false,
     "status": "good"
    },
    "CO1-ARO1-ARO3-ARO2": {
-    "mean": 179.61,
-    "sd": 32.321,
-    "delta": -0.168,
-    "oc": 0.917,
-    "w": 3.007,
+    "mean": -179.952,
+    "sd": 33.448,
+    "delta": 0.27,
+    "oc": 0.908,
+    "w": 3.721,
     "mean_off": false,
     "status": "good"
    }
   },
   "overlap": {
-   "mean_oc": 0.837,
+   "mean_oc": 0.836,
    "per_bead": {
-    "AMD1": 0.776,
-    "CO1": 0.847,
-    "ARO1": 0.881,
-    "ARO2": 0.836,
-    "ARO3": 0.846
+    "AMD1": 0.779,
+    "CO1": 0.84,
+    "ARO1": 0.882,
+    "ARO2": 0.837,
+    "ARO3": 0.843
    },
    "worst_pairs": [
     {
      "pair": "AMD1-ARO3",
-     "oc": 0.666
+     "oc": 0.673
     },
     {
      "pair": "CO1-ARO2",
@@ -1304,29 +1304,29 @@
     },
     {
      "pair": "AMD1-ARO2",
-     "oc": 0.722
+     "oc": 0.724
     },
     {
      "pair": "AMD1-ARO1",
-     "oc": 0.83
+     "oc": 0.842
     },
     {
-     "pair": "ARO1-ARO3",
-     "oc": 0.865
+     "pair": "CO1-ARO3",
+     "oc": 0.851
     }
    ]
   },
   "run_status": [
-   "runSim \u00b7 done   2026-12-01 15:47:57   \u2192 iter_0_20261201_154757",
-   "  min    2016 steps   Fmax 9.0 (target 10)   \u2713",
-   "  rel    10.0/10.0 ns   8694 ns/day   0:01:39   \u2713",
-   "  prod   200.0/200.0 ns   17755 ns/day   0:16:13   \u2713"
+   "runSim \u00b7 done   2026-12-18 17:14:01   \u2192 iter_0_20261218_171401",
+   "  min    1046 steps   Fmax 9.9 (target 10)   \u2713",
+   "  rel    10.0/10.0 ns   8617 ns/day   0:01:40   \u2713",
+   "  prod   200.0/200.0 ns   18005 ns/day   0:16:00   \u2713"
   ],
   "stages_completed": true,
   "crash_files": [],
   "sasa": {
    "nm2": 3.609,
-   "pct_of_aa": 94.6
+   "pct_of_aa": 94.5
   }
  },
  "aa_frames": 5001

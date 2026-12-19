@@ -120,7 +120,7 @@ class TestKnownTopologies:
         }
 
     @pytest.mark.parametrize("name", KNOWN_ITPS)
-    def test_written_itp_is_equivalent(self, name, tmp_path):
+    def test_written_itp_is_equivalent(self, name, tmp_path):  # S01
         known = read_itp(KNOWN / f"{name}.itp")
         topology_from(known).write(tmp_path / "out.itp")
         written, known = comparable(read_itp(tmp_path / "out.itp")), comparable(known)
@@ -139,7 +139,7 @@ class TestKnownTopologies:
 
 
 class TestWrite:
-    def test_bead_numbers_follow_the_mapping(self, tmp_path):
+    def test_bead_numbers_follow_the_mapping(self, tmp_path):  # R04
         top = Topology.from_mapping(MAPPING, "MOL")
         assert top.index == {"A": 1, "B": 2, "C": 3, "D": 4}
         top.write(tmp_path / "out.itp")
@@ -156,7 +156,7 @@ class TestWrite:
         atoms = read_itp(tmp_path / "out.itp")["atoms"]
         assert [a[7:] for a in atoms] == [[], [], ["45.0"], ["0.0"]]
 
-    def test_nrexcl_is_one(self, tmp_path):
+    def test_nrexcl_is_one(self, tmp_path):  # R01
         small().write(tmp_path / "out.itp")
         assert read_itp(tmp_path / "out.itp")["moleculetype"] == [["MOL", "1"]]
 
@@ -285,7 +285,7 @@ class TestEditing:
         with pytest.raises(ValueError, match="not in the mapping: X"):
             Topology.from_mapping(MAPPING, "MOL").add(item)
 
-    def test_a_copy_of_the_mapping_is_kept(self):
+    def test_a_copy_of_the_mapping_is_kept(self):  # S01
         top = Topology.from_mapping(MAPPING, "MOL")
         top.beads["A"]["mass"] = 1.0
         assert "mass" not in MAPPING["MOL"]["A"]

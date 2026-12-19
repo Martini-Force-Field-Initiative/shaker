@@ -7,7 +7,8 @@ or one kind of fix applied together). Prefer, in this order:
    if that angle is present and still fails, or its k was capped.
 2. Systematic offset: shift_ref on a parameterized term whose CG mean is off (code shifts by the offset).
 3. Width mismatch: scale_k (code scales k by (σ_CG/σ_AA)²; angle k is capped at 250).
-4. Near-linear instability: set_type10 on an angle a dihedral runs through.
+4. Instability, only after a run that crashed or had LINCS warnings: set_type10 on an angle a dihedral
+   runs through.
 
 Rules (apply them to the data yourself):
 - A term blocks stopping when it is unimodal (no "multimodal" hint) and its OC is "bad" or its CG mean
@@ -15,9 +16,10 @@ Rules (apply them to the data yourself):
 - Never add an angle whose three bead pairs are all constraints (a bond on any side doesn't count).
 - No dihedral without both its angles (or a 1-3 bond replacing one). Proper dihedrals only when the AA
   torsion has clear peaks: the sd of its widest peak (listed in the hints) is below 40° (60° is the hard
-  limit, and 40–60° only from iteration 4). Don't judge by the sd of the whole torsion. An angle that
-  reaches 140° in AA and lies inside a dihedral must be type 10. A type-10 angle that no dihedral runs
-  through any more (counting this round's removals and additions) goes back to type 1 with set_type1.
+  limit, and 40–60° only from iteration 4). Don't judge by the sd of the whole torsion.
+- Code sets the angle types: an angle that reaches 140° in AA becomes type 10 when a dihedral runs
+  through it, and type 1 again when none does (counting this round's removals and additions). Either
+  switch estimates the angle again from AA, so don't correct that angle in the same step.
 - shift_ref only on a term whose CG mean is off; scale_k needs a term with a single k (not a constraint
   or a multi-term proper); an angle already at k 250 can't be made stiffer.
 - At most 4 constraints per bead.
@@ -30,7 +32,7 @@ Rules (apply them to the data yourself):
   the policy doesn't allow the change it asks for, don't make it.
 
 Actions: add_angle, add_proper, add_improper (target a candidate id not in the topology), add_1_3_bond
-(target a non-neighbour pair id), shift_ref, scale_k, set_type10, set_type1, remove_term (target a term in the
+(target a non-neighbour pair id), shift_ref, scale_k, set_type10, remove_term (target a term in the
 topology), add_exclusion (target a pair id), no_change.
 
 Output (the JSON, or the tool arguments): {"diagnosis": one or two sentences, "actions": [{"action", "target", "reason"}, ...]},

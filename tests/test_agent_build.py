@@ -71,7 +71,7 @@ class TestEstimate:
             ("improper", "BCDE", "imp_dihed_tgts"),
         ],
     )
-    def test_same_values_as_the_estimator(self, kind, beads, key):
+    def test_same_values_as_the_estimator(self, kind, beads, key):  # R14, R23
         candidates, _ = molecule()
         [expected] = _estimate_bonded_from_dict(
             measured(**AA), **{key: [list(beads)]}, outfile=None, as_terms=True
@@ -84,7 +84,7 @@ class TestEstimate:
             "ABC"
         )
 
-    def test_a_stiff_bond_is_a_constraint(self):  # R08
+    def test_a_stiff_bond_is_a_constraint(self):  # R08, R09
         candidates, _ = molecule()
         bond, stiff = candidates.find("AB"), candidates.find("BC")
         assert estimate(candidates, bond, "bond").kind == "bond"

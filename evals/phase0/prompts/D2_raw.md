@@ -11,8 +11,9 @@ Rules (apply them to the data yourself):
 - Never add an angle whose three bead pairs are all constraints in the current topology: it is redundant.
   Only constraints count: a triangle with a bond on any side is not a constraint triangle.
 - When two candidates fix the same geometry (same vertex bead, one shared outer bead, and their other
-  outer beads bonded to each other): if either is near-linear (AA mean above 150°, or reaching 170°), add
-  the one further from 180°; otherwise add the stiffer one (smaller AA sd). The other is optional.
+  outer beads joined by a bond or a constraint): if either is near-linear (AA mean above 150°, or
+  reaching 170°), add the one further from 180°; otherwise add the stiffer one (smaller AA sd). Leave the
+  other out, even if it is obvious: a second angle on the same geometry waits for iteration 3.
 - A near-linear angle is fine here, as long as no dihedral is planned through it.
 - If you think a rule gives the wrong answer for an angle (for example, an obvious angle you think is
   redundant), still decide as the rules say, and add an objection for that angle. Code checks it against

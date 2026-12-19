@@ -1,15 +1,20 @@
 """Freeze Phase 0 fixtures (one JSON per test molecule) from AA references and existing 200 ns CG runs.
 
-Usage: python build_fixtures.py [MOL ...]      (default: 1MNA GPC TPP)
+Usage: python build_fixtures.py [--later] [MOL ...]      (default: 1MNA GPC TPP)
+
+--later replaces only the `later` snapshot of an existing fixture and keeps the rest frozen.
 
 Run data come from /local/pcardona/shaker_agent_work/pe (built with shipped MDPs, 200 ns each):
 - iteration 1 snapshot: bonds-only topology (all neighbour pairs, estimator kinds) and its CG run;
-- later-iteration snapshot: estimator topology for the reference's term list and its CG run
-  (TPP: TPP_v2, estimator with the "any population >= 140 deg" type-10 rule).
+- later-iteration snapshot (since 2026-12-18): the reference's term list built by `shaker/agent` on top of
+  the iteration-1 bonds, so values and angle types come from `apply_step` and only terms the policy accepts
+  are in (TPP loses D07, a proper on a flat torsion), and its CG run. Built by
+  `shaker_agent_work/phase2/later/build_later.py` into `<mol>/agent_later/`.
 """
 
 import json
 import os
+import re
 import sys
 import warnings
 from pathlib import Path
@@ -23,15 +28,13 @@ import MDAnalysis as mda
 import numpy as np
 
 import shaker
+from shaker.agent import Candidates
 from shaker.helper import _BINS_DIST
 from shaker.overlap import (
     _compute_overlap_matrix,
     _measure_intra_bead_distances,
 )
 from shaker.plot import _hist_stats, compare_bonded, describe_distribution
-
-sys.path.insert(0, str(Path(__file__).parent))
-import extras
 
 shaker.set_options(show=False, progress=False, verbose=False)
 PE = Path("/local/pcardona/shaker_agent_work/pe")
@@ -43,38 +46,107 @@ SOURCES = {
     "1MNA": {
         "base": PE / "1MNA",
         "iter1": "runs/bonds_only",
-        "later": "runs/est_full",
-        "later_footer": "footer_full.txt",
+        "later": "runs/agent_later",
+        "later_footer": "agent_later/initial_CG.itp",
     },
     "GPC": {
         "base": PE / "GPC",
         "iter1": "runs/bonds_only",
-        "later": "runs/est_full",
-        "later_footer": "footer_full.txt",
+        "later": "runs/agent_later",
+        "later_footer": "agent_later/initial_CG.itp",
     },
     "TPP": {
         "base": PE / "TPP",
         "iter1": "runs/bonds_only",
-        "later": str(PE / "TPP_v2/runs/cpu_r1"),
-        "later_footer": str(PE / "TPP_v2/footer_full.txt"),
+        "later": "runs/agent_later",
+        "later_footer": "agent_later/initial_CG.itp",
     },
 }
 
 
-def describe(meas, cat, i):
+# Tags the fixtures keep apart from Shaker's hints; the agent's candidates give them (shaker/agent/tags.py).
+TAGS = {
+    "distances": (),
+    "angles": ("stiff_enough",),
+    "dihedrals": ("flat", "sharp", "borderline", "stiff_enough"),
+}
+
+
+def support(bins, hist):
+    """Lowest/highest populated bin and the 1st/99th percentiles of a density histogram."""
+    x, h = np.asarray(bins, float), np.nan_to_num(np.asarray(hist, float))
+    nz = np.nonzero(h)[0]
+    cdf = np.cumsum(h) / h.sum()
+
+    def pick(q):
+        return float(x[min(np.searchsorted(cdf, q), len(x) - 1)])
+
+    return {
+        "min": float(x[nz[0]]),
+        "max": float(x[nz[-1]]),
+        "p01": pick(0.01),
+        "p99": pick(0.99),
+    }
+
+
+def describe(meas, cat, i, candidate):
     bins, hist = meas[cat]["bins"], meas[cat]["hist"][i]
     mean, sd = _hist_stats(bins, hist, periodic=cat == "dihedrals")
     rec = {"mean": round(mean, 2), "sd": round(sd, 2)}
-    rec.update({k: round(v, 2) for k, v in extras.support(bins, hist).items()})
+    rec.update({k: round(v, 2) for k, v in support(bins, hist).items()})
     # Shaker: multimodal / flat / planar / near-linear
     shape = describe_distribution(bins, hist, cat[:-1])
     rec["hints"] = shape["flags"]
-    rec["tags"] = extras.extra_tags(cat, sd, shape)
+    tags = [t for t in candidate.tags if t in TAGS[cat]]
+    rec["tags"] = sorted(tags, key=TAGS[cat].index)
     if cat == "dihedrals":
         rec["peaks"] = [[round(p["position"]), round(p["sd"])] for p in shape["peaks"]]
     if cat == "angles":
-        rec["reaches_140"] = extras.reaches_140(bins, hist)
+        rec["reaches_140"] = "reaches_140" in candidate.tags
     return rec
+
+
+_LINE = re.compile(
+    r"^\s*(\d+(?:\s+\d+)+)\s+(-?\d+(?:\.\d+)?(?:\s+-?\d+(?:\.\d+)?)*)\s*;\s*(.*)$"
+)
+
+
+def parse_estimator(text, bead_order):
+    """Term records from `bonded_estimator` itp text: kind, beads, funct, values, k, capped_from, notes."""
+    out, sec = [], None
+    width = {"bonds": 2, "constraints": 2, "angles": 3, "dihedrals": 4}
+    for raw in text.splitlines():
+        m = re.match(r"\s*\[\s*(\w+)\s*\]", raw)
+        if m:
+            sec = m.group(1)
+            continue
+        if sec not in width or raw.strip().startswith(";") or not raw.strip():
+            continue
+        f = raw.split(";")[0].split()
+        n = width[sec]
+        idx, funct, vals = (
+            [int(v) for v in f[:n]],
+            int(f[n]),
+            [float(v) for v in f[n + 1 :]],
+        )
+        note = raw.split(";", 1)[1].strip() if ";" in raw else ""
+        rec = {
+            "kind": sec[:-1],
+            "beads": [bead_order[i - 1] for i in idx],
+            "funct": funct,
+            "values": vals,
+            "note": note,
+        }
+        if sec in ("bonds", "angles"):
+            rec["ref"], rec["k"] = vals[0], vals[1]
+        if sec == "constraints":
+            rec["ref"] = vals[0]
+            km = re.search(r"k=([\d.]+)", note)
+            rec["k_estimated"] = float(km.group(1)) if km else None
+        cm = re.search(r"capped from k=([\d.]+)", note)
+        rec["capped_from"] = float(cm.group(1)) if cm else None
+        out.append(rec)
+    return out
 
 
 def run_snapshot(run_dir, footer_text, order, u_aa, A, tgts):
@@ -106,7 +178,7 @@ def run_snapshot(run_dir, footer_text, order, u_aa, A, tgts):
     return {
         "run_dir": str(run_dir),
         "frames": len(u.trajectory),
-        "topology": extras.parse_estimator(footer_text, order),
+        "topology": parse_estimator(footer_text, order),
         "comparison": comp,
         "overlap": {
             "mean_oc": round(float(np.nanmean(oc["overlaps"])), 3),
@@ -144,7 +216,7 @@ def sasa_of(run_dir, mp, name):
     return {k: v for k, v, _ in items}[name]
 
 
-def build(mol):
+def build(mol, later_only=False):
     src = SOURCES[mol]
     base = src["base"]
     with open(base / "mapping.json") as fh:
@@ -162,9 +234,10 @@ def build(mol):
     u_aa = mda.Universe(str(base / "cg_mapped.gro"), str(base / "cg_mapped.xtc"))
     tgts = (pairs, angles, diheds)
     A = shaker.measure_bonded_terms(u_aa, RES, *tgts)
+    found = Candidates(survey, A)
 
     neigh = [p for p in pairs if p in prov]
-    est = extras.parse_estimator(
+    est = parse_estimator(
         shaker.bonded_estimator(
             u_aa, RES, dist_tgts=neigh, ang_tgts=angles, use_indices=True, outfile=None
         ),
@@ -177,7 +250,7 @@ def build(mol):
         rec = {
             "id": f"P{i + 1:02d}",
             "beads": list(p),
-            "aa": describe(A, "distances", i),
+            "aa": describe(A, "distances", i, found.find(p)),
             "neighbours": p in prov,
         }
         if p in prov:
@@ -187,13 +260,13 @@ def build(mol):
                 k: e.get(k) for k in ("kind", "ref", "k", "k_estimated", "note")
             }
         else:
-            rec["close_pair"] = rec["aa"]["mean"] < extras.CLOSE_PAIR_A
+            rec["close_pair"] = "close_pair" in found.find(p).tags
         cand["pairs"].append(rec)
     for i, t in enumerate(angles):
         rec = {
             "id": f"A{i + 1:02d}",
             "beads": list(t),
-            "aa": describe(A, "angles", i),
+            "aa": describe(A, "angles", i, found.find(t)),
             "outer_pair_is_neighbour": (t[0], t[2]) in prov or (t[2], t[0]) in prov,
         }
         e = est_by.get("-".join(t))
@@ -203,7 +276,11 @@ def build(mol):
         cand["angles"].append(rec)
     for i, t in enumerate(diheds):
         cand["dihedrals"].append(
-            {"id": f"D{i + 1:02d}", "beads": list(t), "aa": describe(A, "dihedrals", i)}
+            {
+                "id": f"D{i + 1:02d}",
+                "beads": list(t),
+                "aa": describe(A, "dihedrals", i, found.find(t)),
+            }
         )
 
     sasa_items = {
@@ -220,6 +297,14 @@ def build(mol):
         s["sasa"] = {"nm2": round(sv, 3), "pct_of_aa": round(100 * sv / sasa_aa, 1)}
         return s
 
+    if later_only:
+        fx = json.loads((OUT / f"{mol}.json").read_text())
+        fx["later"] = snap(src["later"], src["later_footer"])
+        (OUT / f"{mol}.json").write_text(json.dumps(fx, indent=1))
+        print(
+            f"{mol}: later snapshot replaced; meanOC {fx['later']['overlap']['mean_oc']}"
+        )
+        return
     fx = {
         "molecule": mol,
         "resname": RES,
@@ -252,5 +337,6 @@ def build(mol):
 
 
 if __name__ == "__main__":
-    for m in sys.argv[1:] or list(SOURCES):
-        build(m)
+    args = [a for a in sys.argv[1:] if a != "--later"]
+    for m in args or list(SOURCES):
+        build(m, later_only="--later" in sys.argv)
