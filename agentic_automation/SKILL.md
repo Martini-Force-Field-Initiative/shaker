@@ -159,9 +159,9 @@ one `runSim` and its analysis.
         beads that make them closest to linear (measure the candidates); and, if the AA torsion has
         clear minima, the dihedral `i-Da-Db-j` together with its two angles `i-Da-Db` and `Da-Db-j`,
         with `i` and `j` the frame beads that make those angles closest to 90°. Leave out for now, but
-        compare: a borderline torsion (widest peak sd 40–60°; from iteration 4, with a reason) and any
-        of these angles that is `multimodal` (from iteration 3). The dihedral and its two angles go in
-        together: if one waits, all three do. A torsion with several sharp peaks goes in now. No other
+        compare: a borderline torsion (widest peak sd 40–60°; from iteration 4, or 3 if nothing else
+        is left to change, with a reason) and any of these angles that is `multimodal` (from iteration
+        3). The dihedral and its two angles go in together: if one waits, all three do. A torsion with several sharp peaks goes in now. No other
         term between the two frames in this iteration. Pass `virtual_sites=list(survey["dummies"])`.
      3. Exclusions between every bead of one frame and every bead of the other go into `vs_lines` as
         an `[ exclusions ]` section (one line per bead of one frame, listing the other frame's beads
@@ -282,6 +282,10 @@ Diagnose before changing anything. Typical fixes, in order of preference:
 4. **Near-linear instability.** When a run shows it (crash, LINCS warnings) or a dihedral is added
    through a near-linear angle, move that angle to restricted bending (type 10) or choose another one.
 
+Don't let a term oscillate: its reference or k may change direction once (up, then down), never back
+a second time, and a term removed in an earlier iteration isn't added again (replacing a term within
+one change is fine). A failing term with no move left counts as nothing left to change (step 6).
+
 Make manual changes **directly in `CG_WAT/initial_CG.itp`**, with a comment on each edited line giving
 the iteration, the observation, and the fix. One logical change per iteration where possible.
 The writer cell only writes when `initial_CG.itp` is missing. To regenerate from the notebook, delete
@@ -319,7 +323,8 @@ won't fix it.
 
 An overlap plateau never overrides an open unimodal ✗/`mean-off` term. Before calling such a term
 unfixable, measure up to 3 alternative coordinates for the same degree of freedom (all that exist,
-skip-bead terms first) with `measure_bonded_terms`, and record in the report why each was rejected.
+skip-bead terms first) with `measure_bonded_terms`, try each one the rules allow in the fix order of
+step 5, and record in the report why each was rejected.
 
 Terms the report hints as `multimodal` follow `martini_rules.md` ("Multimodal distributions"). Those
 left with a mean/sd term are exempt from the overlap criterion; say so in the report.

@@ -1,0 +1,374 @@
+"""Tests for shaker/agent/deciders.py.
+
+The RulesDecider's D1–D3 answers are scored with the Phase 0 scorer on every
+fixture (plans/phase3-plan.md, "Checked against Phase 0"). Made-up chains test
+what the fixtures don't have: unmapped links (R41), repairs, angles before
+their dihedral, and a step that the policy refuses as a whole.
+"""
+
+import importlib.util
+from itertools import combinations
+from pathlib import Path
+
+import pytest
+from agent_test_data import CHAIN, measured, survey_of
+
+from shaker import compare_bonded
+from shaker.agent import Candidates, Check, Outcome, Policy, Run, Term, Topology
+from shaker.agent.build import estimate, set_angle_types
+from shaker.agent.deciders import (
+    Question,
+    ReplayDecider,
+    RulesDecider,
+    actions,
+    question_ids,
+    schema,
+)
+
+PHASE0 = importlib.util.spec_from_file_location(
+    "phase0_scenarios", Path(__file__).parents[1] / "evals" / "phase0" / "scenarios.py"
+)
+scenarios = importlib.util.module_from_spec(PHASE0)
+PHASE0.loader.exec_module(scenarios)
+
+SNAPSHOTS = {"D1": (None, 1), "D2": ("iteration1", 2), "D3": ("later", 3)}
+CLEAN = {"ok": True, "stages": {}}
+
+
+def phase0_cases():
+    return [s for s in scenarios.all_scenarios() if s["point"] != "D4"]
+
+
+def phase0_answer(sc):
+    """The RulesDecider's answer to a Phase 0 scenario, asked as Phase 0 asks it."""
+    fx = scenarios.load(sc["id"].split("-")[1])
+    state = scenarios.State(fx, *SNAPSHOTS[sc["point"]])
+    objections = sc["expected"].get("objections", []) if sc["point"] == "D3" else []
+    question = Question(
+        sc["point"],
+        state.policy,
+        sc["ids"],
+        schema(sc["point"], sc["ids"], objections),
+        objections=objections,
+    )
+    return question, RulesDecider().decide(question)
+
+
+class TestPhase0:
+    @pytest.mark.parametrize("sc", phase0_cases(), ids=lambda s: s["id"])
+    def test_accepted_by_the_scorer(self, sc):
+        jsonschema = pytest.importorskip("jsonschema")
+        question, answer = phase0_answer(sc)
+        jsonschema.validate(answer, question.schema)
+        assert sc["validate"](answer) == []
+        assert sc["accept"](answer) == (True, [])
+        assert sc.get("policy", lambda a: [])(answer) == []
+
+    @pytest.mark.parametrize(
+        ("molecule", "expected"),
+        [
+            # refinements: every failing term has its term, worst OC first (G)
+            ("1MNA", ["scale_k A02", "scale_k D01", "scale_k A03"]),
+            # nothing fails: the S08 terms choose the kind
+            ("GPC", ["scale_k A03", "scale_k A01"]),
+            # failing pairs need 1-3 bonds, so the step holds additions only; the
+            # failing angles' refinements wait, the S08 additions join
+            (
+                "TPP",
+                [
+                    *(f"add_1_3_bond {p}" for p in ("P15", "P09", "P24", "P27", "P20")),
+                    *(f"add_proper {d}" for d in ("D03", "D02", "D01")),
+                    "add_angle A02",
+                ],
+            ),
+        ],
+    )
+    def test_one_kind_of_fix_per_step(self, molecule, expected):  # G
+        _, answer = phase0_answer(scenarios.d3(molecule))
+        assert [f"{a['action']} {a['target']}" for a in answer["actions"]] == expected
+
+    def test_d2_one_angle_per_geometry(self):  # R20, R21
+        for molecule, kept, left in (("1MNA", "A02", "A03"), ("TPP", "A03", "A05")):
+            _, answer = phase0_answer(scenarios.d2(molecule))
+            include = {d["id"]: d["include"] for d in answer["decisions"]}
+            assert include[kept] and not include[left]
+
+    def test_alternatives_when_nothing_is_left(self, monkeypatch):  # S11, M43
+        # Nothing allowed on 1MNA's failing terms: their alternatives stand in,
+        # D02 for D01 and D04 (the ring's out-of-plane dihedral) for A03.
+        real = Policy.allowed
+        exhausted = {"A02", "A03", "D01"}
+        monkeypatch.setattr(
+            Policy, "allowed", lambda p, id: [] if id in exhausted else real(p, id)
+        )
+        _, answer = phase0_answer(scenarios.d3("1MNA"))
+        found = [f"{a['action']} {a['target']}" for a in answer["actions"]]
+        assert found == ["add_proper D02", "add_proper D04"]
+        assert "alternative to A03" in answer["actions"][1]["reason"]
+
+    def test_objections_kept_open(self):  # M13
+        sc = scenarios.d3("1MNA", "objection", objection_on="A02")
+        _, answer = phase0_answer(sc)
+        assert [r["resolution"] for r in answer["objection_resolutions"]] == [
+            "keep_open"
+        ]
+
+
+# ------------------------------------------------------------ made-up molecules
+
+AA = {
+    "distances": {
+        **{f"{a}-{b}": [(9.0, 0.5, 1)] for a, b in combinations("ABCDEF", 2)},
+        **{pair: [(3.5, 0.3, 1)] for pair in ("A-B", "B-C", "C-D", "D-E", "E-F")},
+        "A-C": [(5.0, 0.2, 1)],  # a close pair
+    },
+    "angles": {
+        "A-B-C": [(100, 8, 1)],
+        "B-C-D": [(105, 8, 1)],
+        "C-D-E": [(110, 30, 1)],  # not stiff
+        "D-E-F": [(110, 30, 1)],
+        "A-C-D": [(90, 8, 1)],  # skips B
+    },
+    "dihedrals": {
+        "A-B-C-D": [(60, 20, 1)],
+        "B-C-D-E": [(0, 1000, 1)],  # flat
+        "C-D-E-F": [(0, 1000, 1)],
+    },
+}
+OFF = {  # CG distributions that don't match AA: ✗ and mean-off
+    "A-C": [(4.0, 0.2, 1)],
+    "A-B-C": [(70, 8, 1)],
+    "A-C-D": [(60, 8, 1)],
+    "A-B-C-D": [(-60, 20, 1)],
+}
+KIND = {2: "distances", 3: "angles", 4: "dihedrals"}
+BONDS = ("AB", "BC", "CD", "DE", "EF")
+
+
+class Chain:
+    """The chain A-B-C-D-E-F, its candidates and its runs so far."""
+
+    def __init__(self):
+        self.candidates = Candidates(CHAIN, measured(**AA))
+        self.start = Topology("MOL", {b: {} for b in CHAIN["neighbours"]})
+        self.runs = []
+
+    def topology(self, *terms):
+        """Bonds along the chain and these terms, e.g. "ABC" or "ABCD"."""
+        top = Topology("MOL", self.start.beads)
+        kinds = {2: "bond", 3: "angle", 4: "proper"}
+        for beads in (*BONDS, *terms):
+            top.add(
+                estimate(
+                    self.candidates, self.candidates.find(beads), kinds[len(beads)]
+                )
+            )
+        set_angle_types(top, self.candidates, 1)
+        return top
+
+    def run(self, *terms, off=(), stable=True):
+        """Add a run with these terms, in which the terms in `off` don't match AA."""
+        cg = {kind: dict(found) for kind, found in AA.items()}
+        for name in off:
+            cg[KIND[len(name.split("-"))]][name] = OFF[name]
+        comparison = compare_bonded(measured(**AA), measured(**cg))
+        result = {**CLEAN, "ok": stable}
+        self.runs.append(Run(self.topology(*terms), comparison, result))
+        return self
+
+    @property
+    def policy(self):
+        return Policy(self.candidates, self.start, self.runs)
+
+    def step(self):
+        """The RulesDecider's D3 step, as "action A-B-C"."""
+        answer = RulesDecider().decide(Question.at("D3", self.policy))
+        assert self.policy.check(actions(Question.at("D3", self.policy), answer)).ok
+        return [
+            f"{a['action']} {self.candidates[a['target']].name}"
+            for a in answer["actions"]
+            if a["action"] != "no_change"
+        ]
+
+
+class TestD3:
+    def test_angles_before_their_dihedral(self):  # R22, R26
+        chain = Chain().run().run(off=["A-B-C-D"])
+        assert chain.step() == ["add_angle A-B-C", "add_angle B-C-D"]
+
+    def test_the_dihedral_if_it_still_fails(self):  # R24
+        chain = Chain().run().run("ABC", "BCD", off=["A-B-C-D"])
+        assert chain.step() == ["add_proper A-B-C-D"]
+
+    def test_close_pair_angle_then_1_3_bond(self):  # R19
+        assert Chain().run().run(off=["A-C"]).step() == ["add_angle A-B-C"]
+        chain = Chain().run().run("ABC", off=["A-C"])
+        assert chain.step() == ["add_1_3_bond A-C"]
+
+    def test_a_shift_for_a_mean_offset(self):  # R35, R38
+        chain = Chain().run().run("ABC", off=["A-B-C"])
+        assert chain.step() == ["shift_ref A-B-C"]
+
+    def test_repairs_alone_after_an_unstable_run(self):  # R16, G
+        chain = Chain().run().run("ABC", "BCD", "ABCD", off=["A-B-C"], stable=False)
+        assert chain.step() == ["set_type10 A-B-C", "set_type10 B-C-D"]
+
+    def test_crash_without_a_repair(self):
+        chain = Chain().run()
+        chain.runs.append(Run(chain.topology("ABC"), None, {"ok": False, "stages": {}}))
+        answer = RulesDecider().decide(Question.at("D3", chain.policy))
+        assert [a["action"] for a in answer["actions"]] == ["no_change"]
+
+    def test_an_action_the_whole_step_refuses_waits(self):  # G, R30
+        # A-B-C and A-C-D, which skips B over it, both fail and both are
+        # additions; the policy refuses the two together, so the second waits.
+        chain = Chain().run().run(off=["A-B-C", "A-C-D"])
+        assert chain.step() == ["add_angle A-B-C"]
+
+    def test_nothing_left(self):
+        chain = Chain().run().run("ABC", "BCD")
+        answer = RulesDecider().decide(Question.at("D3", chain.policy))
+        assert answer["actions"] == [
+            {
+                "action": "no_change",
+                "target": "none",
+                "reason": "nothing allowed is left",
+            }
+        ]
+
+
+class TestD1:
+    def ask(self, bonds, unmapped=(), distances=None, beads="ABCDE"):
+        survey = survey_of(*bonds, beads=beads)
+        for link in survey["links"]:
+            if "".join(link["beads"]) in unmapped:
+                link["kinds"] = ["via_unmapped"]
+        distances = {
+            "".join(b): (9.0 if "".join(b) not in bonds else 3.5)
+            for b in combinations(beads, 2)
+        } | (distances or {})
+        aa = measured(
+            distances={f"{p[0]}-{p[1]}": [(d, 0.2, 1)] for p, d in distances.items()}
+        )
+        candidates = Candidates(survey, aa)
+        policy = Policy(candidates, Topology("MOL", {b: {} for b in beads}))
+        question = Question.at("D1", policy)
+        answer = RulesDecider().decide(question)
+        verdict = policy.check(actions(question, answer))
+        assert verdict.ok, [str(e) for e in verdict.errors]
+        return sorted(candidates[a.target].name for a in actions(question, answer))
+
+    def test_chemical_bonds(self):  # S03
+        assert self.ask(("AB", "BC", "CD", "DE")) == ["A-B", "B-C", "C-D", "D-E"]
+
+    def test_unmapped_link_that_joins_the_molecule(self):  # R41
+        found = self.ask(("AB", "BC", "CD", "DE"), unmapped=("CD",))
+        assert found == ["A-B", "B-C", "C-D", "D-E"]
+
+    def test_the_shortest_unmapped_link(self):  # R41
+        bonds = ("AB", "BC", "CD", "DE", "BD")
+        found = self.ask(bonds, unmapped=("CD", "BD"), distances={"CD": 4.5, "BD": 3.8})
+        assert found == ["A-B", "B-C", "B-D", "D-E"]
+
+    def test_unmapped_link_not_needed(self):  # R41
+        assert self.ask(("AB", "BC", "AC"), unmapped=("AC",), beads="ABC") == [
+            "A-B",
+            "B-C",
+        ]
+
+
+class TestD4:
+    def ask(self, label, statuses, terms=()):
+        chain = Chain().run()
+        checks = [
+            Check(f"C{i}", status, terms=list(terms) if i == 3 else [])
+            for i, status in enumerate(statuses, 1)
+        ]
+        outcome = Outcome(label, "why", checks)
+        return RulesDecider().decide(Question.at("D4", chain.policy, outcome=outcome))
+
+    def test_a_label_stops(self):
+        answer = self.ask("not_acceptable", ["pass", "pass", "fail", "pass", "pass"])
+        assert answer["decision"] == "stop" and answer["focus"] == []
+
+    def test_reruns_follow_when_c1_to_c5_pass(self):  # M10
+        answer = self.ask(None, ["pass", "pass_justified", "pass", "pass", "pass"])
+        assert answer["decision"] == "stop"
+
+    def test_go_on_with_the_failing_terms(self):
+        answer = self.ask(None, ["pass", "fail", "fail", "pass", "fail"], ["A-B-C"])
+        assert answer["decision"] == "continue"
+        assert answer["focus"] == [Chain().candidates.find("ABC").id]
+
+    def test_mapping_gate(self):  # G1
+        policy = Chain().policy
+        for label, decision in ((None, "continue"), ("needs_mapping", "stop")):
+            outcome = Outcome(
+                label, "why", [Check("G1", "pass" if label is None else "fail")]
+            )
+            question = Question.at("D4", policy, outcome=outcome)
+            assert RulesDecider().decide(question)["decision"] == decision
+
+
+class TestQuestion:
+    def test_d1_leaves_out_what_is_built(self):
+        chain = Chain()
+        start = chain.start
+        start.add(Term("constraint", ("A", "B"), 1, 0.35))
+        ids = question_ids("D1", chain.policy)
+        names = [chain.candidates[i].name for i in ids]
+        assert "A-B" not in names and "B-C" in names and "A-C" in names  # close pair
+
+    def test_d2_angles_without_a_term(self):
+        chain = Chain().run("ABC")
+        ids = question_ids("D2", chain.policy)
+        assert chain.candidates.find("ABC").id not in ids
+        assert chain.candidates.find("BCD").id in ids
+
+    def test_d3_schema_with_objections(self):
+        objections = [{"id": "A01", "code": "redundant", "reason": "r", "raised_at": 2}]
+        found = schema("D3", ["A01", "A02"], objections)
+        assert "objection_resolutions" in found["required"]
+        assert "maxItems" not in found["properties"]["actions"]  # G: no cap
+
+    def test_unknown_point(self):
+        with pytest.raises(ValueError, match="D5"):
+            Question.at("D5", Chain().policy)
+
+    def test_d4_has_no_actions(self):
+        question = Question.at("D4", Chain().policy, outcome=Outcome(None, "", []))
+        with pytest.raises(ValueError, match="D4"):
+            actions(question, {"decision": "stop", "rationale": "", "focus": []})
+
+
+class TestReplayDecider:
+    def test_in_order(self):
+        policy = Chain().policy
+        d1 = {"decisions": [{"id": "P01", "include": True, "reason": "r"}]}
+        stop = {"decision": "stop", "rationale": "r", "focus": []}
+        decider = ReplayDecider([("D1", d1), ("D4", stop)])
+        first = decider.decide(Question.at("D1", policy))
+        first["decisions"].clear()  # a copy: the recorded answer stays
+        assert decider.answers[0][1] == d1
+        assert decider.decide(Question.at("D4", policy, outcome=None)) == stop
+        with pytest.raises(LookupError, match="no answer left"):
+            decider.decide(Question.at("D1", policy))
+
+    def test_wrong_point(self):
+        decider = ReplayDecider([("D2", {"decisions": []})])
+        with pytest.raises(LookupError, match="for D2, but D1"):
+            decider.decide(Question.at("D1", Chain().policy))
+
+    def test_from_journal(self):
+        events = [
+            {"event": "stage", "stage": "survey"},
+            {"event": "decision", "point": "D1", "answer": {"decisions": []}},
+            {
+                "event": "decision",
+                "point": "D2",
+                "answer": {"decisions": []},
+                "reask": True,
+            },
+        ]
+        decider = ReplayDecider.from_journal(events)
+        assert [p for p, _ in decider.answers] == ["D1", "D2"]

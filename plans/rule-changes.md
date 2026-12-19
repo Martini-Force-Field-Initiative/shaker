@@ -527,3 +527,62 @@ as failing ones (rule S08), so every refinement the rules allow is tried first.
 | TPP | 103.4 | two | within 5 %, unaffected |
 
 **Hold-out.** Not run.
+
+## RC17. S11's alternatives are tried, and code writes why each was rejected (2026-12-19, M43)
+
+**What changed** (`SKILL.md` step 6; rule-classification S11; roadmap M39).
+
+| | before | after |
+|---|---|---|
+| a failing term with nothing allowed left | its alternatives measured; the decider records why each was rejected | each alternative (up to 3, skip-bead first) gets the first allowed action in the fix order (R38), as the failing term would |
+| an alternative with no allowed action in that order | rejected with the decider's reason | rejected; code writes the reason: the policy's finding against its action, or that the run reproduces it |
+| "no allowed change left" (M39) | anything the policy accepts on the term or its alternatives | the fix order on the failing terms, their alternatives and the stiff ⚠ terms (S08) |
+
+**Why** (the rule's own wording). S11 asks for alternatives to be measured and rejected for a reason before a term is
+called unfixable; a coordinate that could hold the same degree of freedom has to be tried, not only measured. The
+reasons follow from the policy and the runs, so code can write them. The fix order is what a decider is asked to
+follow, so "nothing left" uses the same order: a `scale_k` on a term the run reproduces, or on a term whose mean is
+off, is accepted by the policy but isn't a fix.
+
+**Test set.** No verdict on an existing run changes. On 1MNA's later run, once A02, A03 and D01 have nothing left,
+the RulesDecider adds propers on D02 (for D01) and D04 (the ring's out-of-plane dihedral, for A03); before, the run
+would have ended `failed`. TPP's failing angle A05 has A03 and D01 as alternatives, and its failing pairs P09, P15,
+P20, P24 and P27 the angles across them; its other failing pairs have none.
+
+**Hold-out.** Not run.
+
+## RC18. A borderline torsion at iteration 3 when nothing else is left (2026-12-19, M44)
+
+**What changed** (`SKILL.md` step 3; `martini_rules.md`, divide and conquer; rule-classification R24).
+
+| | before | after |
+|---|---|---|
+| a proper on a borderline torsion at iteration 3, other changes left | refused (from iteration 4) | same |
+| the same, no other change left | refused, and the run ends `not_acceptable` at once (M39) | allowed, with a reason |
+
+**Why** (the run itself). The wait gives the angles and refinements one run to act first (R24). With nothing else to
+change there is nothing to wait for, and ending the run would give a label one iteration before the change becomes
+allowed.
+
+**Test set.** 1MNA's D01 and TPP's D04 are borderline. No existing run sequence reaches iteration 3 with nothing else
+left, so no verdict changes yet; the Phase 3 exit runs will show it.
+
+**Hold-out.** Not run.
+
+## RC19. A term may change direction once (2026-12-19, M42)
+
+**What changed** (`SKILL.md` step 5; rule-classification S16; `policy.py`, finding S16 (P6 until now)).
+
+| | before | after |
+|---|---|---|
+| a `shift_ref` or `scale_k` that moves a term back a second time (up, down, up) | allowed; oscillation would end the run `needs_review` (6b) | refused |
+| adding back a term that an earlier step removed | allowed | refused; replacing a term within one step stays allowed |
+| a failing term with no move left | – | counts as nothing left to change (M39) |
+
+**Why** (the run itself). Near the target σ_CG/σ_AA is about 1 and its sign is set by the run's noise (TPP's A03: k
+58.7 → 59.3), so a term can be moved up and down for ever without a better model. The rule was decided and coded with
+M42; this entry puts it in the skill, where the rule classification takes its rules from.
+
+**Test set.** No existing run sequence moves a term back twice, so no verdict changes.
+
+**Hold-out.** Not run.

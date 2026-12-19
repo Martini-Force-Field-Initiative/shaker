@@ -196,8 +196,9 @@ whose relative torsion has to be controlled, as in linked aromatic rings. [Aless
     the fragments.
 
   Two kinds of link term wait, as they would in any molecule: a borderline torsion (its widest peak
-  has a circular sd of 40–60°) until iteration 4, with a reason, and a linking angle or torsion angle
-  with several peaks until iteration 3 (see "Multimodal distributions"). The torsion dihedral and its
+  has a circular sd of 40–60°) until iteration 4 (iteration 3 if nothing else is left to change),
+  with a reason, and a linking angle or torsion angle with several peaks until iteration 3 (see
+  "Multimodal distributions"). The torsion dihedral and its
   two angles go in together, so if one of them waits, all three do. Until then they are comparison
   targets. A torsion with several sharp peaks doesn't wait: those are clear minima, and a proper
   dihedral can fit them.

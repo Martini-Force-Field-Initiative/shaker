@@ -17,6 +17,7 @@ from .criteria import (
     criteria,
     outcome,
 )
+from .deciders import Question, ReplayDecider, RulesDecider
 from .parameterization import Parameterization, ParameterizationError
 from .policy import Finding, Policy, Run, Verdict, check_frame
 from .tags import Candidate, Candidates, reproduced, targets
@@ -34,6 +35,9 @@ __all__ = [
     "Parameterization",
     "ParameterizationError",
     "Policy",
+    "Question",
+    "ReplayDecider",
+    "RulesDecider",
     "Run",
     "Site",
     "Term",

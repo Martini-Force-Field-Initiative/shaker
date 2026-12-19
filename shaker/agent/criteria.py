@@ -11,7 +11,7 @@ Can the parameterization go on, does a run pass, and how does it end?
 Everything is computed from stored data; the model never asserts it. Missing
 data makes a check "unknown", never "pass". The "failed" label (a technical
 failure after retries) needs the journal and is left to the orchestrator.
-Oscillation is a policy rule (P6, M42), not a label.
+Oscillation is a policy rule (S16, M42), not a label.
 
 Roadmap section 6b. Rule IDs are the rows of plans/rule-classification.md.
 """

@@ -8,9 +8,7 @@ no dihedral without its angles, ...). If anything fails, the whole step is
 rejected and nothing is applied; each finding names the rule, the terms and
 the reason, so that the model can correct its answer.
 
-Rule IDs (R.., S.., X..) are the rows of plans/rule-classification.md. P6 is
-the roadmap's risk of oscillation (M42): a term moved back and forth, or a
-removed term added again.
+Rule IDs (R.., S.., X..) are the rows of plans/rule-classification.md.
 """
 
 from collections import Counter
@@ -500,7 +498,7 @@ class Policy:
 
     def _back_and_forth(self, actions, new):
         """
-        A term's reference or k may change direction once (P6): the correction
+        A term's reference or k may change direction once (S16): the correction
         that would take it back a second time is refused.
         """
         found = []
@@ -517,7 +515,7 @@ class Policy:
                     f"its {what} has gone one way and back already; moving it "
                     "back again would make it oscillate"
                 )
-                found.append(Finding("P6", [c.name], message))
+                found.append(Finding("S16", [c.name], message))
         return found
 
     def _moves(self, beads, value):
@@ -536,7 +534,7 @@ class Policy:
         return moves
 
     def _removed_before(self, candidate):
-        """A term that an earlier step removed isn't added again (P6)."""
+        """A term that an earlier step removed isn't added again (S16)."""
         topologies = [run.topology for run in self.runs]
         for n, (before, after) in enumerate(pairwise(topologies), start=2):
             if (
@@ -544,7 +542,7 @@ class Policy:
                 and after.find(candidate.beads) is None
             ):
                 message = f"removed in iteration {n}; adding it again would oscillate"
-                return [("P6", message)]
+                return [("S16", message)]
         return []
 
     def _not_needed(self, actions):

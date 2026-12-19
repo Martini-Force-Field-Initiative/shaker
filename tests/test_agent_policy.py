@@ -498,7 +498,7 @@ class TestCorrections:
         assert missed.warnings == []
 
 
-class TestOscillation:  # P6, M42
+class TestOscillation:  # S16, M42
     @staticmethod
     def chain(*values, value="ref"):
         """Runs in which A-B-C's reference (or k) had these values (None: no term)."""
@@ -513,7 +513,7 @@ class TestOscillation:  # P6, M42
     def test_a_reference_changes_direction_once(self):
         shift = ("shift_ref", "ABC")  # up: CG 70° for AA 100°
         assert self.chain(100, 95, 90).errors(shift) == set()  # down, down, up
-        assert self.chain(100, 105, 95).errors(shift) == {"P6"}  # up, down, up
+        assert self.chain(100, 105, 95).errors(shift) == {"S16"}  # up, down, up
         rules = self.chain(100, 105, 95)
         allowed = Policy(rules.candidates, rules.start, rules.runs).allowed
         assert "shift_ref" not in allowed(rules.candidates.find("ABC").id)
@@ -522,7 +522,7 @@ class TestOscillation:  # P6, M42
         chain = self.chain(50.0, 60.0, 40.0, value="k")
         record = next(r for r in chain.runs[-1].comparison if r["term"] == "A-B-C")
         record["sd"] = 1.2 * record["ref_sd"]  # up
-        assert chain.errors(("scale_k", "ABC")) == {"P6"}
+        assert chain.errors(("scale_k", "ABC")) == {"S16"}
         record["sd"] = 0.8 * record["ref_sd"]  # down
         assert chain.errors(("scale_k", "ABC")) == set()
 
@@ -532,7 +532,7 @@ class TestOscillation:  # P6, M42
         assert self.chain(100, 105, None, 95, 90).errors(("shift_ref", "ABC")) == set()
 
     def test_a_removed_term_isnt_added_again(self):
-        assert self.chain(100, None).errors(("add_angle", "ABC")) == {"P6"}
+        assert self.chain(100, None).errors(("add_angle", "ABC")) == {"S16"}
         assert self.chain(None, None).errors(("add_angle", "ABC")) == set()
 
 

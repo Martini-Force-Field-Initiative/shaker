@@ -22,7 +22,7 @@ Three things come with it:
   in a journal;
 - **run profiles:** smoke, dev and production;
 - **the parts of 6b left over from Phase 2:** the `failed` label and the objection flow (M13). Oscillation (P6)
-  became a policy rule (H).
+  became a policy rule, S16 (H).
 
 Phase 3 calls the structured APIs of Shaker (S1–S9) and the Phase 2 modules. It changes Shaker twice: `runSim`
 keeps crashed runs (E), and `gmx_loc` means the same in every function (a bug fix, below).
@@ -152,18 +152,29 @@ would only repeat the result.
 - **A criterion still fails, but no allowed change is left that could fix it** (*decided 2026-12-19, M39*): end with
   `not_acceptable` at once, rather than running on to iteration 10. It is the label iteration 10 would give (S12),
   and a new stop condition in rule S10. Done in `criteria.py`: `outcome` with `changes_left=False` gives it.
-  - **Checked in code, not on the decider's word.** The orchestrator passes `changes_left=False` only when the
-    policy allows no action on any failing term, on its alternatives, or on any S08 term (see the RulesDecider).
-    It asks `Policy.allowed`, leaving out `remove_term`, which can't fix a term (C3 judges every candidate), and
-    `Policy.unfixable` must ask for nothing more (each alternative of a failing term measured and rejected with a
-    reason, rule S11). A decider that proposes no change while something is left gets the policy's reasons and is
-    re-asked.
+  - **Checked in code, not on the decider's word** (*amended 2026-12-19, user decision, M43*). The orchestrator
+    passes `changes_left=False` only when no failing term, none of its alternatives (S11) and no S08 term has an
+    allowed action in the skill's fix order, the order the RulesDecider uses (R38: the missing term, `shift_ref`
+    for a mean offset, `scale_k` for a width that's off), and every alternative is measured: one that isn't a
+    candidate yet is measured in AA and in the last run (`Candidates.add`) before D3 is asked. Code writes why each
+    alternative was rejected (the policy's finding against its action, or that the run reproduces it), for the
+    report and for `Policy.unfixable`. The fix order, not everything `Policy.allowed` lists, is the measure: a
+    `scale_k` on a term the run reproduces, or on a term whose mean is off, is accepted but isn't a fix, and
+    counting it would leave the RulesDecider proposing nothing while the check sees a change left. A decider that
+    proposes no change while something is left gets the list and is re-asked.
   - **The same holds for the other criteria:** a crash or LINCS warnings with no `set_type10` repair, C4 below 0.50,
     or SASA beyond 10 % with no allowed change left.
+  - **A rerun that crashes** (*decided 2026-12-19, user decision*). When C1–C5 pass, the final itp is rerun; a
+    rerun that crashes or has LINCS warnings counts as the last run's stability, so D3 can repair it with
+    `set_type10` (G: on every type-1 angle a dihedral runs through, outside a rigid unit). The repaired itp is a new
+    iteration, and the reruns start over once C1–C5 pass again. With no such angle, nothing can repair it and the
+    run ends `not_acceptable` at once (M39). The rules' other remedy, another quadruplet for the dihedral, needs
+    `remove_term`, which the RulesDecider never uses; a language model may. Done in step 4.
   - **The report** names what fails, what was tried (from the journal) and why each alternative was rejected.
-  - **Open, for step 4:** a borderline torsion gets a proper only from iteration 4 (R24), so after the second run
-    the check doesn't see it. If nothing else is left then, the run would end although iteration 4 would allow the
-    torsion. The likely fix is to allow it at iteration 3 in that case, a small change to R24.
+  - **A borderline torsion as the last change** (*decided 2026-12-19, user decision, M44*). R24 allows its proper
+    from iteration 4; at iteration 3 too when nothing else is left, so the run doesn't end one iteration before the
+    change is allowed. The orchestrator checks with the usual policy first, then with borderline torsions allowed.
+    To do in step 4 (`policy.py`).
 - **SASA within 10 % with no allowed change left** (*decided 2026-12-19, M41*): C2 counts it as justified once C1,
   C3 and C4 have held, so it doesn't end the run under case 2; it is a caveat. Done in `criteria.py`.
 - **Angles inside a triangle of three constraints** (*decided 2026-12-19, M40*) don't count in C3, as M32 for built
@@ -195,7 +206,7 @@ refinements. 1MNA and GPC start with refinements; 1MNA's D02 proper waits until 
 more iteration when there are additions to make.
 
 **H. Oscillation (P6).**
-*Decided 2026-12-19 (M42):* a policy rule, not a label. Done in `policy.py`.
+*Decided 2026-12-19 (M42):* a policy rule, not a label: rule S16, in SKILL.md step 5. Done in `policy.py`.
 - **A term's reference or k may change direction once.** The `shift_ref` or `scale_k` that would take it back a
   second time is refused: up and then down is allowed, up again isn't. Moves count from the term's last values from
   AA (added, or estimated again when its type changed).
@@ -272,14 +283,15 @@ NAPH (the hinge) and 2T (divide and conquer). The hold-outs (SPER, CIT, GSH, FMN
 ## RulesDecider
 
 The skill's rules applied without judgement. Its answers use the Phase 0 output schemas, so Phase 4's language model
-fits the same interface.
+fits the same interface. One difference: D3 has no limit on the number of actions (Phase 0's schema allowed 6), as a
+step holds every fix of its kind (G); TPP's first D3 step has nine.
 
 | point | rule |
 |---|---|
 | D1 bonds | Every neighbour pair joined directly or through a shared atom (S03, as Phase 0's required set). Pairs joined only through unmapped atoms are added only if the molecule would otherwise be in pieces (R41), shortest AA distance first. No test molecule has such pairs, so this rule is only tested on a made-up case. |
 | D2 angles | Exactly the iteration-2 set (`Candidates.iteration2`), with R21's choice for two angles on the same geometry. No objections. |
-| D3 fixes | For each failing term (C3 and policy violations), then for each S08 term (below), the first allowed action in the skill's order (R38): (1) the missing term: the term itself if its stage allows it, for a dihedral an improper if the AA torsion is `planar` and a proper otherwise; if a dihedral's angles are missing, only its angles, and the dihedral in a later step only if it still fails (below); for a close pair that nothing holds, the spanning angle, then a 1-3 bond once the angle failed or was capped (R19), and an exclusion last (R02); (2) `shift_ref` for a mean offset; (3) `scale_k` for a width mismatch; (4) `set_type10` only after a crash or LINCS warnings, on an angle a dihedral runs through. The step then holds one kind of these (G): the repairs after an unstable run, else the additions, else the refinements. Never `remove_term`. No objections to resolve, since it never raises any. |
-| D4 stop | Stop when `outcome` gives a label, or as in F; otherwise go on. |
+| D3 fixes | For each term that fails C3 (in its place, if it has nothing allowed left, its alternatives: S11, below), then for each S08 term (below), the first allowed action in the skill's order (R38): (1) the missing term: the term itself if its stage allows it, for a dihedral an improper if the AA torsion is `planar` and a proper otherwise; if a dihedral's angles are missing, only its angles, and the dihedral in a later step only if it still fails (below); for a close pair that nothing holds, the spanning angle, then a 1-3 bond once the angle failed or was capped (R19), and an exclusion last (R02); (2) `shift_ref` for a mean offset; (3) `scale_k` for a width mismatch; (4) `set_type10` only after a crash or LINCS warnings, on an angle a dihedral runs through. The step then holds one kind of these (G): the repairs after an unstable run, else the additions, else the refinements. Never `remove_term`. No objections to resolve, since it never raises any. |
+| D4 stop | Stop when `outcome` gives a label (F's labels included), or when C1–C5 pass and the reruns of the final itp follow; otherwise go on, with the terms that fail C3 as the focus. |
 
 - **D3 also acts on the S08 terms** (*decided 2026-12-19, user decision*). Rule S08 makes a term a candidate from
   iteration 3 on if it is ⚠, ✗ or `mean-off` in CG and stiff enough in AA (the `stiff_enough` tag: an angle with
@@ -299,7 +311,18 @@ fits the same interface.
     GPC's flat torsions are a convention the rules don't ask for (M4).
 - **Checked against Phase 0.** Its D1–D3 answers on the Phase 0 fixtures must be accepted by the Phase 0 scorer.
 - **Testing the objection flow.** The RulesDecider never raises objections, so the flow (M13) is tested with a
-  scripted decider that does.
+  scripted decider that does. Objections another decider raised, as in Phase 0's objection scenarios, the
+  RulesDecider keeps open for the report: no rule judges them.
+- **S11's alternatives** (*decided 2026-12-19, user decision, M43*). When a failing term has nothing allowed left,
+  its alternatives (up to 3, skip-bead first) are targets right after it, in the same order. An alternative in the
+  topology that the run reproduces gets nothing. On 1MNA's later run, with A02, A03 and D01 exhausted, this gives
+  propers on D02 and D04.
+- **Not the terms the policy flags in the topology** (*decided 2026-12-19, user decision*). No decider's topology
+  can break a rule, since the policy checks every step, and the fix for most rules is removing a term, which the
+  RulesDecider never does. The one rule fixed by an addition, a dihedral without its angle (R22), is covered by
+  "angles first".
+- **Neighbouring beads that D1 left apart** (joined only through unmapped atoms, R41) get their bond in D3 if the
+  pair fails: for them the missing term is the bond.
 
 ## Files
 
@@ -309,7 +332,7 @@ fits the same interface.
 | `operations.py` | What needs no decision: mapping, SASA, survey, AA and CG measurements, itp writing and hashing, `runSim` with a profile, crashed or technical failure (E), analysis, reruns | Shaker's structured APIs; `start_topology` |
 | `shaker/system_builders.py` | `runSim` keeps crashed runs in `failed_*` folders; `iteration_history` lists them (E) | `_checkpoint`, `_stage_report` |
 | `shaker/helper.py`, `shaker/sasa.py` | `gmx_loc` is the folder of `gmx` everywhere (`_gmx`). `run_SASA` used it as a prefix, so a folder without a trailing "/" broke it while `runSim` accepted it (*fixed 2026-12-19, user decision*) | |
-| `deciders.py` | The decider interface (D1–D4, Phase 0 schemas), `RulesDecider`, `ReplayDecider` (recorded decisions, for tests) | `Candidates`, `Policy` |
+| `deciders.py` | The decider interface (`Question`, D1–D4 answers in the Phase 0 schemas, `actions`), `RulesDecider`, `ReplayDecider` (recorded answers or a journal's, for tests) | `Candidates`, `Policy`, `criteria` |
 | `orchestrator.py` | The stages above, policy checks and re-ask, criteria and outcome, F, the objection flow, resume | `Policy`, `apply_step`, `criteria`, `outcome` |
 
 ## Resume
@@ -340,6 +363,14 @@ Each step ends with its tests passing, for you to review.
    that is now kept too (E). A real mdrun failure was kept as `failed_1`, after `iter_0`.
 3. **Deciders.** The interface, the RulesDecider and the ReplayDecider. The RulesDecider's D1–D3 answers are scored
    with the Phase 0 scorer on all fixtures, and its steps follow G.
+   *Done 2026-12-19:* `shaker/agent/deciders.py` (`Question`, the schemas and `actions`, `RulesDecider`,
+   `ReplayDecider`), `tests/test_agent_deciders.py`. The Phase 0 scorer accepts every D1–D3 answer on the fixtures,
+   the objection scenarios included, and the policy check behind the re-ask finds nothing. D3 gives 1MNA `scale_k`
+   on A02, D01 and A03; GPC, where nothing fails, `scale_k` on its S08 terms A03 and A01; TPP one step of nine
+   additions (1-3 bonds P15, P09, P24, P27 and P20, propers D03, D02 and D01, angle A02), as G predicted. Only
+   Phase 0's limit of 6 actions doesn't hold for TPP (see the RulesDecider). Made-up chains test the rest: unmapped
+   links (R41), repairs after an unstable run, angles before their dihedral, the angle and then the 1-3 bond across a
+   close pair, and an action that the policy refuses with the rest of the step (R30).
 4. **Orchestrator.** The stages, re-ask, F, `failed`, the objection flow (scripted decider) and resume, tested
    with a fake runner that returns stored results. These tests give the `failed` label its test, the one Phase 2
    left open.
