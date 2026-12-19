@@ -68,6 +68,9 @@ M14).
 - **State.** `state.json` keeps what `iteration_history` doesn't hold:
   - the topology of every iteration (only the last one can be replaced, before it runs);
   - the open objections and the outcome;
+  - the targets of the candidates added after the survey, in order: the terms the constructions measure, and the
+    alternatives of M43. Candidate IDs are numbered in the order of measuring, and topologies, decisions and
+    objections refer to them (*added 2026-12-19, final check before step 4*);
   - the stage, and the number of journal lines it covers.
 
   The decisions themselves are in the journal.
@@ -81,7 +84,13 @@ M14).
   - each analysis summary, criteria and outcome;
   - each error and retry.
 - **AA measurements.** They are not stored: they are deterministic, so a resume measures them again from the
-  hash-checked inputs.
+  hash-checked inputs: the survey's targets, then the added ones in their order, so every candidate gets its ID
+  back.
+- **Every run is compared on every candidate.** A candidate added after runs exist (an alternative, M43) is
+  measured in AA and in every finished run so far, whose trajectories are kept, not only in the last one. C3 judges
+  every candidate (M37), and C2 checks C1, C3 and C4 on every earlier run, so a run without the new candidate would
+  turn `unknown` and move the point where they first held. These extra comparisons aren't in the runs'
+  `metrics.json`, so a resume measures them again (*added 2026-12-19, final check before step 4*).
 - **Nothing is overwritten.** Creating a parameterization in a folder that isn't empty is an error;
   resuming it is a separate call.
 
@@ -160,8 +169,9 @@ would only repeat the result.
     alternative was rejected (the policy's finding against its action, or that the run reproduces it), for the
     report and for `Policy.unfixable`. The fix order, not everything `Policy.allowed` lists, is the measure: a
     `scale_k` on a term the run reproduces, or on a term whose mean is off, is accepted but isn't a fix, and
-    counting it would leave the RulesDecider proposing nothing while the check sees a change left. A decider that
-    proposes no change while something is left gets the list and is re-asked.
+    counting it would leave the RulesDecider proposing nothing while the check sees a change left. The check is the
+    RulesDecider's own D3 code, so the two can't disagree. A decider that proposes no change while something is
+    left gets the list and is re-asked.
   - **The same holds for the other criteria:** a crash or LINCS warnings with no `set_type10` repair, C4 below 0.50,
     or SASA beyond 10 % with no allowed change left.
   - **A rerun that crashes** (*decided 2026-12-19, user decision*). When C1–C5 pass, the final itp is rerun; a
@@ -276,7 +286,7 @@ NAPH (the hinge) and 2T (divide and conquer). The hold-outs (SPER, CIT, GSH, FMN
   (M21, M22); it now names all six.
 - **A score isn't an acceptance.** A `not_acceptable` label is a valid result; the exit needs the runs done and
   documented. From the existing runs, 1MNA and GPC may end `accepted_with_caveats` (SASA within 10 %, M41), TPP
-  likely `not_acceptable` (9 failing pairs with no allowed action, M39), NAPH accepted quickly; LTRP and 2T are open.
+  likely `not_acceptable` (8 failing pairs with no allowed action and no alternative, M39), NAPH accepted quickly; LTRP and 2T are open.
   These come from snapshots, not RulesDecider runs.
 - **Cost:** the six side by side in `dev`, at most 18 simulations at once (72 cores), about 3.5–4 h.
 
@@ -333,12 +343,14 @@ step holds every fix of its kind (G); TPP's first D3 step has nine.
 | `shaker/system_builders.py` | `runSim` keeps crashed runs in `failed_*` folders; `iteration_history` lists them (E) | `_checkpoint`, `_stage_report` |
 | `shaker/helper.py`, `shaker/sasa.py` | `gmx_loc` is the folder of `gmx` everywhere (`_gmx`). `run_SASA` used it as a prefix, so a folder without a trailing "/" broke it while `runSim` accepted it (*fixed 2026-12-19, user decision*) | |
 | `deciders.py` | The decider interface (`Question`, D1–D4 answers in the Phase 0 schemas, `actions`), `RulesDecider`, `ReplayDecider` (recorded answers or a journal's, for tests) | `Candidates`, `Policy`, `criteria` |
+| `policy.py` | A borderline proper at iteration 3 when nothing else is left (M44); `set_type10` after a rerun that crashed (F). The oscillation finding is S16 (done) | |
 | `orchestrator.py` | The stages above, policy checks and re-ask, criteria and outcome, F, the objection flow, resume | `Policy`, `apply_step`, `criteria`, `outcome` |
 
 ## Resume
 
-Resuming checks the inputs' hashes against `parameterization.json`, measures the AA again and rebuilds the runs with
-`Run.from_history` and the stored topologies. Then it continues from the last completed step:
+Resuming checks the inputs' hashes against `parameterization.json`, measures the AA again (the survey's targets, then
+the added ones from `state.json`), rebuilds the runs with `Run.from_history` and the stored topologies, and compares
+them again on the candidates added after them. Then it continues from the last completed step:
 - **A run started but isn't recorded:** if its `iter_*` or `failed_*` folder exists with a `run.json` whose itp hash
   equals the topology's, it is used, crash included. Otherwise the run starts again; `runSim` clears its own partial
   files.
@@ -386,7 +398,10 @@ Each step ends with its tests passing, for you to review.
 
 ## Not in Phase 3
 
-- **Phase 4:** the language model, its prompts and digests, consent, and token and call budgets.
+- **Phase 4:** the language model, its prompts and digests, consent, and token and call budgets. Its prompts and
+  schemas start from Phase 0's, which predate G, M43, M44 and S16: D3 has no limit of 6 actions any more and may add
+  a bond (R41); code, not the model, writes why an alternative was rejected; and Phase 0's `D3_raw.md` still says a
+  borderline torsion waits for iteration 4 without the exception of M44.
 - **Phase 6:** the CLI, the markdown report and notebook, and packaging. Phase 3 ends with the outcome and a JSON
   summary.
 - **Phase 5:** the hold-out molecules.

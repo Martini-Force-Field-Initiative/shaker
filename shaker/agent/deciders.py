@@ -70,6 +70,8 @@ class Question:
         """The question at `point`, with its IDs and schema."""
         if point not in POINTS:
             raise ValueError(f"Unknown decision point {point!r}")
+        if point == "D4" and outcome is None:
+            raise ValueError("D4 needs the outcome of the last run")
         ids = question_ids(point, policy)
         objections = list(objections) if point == "D3" else []
         return cls(

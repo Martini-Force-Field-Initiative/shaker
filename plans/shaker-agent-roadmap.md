@@ -575,7 +575,7 @@ unchanged, except that the estimator also writes a proper dihedral's notes.
   must give `unknown`.
 - **Every outcome label has a test, except `failed`.** `accepted`, `accepted_with_caveats`, `not_acceptable`,
   `needs_mapping` and `needs_review` have one each. `failed` and oscillation (P6) are left to the orchestrator
-  (Phase 3), as step 5 decided.
+  (Phase 3), as step 5 decided. *Since then (2026-12-19):* oscillation became a policy rule instead (M42, rule S16).
 - **Known itps.** The test suite writes the BasicParam estimator itp, the NAPH hinge and 2T again, term by term.
   Checked once outside the suite:
   - NAPH, 2T and LTRP built from their AA data match the runs line by line (constraint lengths to 0.001 nm);

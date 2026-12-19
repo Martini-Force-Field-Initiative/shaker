@@ -334,6 +334,8 @@ class TestQuestion:
     def test_unknown_point(self):
         with pytest.raises(ValueError, match="D5"):
             Question.at("D5", Chain().policy)
+        with pytest.raises(ValueError, match="outcome"):
+            Question.at("D4", Chain().policy)
 
     def test_d4_has_no_actions(self):
         question = Question.at("D4", Chain().policy, outcome=Outcome(None, "", []))
@@ -350,7 +352,8 @@ class TestReplayDecider:
         first = decider.decide(Question.at("D1", policy))
         first["decisions"].clear()  # a copy: the recorded answer stays
         assert decider.answers[0][1] == d1
-        assert decider.decide(Question.at("D4", policy, outcome=None)) == stop
+        outcome = Outcome("accepted", "", [])
+        assert decider.decide(Question.at("D4", policy, outcome=outcome)) == stop
         with pytest.raises(LookupError, match="no answer left"):
             decider.decide(Question.at("D1", policy))
 
