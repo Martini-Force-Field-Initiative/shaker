@@ -1,0 +1,315 @@
+# Phase 3 plan: orchestrator and RulesDecider
+
+Draft 2026-12-19, for review. Context: `shaker-agent-roadmap.md` sections 6, 6b, 7 and 7b, and section 7a5 (Phase 2
+status); the workflow it automates: `agentic_automation/SKILL.md`; the building blocks: `phase2-plan.md`.
+
+## What Phase 3 delivers
+
+A whole parameterization run unattended, from the user's inputs to an outcome label, with no language model. It
+covers the six steps of SKILL.md:
+- mapping and the mapping SASA gate;
+- the survey, the rigid units and iteration 1;
+- each iteration's run and comparison;
+- the decisions D1–D4 and the policy check of every step;
+- the stop criteria, the final reruns and the label.
+
+At every decision point, a **RulesDecider** applies the rules mechanically: the baseline that Phase 4's language
+model has to match or beat (roadmap 1.6).
+
+Three things come with it:
+- **a project folder** that can be resumed after an interruption, with every event in a journal;
+- **run profiles:** smoke, dev and production;
+- **the parts of 6b left over from Phase 2:** the `failed` label and the objection flow (M13). Oscillation (P6)
+  became a policy rule (H).
+
+Phase 3 calls the structured APIs of Shaker (S1–S9) and the Phase 2 modules. The only change to Shaker is that
+`runSim` keeps crashed runs (E).
+
+## Inputs
+
+The same as a Shaker notebook:
+- the AA structure and trajectory;
+- the residue name;
+- the mapping, as a Shaker mapping dict with bead types (S01: the user's, never changed).
+
+Options:
+- the profile;
+- the cores to use;
+- `force_mapping` (M11).
+
+The input files are read only. The project stores their paths and sha256, and a copy of the mapping.
+
+For the test molecules, a small script outside the package builds the inputs from `tutorials/param_examples`: the
+AA files, the `.map` file, and the bead types of the database itp. Only the types are taken from the itp; its
+bonded terms are not used (M4, M14).
+
+## Project folder
+
+```text
+<project>/
+  project.json     inputs (paths, sha256), resname, profile, cores, versions (Shaker commit, GROMACS, Python)
+  state.json       stage, iteration, every iteration's topology, open objections, outcome; versioned schema
+  journal.jsonl    one line per event (below)
+  mapping.json
+  lock             pid of the running process; a second process refuses to start
+  aa/              cg_mapped.gro/.xtc, SASA/AA and SASA/CG_Mapped, average structures for the constructions
+  cg/              runSim's run_dir: memion_2.gro, topol.top, initial_CG.itp, iter_*/ (run.json, metrics.json),
+                   failed_*/ (run.json, itp, logs; E)
+  replicates/r1…   one run_dir per rerun of the final itp
+```
+
+- **Iteration history.** Each iteration's scores live only in its `iter_*` folder, as now (M20). No folder is ever
+  pruned.
+- **State.** `state.json` keeps what `iteration_history` doesn't hold:
+  - the topology of every iteration;
+  - the decisions and objections;
+  - the stage, and the number of journal lines it covers.
+
+  It is written atomically (temporary file, then rename) after each completed step.
+- **Journal.** One line per event:
+  - a stage reached;
+  - each decision, with the decider, its input in short, its output, the policy verdict and any re-ask;
+  - each change applied, as the `Change` records of `apply_step`;
+  - each run started and finished, with the itp hash, profile, mdrun options, wall time and result;
+  - each analysis summary, criteria and outcome;
+  - each error and retry.
+- **AA measurements.** They are not stored: they are deterministic, so a resume measures them again from the
+  hash-checked inputs.
+- **No existing project is overwritten.** Creating a project in a folder that already has one is an error;
+  resuming it is a separate call.
+
+## The run, stage by stage
+
+| stage | what happens | Shaker / agent call | stops with |
+|---|---|---|---|
+| map | AA mapped to CG; SASA of AA and of the mapped model | `map_aa2cg`, `run_SASA`, `sasa_summary` | G1 → `needs_mapping` (unless `force_mapping`) |
+| survey | neighbours, rings, dummies; rigid units; inputs whole | `bead_neighbours`, `rigid_units`, `check_inputs`, `check_units` | G2, G3 → `needs_review` |
+| measure AA | every target of the survey on the mapped trajectory | `targets`, `measure_bonded_terms`, `Candidates` | |
+| iteration 1 | units and divide and conquer built, then D1 | `start_topology`, D1, `Policy.check`, `apply_step` | |
+| run | itp written from the topology and hashed; water box once; `runSim` with the profile's mdrun options | `Topology.write`, `prepare_setup_water`, `runSim(run_dir=cg/)` | technical failure → `failed` |
+| analyse | CG measured on the same targets; comparison with the previous run; SASA; overlap; history entry | `measure_bonded_terms`, `compare_bonded`, `run_SASA`, `assess_overlap_matrix`, `record_iteration` | |
+| judge | C1–C5, outcome | `criteria`, `outcome` | a label, or go on |
+| decide | iteration 2: D2; from 3: D3 (with objection resolutions); then D4 | decider, `Policy.check`, `apply_step` | |
+| reruns | the final itp N times in parallel on separate cores (M10) | `runSim` per `replicates/r*` | |
+
+After "decide", the loop goes back to "run".
+
+- **The itp is checked against its topology.** Every run starts from an itp written from the topology, never from
+  a file that happens to exist (4b). The run's `itp_sha256` must equal the hash of the written itp.
+- **Re-asks.** A decision the policy rejects is re-asked once with the reasons, as in Phase 0. For the
+  RulesDecider a rejection is a bug, so it ends the run with `failed` and the reasons in the journal.
+
+## Decisions to take
+
+**E. How a crashed run is recorded.** Today `runSim` raises on a crash and keeps nothing. It writes no `iter_*`
+folder and no `run.json`, and the next call's cleanup deletes the crash's logs and crash files. Three things need the
+crash as a failed run, not as an error: C1, the `set_type10` repair, and a manual user's history.
+*Decided 2026-12-19 (user decision):* `runSim` keeps crashed runs, in their own folders.
+- **Kept:** when mdrun fails (a crash, a fatal error, or a hang that `runSim` kills), `runSim` saves
+  `failed_<N>_<stamp>/` in the run folder before it raises. It holds:
+  - a `run.json` with `ok: false`, the stages so far, and the failed stage with its reason;
+  - the itp the run used;
+  - the stage logs and the crash files, but not the partial trajectory.
+
+  `N` continues the iteration numbers, so the folders read in order: `iter_0`, `iter_1`, `failed_2`, `iter_3`.
+- **Raised as now:** the error is raised exactly as before. The message and `runSim.status` also name the folder.
+  A notebook still stops before its analysis cells reach a trajectory that doesn't exist.
+- **In the history:**
+  - `iteration_history` lists failed runs in order, with `run` and no metrics, and the history table shows them as a
+    crashed row.
+  - `list_iterations`, `record_iteration` and the tutorial's "previous iteration = `iters[-2]`" cell see only
+    `iter_*` folders, which always hold a trajectory, so they don't change.
+- **Not kept:** nothing is saved for a `grompp` error or a missing file, which reproduce on rerun, nor for Ctrl-C.
+- **The orchestrator:**
+  - **a `failed_*` folder means a crashed iteration.** The orchestrator reads it from `iteration_history` like any
+    other iteration. It counts towards the 10 iterations, C1 fails, and D3 may repair with `set_type10`. The next
+    iteration's C5 is `unknown`, since the crash has no overlap to compare with, so the plateau is measured one
+    iteration later.
+  - **No folder means a technical failure,** retried once and then `failed`.
+
+  The crash is on disk before the orchestrator does anything else, so a resume can't run it again and lose it.
+- **Documented:** in `shaker_reference.md` and SKILL.md step 4, with tests in `tests/`. It is the only Shaker
+  change in Phase 3.
+
+**F. When nothing is left to change.** The decider can propose no change after a run. That happens, for example,
+when C1–C4 pass but C5 doesn't yet, because the last change still gained more than 0.01. Running the same itp again
+would only repeat the result.
+- **Nothing fails** (*decided 2026-12-19, M38*): the plateau counts as reached. The orchestrator calls `outcome`
+  with `changes_left=False`, so C5 passes and the final reruns follow. No extra run of the same itp. Done in
+  `criteria.py`.
+- **A criterion still fails, but no allowed change is left that could fix it** (*decided 2026-12-19, M39*): end with
+  `not_acceptable` at once, rather than running on to iteration 10. It is the label iteration 10 would give (S12),
+  and a new stop condition in rule S10. Done in `criteria.py`: `outcome` with `changes_left=False` gives it.
+  - **Checked in code, not on the decider's word.** The orchestrator passes `changes_left=False` only when the
+    policy allows no action on any failing term, on its alternatives, or on any S08 term (see the RulesDecider).
+    It asks `Policy.allowed`, leaving out `remove_term`, which can't fix a term (C3 judges every candidate), and
+    `Policy.unfixable` must ask for nothing more (each alternative of a failing term measured and rejected with a
+    reason, rule S11). A decider that proposes no change while something is left gets the policy's reasons and is
+    re-asked.
+  - **The same holds for the other criteria:** a crash or LINCS warnings with no `set_type10` repair, C4 below 0.50,
+    or SASA beyond 10 % with no allowed change left.
+  - **The report** names what fails, what was tried (from the journal) and why each alternative was rejected.
+  - **Open, for step 4:** a borderline torsion gets a proper only from iteration 4 (R24), so after the second run
+    the check doesn't see it. If nothing else is left then, the run would end although iteration 4 would allow the
+    torsion. The likely fix is to allow it at iteration 3 in that case, a small change to R24.
+- **SASA within 10 % with no allowed change left** (*decided 2026-12-19, M41*): C2 counts it as justified once C1,
+  C3 and C4 have held, so it doesn't end the run under case 2; it is a caveat. Done in `criteria.py`.
+- **Angles inside a triangle of three constraints** (*decided 2026-12-19, M40*) don't count in C3, as M32 for built
+  units. Without it 1MNA could never pass C3: its ring angles are ✗ and `mean-off` in every run and nothing allowed
+  can change them, so case 2 would end it `not_acceptable`. Done in `criteria.py`.
+
+**G. How many fixes per iteration.** "One logical group at a time" (R06) is judgement, so it can't be applied
+mechanically. One term per iteration is too slow: D3 has iterations 3–10, eight steps, and TPP's later run alone has
+more than ten actions to take. Everything in one step mixes fixes that interact.
+*Decided 2026-12-19 (user decision):* one kind of fix per step, the skill's fix order (R38) applied across the
+molecule. R06 itself counts "one kind of fix applied together" as a logical group.
+- **Repairs first.** After a crash or LINCS warnings, the step is the repair alone: `set_type10` on every angle it
+  applies to.
+- **Then additions, then refinements.** The failing terms choose the kind. If the first allowed action of any of
+  them adds a term (the term itself, a dihedral's missing angles, a spanning angle, a 1-3 bond, an exclusion), the
+  step holds only additions, all of them. Otherwise it holds every `shift_ref` and `scale_k`, computed from a run
+  that already has all the terms.
+- **S08 terms join a step of the same kind,** and choose the kind only when no term fails. So every step acts on
+  a failing term while one can be acted on, as the Phase 0 scorer requires.
+- **Within a step:** failing terms before S08 terms, worst OC first, ties by id. Each action is kept only if the
+  policy still passes the whole step, as some rules judge only the step as a whole (R10, R11, R20, R22, R41). An
+  action that is dropped is tried again in the next step.
+
+Why: in TPP's later run, 4 of the 5 1-3 bonds to add span an angle that a single step would also shift or scale
+(P09 and A05, P15 and A06, P24 and A08, P27 and A09). The angle's new value would come from a run without the bond,
+and the next run couldn't tell which change helped. On the later runs this gives TPP a step of additions (the five
+1-3 bonds, A02, and proper dihedrals on D01, D02 and D03; the policy accepts all nine together) and then
+refinements. 1MNA and GPC start with refinements; 1MNA's D02 proper waits until no term fails. It costs about one
+more iteration when there are additions to make.
+
+**H. Oscillation (P6).**
+*Decided 2026-12-19 (M42):* a policy rule, not a label. Done in `policy.py`.
+- **A term's reference or k may change direction once.** The `shift_ref` or `scale_k` that would take it back a
+  second time is refused: up and then down is allowed, up again isn't. Moves count from the term's last values from
+  AA (added, or estimated again when its type changed).
+- **A removed term isn't added again** in a later step. Replacing it within one step (remove and add) stays allowed.
+- **Computed from the stored topologies** of the runs, so the journal isn't needed.
+- **The label follows from F.** A failing term with no move left falls under M39, and the report says it
+  oscillated; a passing term is left as it is. A decider that proposes the move gets the policy's reason and is
+  re-asked, like any rejection.
+
+Why: the likeliest cause is noise, not a decider undoing its own work. Near the target σ_CG/σ_AA is about 1 and its
+sign is set by the run (TPP's A03: k 58.7 → 59.3), and D3 now refines the S08 ⚠ terms. Ending the run with
+`needs_review` would throw away a run that could be accepted over a 1 % up-down-up on a term that passes C3.
+
+**I. Profiles and cores.**
+
+| profile | runs | reruns of the final itp | can be accepted |
+|---|---|---|---|
+| smoke | shipped MDPs, production cut to 10 ns with mdrun's `-nsteps` | 1 | never: C1 is `unknown` below 200 ns (P15) |
+| dev | shipped MDPs, 200 ns | 3 | yes |
+| production | shipped MDPs, 200 ns | 1 | yes, with the report note of M10 |
+
+*Proposed default:* CPU only, `-ntmpi 1 -nt 4 -nb cpu -pin on`, each run at its own `-pinoffset` within the cores
+the caller gives. That measured 16–19k ns/day each with six runs side by side, against 21–26k for one run alone on
+the GPU (P10): a 200 ns run takes 13–16 min, and nothing shares the GPU.
+Iterations of one project run one after the other; the reruns, and several projects, run side by side on separate
+cores. A GPU option stays, for one run at a time.
+
+**J. Which molecules the exit is scored on.**
+- **The roadmap names** 1MNA, GPC and TPP.
+- **The 7b test set** has gained LTRP, for virtual sites.
+- **NAPH and 2T** are the reference cases for the two constructions.
+
+*Proposed:* the exit is scored on 1MNA, GPC, TPP and LTRP. NAPH and 2T are run as construction checks and reported,
+but not scored. The hold-outs (SPER, CIT, GSH, FMN) are not run before Phase 5.
+
+## RulesDecider
+
+The skill's rules applied without judgement. Its answers use the Phase 0 output schemas, so Phase 4's language model
+fits the same interface.
+
+| point | rule |
+|---|---|
+| D1 bonds | Every neighbour pair joined directly or through a shared atom (S03, as Phase 0's required set). Pairs joined only through unmapped atoms are added only if the molecule would otherwise be in pieces (R41), shortest AA distance first. No test molecule has such pairs, so this rule is only tested on a made-up case. |
+| D2 angles | Exactly the iteration-2 set (`Candidates.iteration2`), with R21's choice for two angles on the same geometry. No objections. |
+| D3 fixes | For each failing term (C3 and policy violations), then for each S08 term (below), the first allowed action in the skill's order (R38): (1) the missing term: the term itself if its stage allows it, for a dihedral an improper if the AA torsion is `planar` and a proper otherwise; if a dihedral's angles are missing, only its angles, and the dihedral in a later step only if it still fails (below); for a close pair that nothing holds, the spanning angle, then a 1-3 bond once the angle failed or was capped (R19), and an exclusion last (R02); (2) `shift_ref` for a mean offset; (3) `scale_k` for a width mismatch; (4) `set_type10` only after a crash or LINCS warnings, on an angle a dihedral runs through. The step then holds one kind of these (G): the repairs after an unstable run, else the additions, else the refinements. Never `remove_term`. No objections to resolve, since it never raises any. |
+| D4 stop | Stop when `outcome` gives a label, or as in F; otherwise go on. |
+
+- **D3 also acts on the S08 terms** (*decided 2026-12-19, user decision*). Rule S08 makes a term a candidate from
+  iteration 3 on if it is ⚠, ✗ or `mean-off` in CG and stiff enough in AA (the `stiff_enough` tag: an angle with
+  sd ≤ 25°, a dihedral whose widest peak has a circular sd ≤ 40°). The S08 terms are those that don't fail C3: the
+  ⚠ ones, which pass it, and the ✗ or `mean-off` ones C3 exempts (multimodal terms, angles in a constraint
+  triangle). A decider that fixed only failing terms would leave them all. For example TPP's D02 and D03 are
+  multimodal with sharp peaks, so clear minima that call for a proper dihedral (R24), ✗, and without a term. Acting
+  on them follows S08 in full, and gives C2 the changes its justification needs (M1, M33); with fewer than two, M41
+  applies once none is left.
+- **Dihedrals** (*decided 2026-12-19, user decision*):
+  - **Angles first.** A dihedral whose angles are missing gets only its angles in a step; it is added in a later
+    step of additions only if it still fails. The policy would accept both in one step (R22 is checked on the
+    topology after the step), but the two angles alone often give the out-of-plane preference (R26).
+  - **Proper or improper.** An improper when the AA torsion is tagged `planar` (R23), a proper otherwise (R24: never
+    on a flat torsion, a borderline one from iteration 4). The references agree where they follow the rules: the
+    `planar` 1MNA D03 and TPP D05 are impropers, and TPP's multimodal, sharp D06 is a proper. Their impropers on
+    GPC's flat torsions are a convention the rules don't ask for (M4).
+- **Checked against Phase 0.** Its D1–D3 answers on the Phase 0 fixtures must be accepted by the Phase 0 scorer.
+- **Testing the objection flow.** The RulesDecider never raises objections, so the flow (M13) is tested with a
+  scripted decider that does.
+
+## Files
+
+| file | content | reuses |
+|---|---|---|
+| `project.py` | Project folder, `project.json`, `state.json`, journal, lock, resume checks | `Topology` save and load |
+| `steps.py` | The automatic steps: mapping, SASA, survey, AA and CG measurements, itp writing and hashing, `runSim` with a profile, crashed or technical failure (E), analysis, reruns | Shaker's structured APIs; `start_topology` |
+| `shaker/system_builders.py` | `runSim` keeps crashed runs in `failed_*` folders; `iteration_history` lists them (E) | `_checkpoint`, `_stage_report` |
+| `deciders.py` | The decider interface (D1–D4, Phase 0 schemas), `RulesDecider`, `ReplayDecider` (recorded decisions, for tests) | `Candidates`, `Policy` |
+| `orchestrator.py` | The stages above, policy checks and re-ask, criteria and outcome, F, the objection flow, resume | `Policy`, `apply_step`, `criteria`, `outcome` |
+
+## Resume
+
+Resuming checks the inputs' hashes against `project.json`, measures the AA again and rebuilds the runs with
+`Run.from_history` and the stored topologies. Then it continues from the last completed step:
+- **A run started but isn't recorded:** if its `iter_*` or `failed_*` folder exists with a `run.json` whose itp hash
+  equals the topology's, it is used, crash included. Otherwise the run starts again; `runSim` clears its own partial
+  files.
+- **The analysis didn't finish:** it runs again; it is deterministic.
+- **Never on trust:** nothing is skipped because a file exists. Each step either has its record in `state.json` or
+  runs again.
+
+## Order of work
+
+Each step ends with its tests passing, for you to review.
+
+1. **Project folder, state and journal.** Create, refuse to overwrite, lock, atomic writes, schema version, reading
+   back. Unit tests only.
+2. **Automatic steps.** Each wrapper is tested with a fake for the unit tests. Real GROMACS is used in a short smoke
+   run on 1MNA, outside the default test suite, as the Phase 1 checks were. The `runSim` change (E) comes first, with
+   its own tests and a crash forced in the smoke run.
+3. **Deciders.** The interface, the RulesDecider and the ReplayDecider. The RulesDecider's D1–D3 answers are scored
+   with the Phase 0 scorer on all fixtures, and its steps follow G.
+4. **Orchestrator.** The stages, re-ask, F, `failed`, the objection flow (scripted decider) and resume, tested
+   with a fake runner that returns stored results. These tests give the `failed` label its test, the one Phase 2
+   left open.
+5. **Smoke end to end.** 1MNA with the smoke profile, including a kill and a resume in the middle of a run. Checks
+   the plumbing, not the science: it can't be accepted (P15).
+6. **Exit.** The molecules of J with the dev profile, scored per 7b:
+   - the label and C1 in all reruns;
+   - SASA % of AA, C3 counts and mean OC;
+   - iterations, wall time and the number of decisions.
+
+   The reference itps' metrics are given as context only. The results go in
+   `evals/phase3/results/` with the input script.
+
+## Not in Phase 3
+
+- **Phase 4:** the language model, its prompts and digests, consent, and token and call budgets.
+- **Phase 6:** the CLI, the markdown report and notebook, and packaging. Phase 3 ends with the outcome and a JSON
+  summary.
+- **Phase 5:** the hold-out molecules.
+- **Budgets:** none other than the 10 iterations and `runSim`'s hang timeout. Wall time is recorded, not limited.
+- **Still open:** O9–O12, and the M18 candidate.
+
+## Done when
+
+- every stage, resume case, crash and technical failure and the objection flow has a test, and so has the `failed`
+  label;
+- the RulesDecider's D1–D3 answers pass the Phase 0 scorer on every fixture;
+- the molecules of J have run end to end with the RulesDecider in the dev profile, and the results are documented
+  per 7b;
+- the full test suite and ruff pass.

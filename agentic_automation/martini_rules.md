@@ -239,8 +239,8 @@ Do not use tabulated potentials.
   needs revising; bonded terms can't fix it.
 - A stable 200 ns run at dt = 20 fs with no LINCS warnings.
 - Overlap coefficient ≥ 0.65 for unimodal terms (Shaker's ⚠ or better; ✓ is ≥ 0.80). Terms entirely
-  inside a rigid unit built with virtual sites don't count, except a hinge's improper; report the ones
-  that miss the target.
+  inside a rigid unit built with virtual sites don't count, except a hinge's improper, nor do angles
+  inside a triangle of three constraints; report the ones that miss the target.
 - Mean intra-molecular distance overlap (overlap matrix, all bead pairs) ≥ 0.50 is the normally
   tolerated minimum. Higher is better.
 

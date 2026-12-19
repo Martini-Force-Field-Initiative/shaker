@@ -451,3 +451,79 @@ fragments when the angles of iteration 2 are chosen.
 
 **Test set / hold-out.** Only 2T has dummies. Its torsion has one sharp peak and its angles are unimodal, so nothing
 changes for it. Not run.
+
+## RC14. Stopping when no change is left to make (2026-12-19, M38, M39)
+
+**What changed** (`SKILL.md` step 6; rule-classification S10; roadmap 6b, C5 and the outcome labels).
+
+| | before | after |
+|---|---|---|
+| C1–C4 hold, C5 not yet, and no change is left to make | run the same itp again to measure the plateau | the plateau counts as reached; the final reruns follow (M38) |
+| a criterion fails and the rules allow no change that could fix it | run on to iteration 10, then `not_acceptable` | `not_acceptable` at once, with what fails, what was tried and why each alternative was rejected (M39) |
+
+**Why** (the run itself). Running the same itp again can only repeat the result within noise. It costs a run each
+time, and noise could lift a failing term over its limit, which is what the margins of M33 guard against. The
+labels don't change: the plateau never overrides a failing criterion (S12), so iteration 10 would give the same one.
+For a failing term, "no change left" is checked in code, not taken from the decider: no allowed action on the term
+or its alternatives, and each alternative measured and rejected (S11).
+
+**Test set.** No verdict on an existing run changes; only how many runs it takes to reach it. The Phase 3 exit runs
+will show it.
+
+**Hold-out.** Not run.
+
+## RC15. Angles inside a triangle of three constraints don't count for stopping (2026-12-19, M40)
+
+**What changed** (`SKILL.md` step 6; `martini_rules.md` "Validation targets"; the notebook; rule-classification R18;
+roadmap 6b, C3 and the outcome labels).
+
+| | before | after |
+|---|---|---|
+| unimodal angle whose three beads are joined by three constraints | must be ✓/⚠ and not `mean-off` | doesn't count; listed in the report if it fails |
+| the triangle's pairs | must be ✓/⚠ and not `mean-off` | same |
+| an angle in a triangle with a bond | must be ✓/⚠ and not `mean-off` | same |
+
+**Why** (the same reasoning as RC10). The constraints fix the triangle's angles, and no allowed change can correct
+one that fails: R18 forbids an angle there, a constraint has no k, and shifting a constraint whose pair isn't off is
+refused. The old criterion would have kept such a model from ever being accepted. A triangle with a bond still
+counts, as the bond's k can be refined.
+
+**Test set.** Existing runs, C3 before and after (`shaker_agent_work/phase3/m40_check.py`):
+
+| run | no longer counted (OC, flags) | failing terms before → after |
+|---|---|---|
+| 1MNA iteration 1 (Phase 0 fixture) | ARO1-ARO2-ARO3 (0.20, `mean-off`), ARO1-ARO3-ARO2 (0.62, `mean-off`), ARO2-ARO1-ARO3 (0.53, `mean-off`) | 14 → 11 |
+| 1MNA later (agent-built) | the same three (0.20, 0.62, 0.52, all `mean-off`) | 6 → 3 |
+| 2T iteration 1, all three variants | S1-R3-R2 (0.61–0.63), S5-R6-R7 (0.59–0.60, `mean-off`) | 23 → 21, 7 → 5, 12 → 10 |
+| GPC, TPP (iteration 1 and later), NAPH, LTRP | none | unchanged |
+
+The NAPH and LTRP triangles are inside their built units, which RC10 already covers. 1MNA's later run still fails
+three fixable terms (A02, A03, D01); before this change it could never pass C3.
+
+**Hold-out.** Not run.
+
+## RC16. SASA within 10 % is justified when no allowed change is left (2026-12-19, M41)
+
+**What changed** (`SKILL.md` step 6; rule-classification S10; roadmap 6b, C2).
+
+| | before | after |
+|---|---|---|
+| SASA within 10 %, C1, C3 and C4 have held, no allowed change left, fewer than two changes since they held | C2 fails; the run ends `not_acceptable` (M39) | C2 `pass_justified`, a caveat |
+| the same, but the last change still brought SASA more than 0.5 points closer | C2 fails ("go on"), with nothing to go on with | C2 `pass_justified`, a caveat |
+| changes still left to make | the M33 test: two changes, neither of the last two helped | same |
+| SASA beyond 10 % | never passes | same |
+
+**Why** (the rule's own wording). M1 accepts within 10 % "only when no further bonded change improves SASA while
+following the other rules". With no allowed change left, none can, so the two-change test of M33 asked for changes
+the rules don't allow. "No change left" is the code check of M39, and the RulesDecider acts on stiff ⚠ terms as well
+as failing ones (rule S08), so every refinement the rules allow is tried first.
+
+**Test set.** No existing run sequence reaches "no change left", so no verdict changes yet. On the later runs:
+
+| molecule | SASA % of AA | stiff ⚠ terms with an allowed action | effect |
+|---|---|---|---|
+| 1MNA | 94.5 | none (A01 is at the angle cap) | once A02, A03 and D01 pass, C2 is justified instead of the run ending `not_acceptable` |
+| GPC | 93.6 | one (`scale_k` on A03) | one change short of the M33 test; justified once nothing is left |
+| TPP | 103.4 | two | within 5 %, unaffected |
+
+**Hold-out.** Not run.

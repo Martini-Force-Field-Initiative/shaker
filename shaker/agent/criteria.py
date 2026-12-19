@@ -5,13 +5,13 @@ Can the parameterization go on, does a run pass, and how does it end?
   give a model.
 - Criteria (C1–C5) judge one finished iteration.
 - `outcome` gives the label: "accepted", "accepted_with_caveats",
-  "not_acceptable", "needs_mapping" or "needs_review"; None while iterations
-  remain and something isn't met yet.
+  "not_acceptable", "needs_mapping" or "needs_review"; None while something
+  isn't met yet and iterations and changes to make remain.
 
 Everything is computed from stored data; the model never asserts it. Missing
-data makes a check "unknown", never "pass". Two parts of roadmap section 6b
-need the journal and are left to the orchestrator: the "failed" label (a
-technical failure after retries) and oscillation (P6).
+data makes a check "unknown", never "pass". The "failed" label (a technical
+failure after retries) needs the journal and is left to the orchestrator.
+Oscillation is a policy rule (P6, M42), not a label.
 
 Roadmap section 6b. Rule IDs are the rows of plans/rule-classification.md.
 """
@@ -200,7 +200,7 @@ def check_inputs(structure, mapping, resname, universe, survey):
 # --------------------------------------------------------------------- criteria
 
 
-def criteria(candidates, runs):
+def criteria(candidates, runs, changes_left=True):
     """
     C1–C5 for the last run, in order.
 
@@ -208,14 +208,19 @@ def criteria(candidates, runs):
         Everything the comparisons cover.
     runs : list of Run
         Every iteration so far, in order.
+    changes_left : bool
+        False when no allowed change is left to make after the last run: then
+        C5 holds, as running the same itp again would only repeat it (M38),
+        and SASA within 10 % counts as justified once C1, C3 and C4 have held
+        (M41).
     """
     i = len(runs) - 1
     return [
         _stability(runs[i]),
-        _sasa(candidates, runs, i),
+        _sasa(candidates, runs, i, changes_left),
         _terms(candidates, runs[i]),
         _overlap(runs[i]),
-        _plateau(runs, i),
+        _plateau(runs, i, changes_left),
     ]
 
 
@@ -243,12 +248,13 @@ def _stability(run):
     return Check("C1", "pass", "every stage finished cleanly")
 
 
-def _sasa(candidates, runs, i):
+def _sasa(candidates, runs, i, changes_left=True):
     """
     C2: SASA within 5 % of AA; within 10 % only if no change improves it any
-    more (M1, M33): after C1, C3 and C4 first held, at least two changes to
-    the model, and neither of the last two brought SASA more than 0.5 points
-    of % AA closer to AA than the iteration before it.
+    more (M1), once C1, C3 and C4 have held: either no allowed change is left
+    to make (M41), or there were at least two changes to the model since they
+    first held and neither of the last two brought SASA more than 0.5 points
+    of % AA closer to AA than the iteration before it (M33).
 
     Every change is taken to have passed the policy, as the orchestrator only
     applies steps that do.
@@ -277,6 +283,9 @@ def _sasa(candidates, runs, i):
     if not held:
         message = f"{text}: within 10 % only counts once C1, C3 and C4 hold"
         return Check("C2", "fail", message)
+    if not changes_left:
+        caveat = f"{text}: within 10 %, not 5 %; no allowed change is left to make"
+        return Check("C2", "pass_justified", text, caveats=[caveat])
     changes = [
         j for j in range(held[0] + 1, i + 1) if runs[j].topology != runs[j - 1].topology
     ]
@@ -315,15 +324,17 @@ def _exempt(candidate, topology):
         term is not None and term.kind == "improper"
     ):
         return "inside a rigid unit (X10)"
+    if candidate.kind == "angle" and topology.is_constraint_triangle(candidate.beads):
+        return "inside a constraint triangle (R18)"
     return None
 
 
 def _terms(candidates, run):
     """
     C3: every unimodal term ✓ or ⚠ (OC ≥ 0.65) and not `mean-off`. Exempt,
-    and a caveat if they fail: multimodal terms (✗ only), and terms inside a
-    built rigid unit except a hinge's improper. A pass below OC 0.67 is a
-    caveat.
+    and a caveat if they fail: multimodal terms (✗ only), terms inside a
+    built rigid unit except a hinge's improper (M32), and angles inside a
+    triangle of three constraints (M40). A pass below OC 0.67 is a caveat.
     """
     if run.comparison is None:
         return Check("C3", "unknown", "no comparison with AA")
@@ -366,8 +377,14 @@ def _overlap(run):
     return Check("C4", "pass", text)
 
 
-def _plateau(runs, i):
-    """C5: the mean overlap improved by less than 0.01 over the iteration before."""
+def _plateau(runs, i, changes_left=True):
+    """
+    C5: the mean overlap improved by less than 0.01 over the iteration before,
+    or no change is left to make (M38). It never overrides another criterion:
+    `outcome` needs all five (S12).
+    """
+    if not changes_left:
+        return Check("C5", "pass", "no change left to make")
     if i == 0:
         return Check("C5", "unknown", "no earlier iteration to compare with")
     before, after = runs[i - 1].overlap, runs[i].overlap
@@ -382,7 +399,9 @@ def _plateau(runs, i):
 # ---------------------------------------------------------------------- outcome
 
 
-def outcome(gates, candidates, runs, replicates=(), profile="production"):
+def outcome(
+    gates, candidates, runs, replicates=(), profile="production", changes_left=True
+):
     """
     The label after the last run.
 
@@ -396,12 +415,20 @@ def outcome(gates, candidates, runs, replicates=(), profile="production"):
         C1–C5 pass. C1 has to hold in all of them (M10).
     profile : {"production", "dev"}
         1 or 3 reruns.
+    changes_left : bool
+        False when no allowed change is left to make after the last run. C5
+        then holds (M38), SASA within 10 % counts as justified (M41), and a
+        criterion that still fails ends the run with "not_acceptable" at
+        once, as at the iteration limit (M39). The
+        orchestrator checks this with the policy, not on the decider's word:
+        no action allowed on a failing term or its alternatives, and each
+        alternative measured and rejected (S11).
 
     Returns
     -------
     Outcome
-        Its label is None while iterations remain and something isn't met,
-        including the reruns.
+        Its label is None while something isn't met, including the reruns,
+        and iterations and changes to make remain.
     """
     failed = [g for g in gates if not g.passed]
     mapping = [g for g in failed if g.id == "G1" and g.status == "fail"]
@@ -412,7 +439,7 @@ def outcome(gates, candidates, runs, replicates=(), profile="production"):
     if not runs:
         return Outcome(None, "no run yet", gates)
 
-    checks = criteria(candidates, runs)
+    checks = criteria(candidates, runs, changes_left)
     caveats = [c for check in (*gates, *checks) for c in check.caveats]
     notes = [n for check in (*gates, *checks) for n in check.notes]
     if all(check.passed for check in checks):
@@ -434,5 +461,8 @@ def outcome(gates, candidates, runs, replicates=(), profile="production"):
     open_checks = [check for check in checks if not check.passed]
     message = "; ".join(map(str, open_checks))
     if len(runs) >= MAX_ITERATIONS:
+        return Outcome("not_acceptable", message, checks, caveats, notes)
+    if not changes_left:
+        message = f"no allowed change is left to make (M39); {message}"
         return Outcome("not_acceptable", message, checks, caveats, notes)
     return Outcome(None, message, checks, caveats, notes)

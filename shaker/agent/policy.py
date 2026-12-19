@@ -8,12 +8,14 @@ no dihedral without its angles, ...). If anything fails, the whole step is
 rejected and nothing is applied; each finding names the rule, the terms and
 the reason, so that the model can correct its answer.
 
-Rule IDs (R.., S.., X..) are the rows of plans/rule-classification.md.
+Rule IDs (R.., S.., X..) are the rows of plans/rule-classification.md. P6 is
+the roadmap's risk of oscillation (M42): a term moved back and forth, or a
+removed term added again.
 """
 
 from collections import Counter
 from dataclasses import dataclass, field
-from itertools import combinations
+from itertools import combinations, pairwise
 
 from .build import ACTIONS, ADDED, ANGLE_CAP, Action, apply_step
 from .tags import is_off, reproduced
@@ -102,6 +104,28 @@ def _name(beads):
     return "-".join(beads)
 
 
+def _comparable(old, term):
+    """Whether two versions of a term have values to compare (same kind and type)."""
+    return (
+        old is not None
+        and term is not None
+        and (old.kind, old.funct) == (term.kind, term.funct)
+    )
+
+
+def _direction(old, term, value):
+    """1 or -1 if the term's "ref" or "k" went up or down, else 0."""
+    if not _comparable(old, term):
+        return 0
+    before, after = getattr(old, value), getattr(term, value)
+    if before is None or after is None:
+        return 0
+    change = after - before
+    if value == "ref" and term.kind in ("proper", "improper"):
+        change = (change + 180) % 360 - 180
+    return (change > 0) - (change < 0)
+
+
 class Policy:
     """
     The checks for the next iteration of one molecule.
@@ -174,6 +198,7 @@ class Policy:
             actions, self.candidates, self.topology, self.comparison, self.iteration
         )
         verdict.errors += self._without_effect(actions, new)
+        verdict.errors += self._back_and_forth(actions, new)
         before = self._topology(self.topology)
         for finding in self._topology(new):
             # A step isn't blamed for what was there before it.
@@ -208,6 +233,7 @@ class Policy:
                 found = [("invalid", "there is already a term")]
             else:
                 found = self._stage(name, candidate)
+                found += self._removed_before(candidate)
                 found += getattr(self, f"_{name}")(candidate, action)
         elif name == "add_exclusion":
             found = self._add_exclusion(candidate, action, removed)
@@ -471,6 +497,55 @@ class Policy:
                     rule, why = "R17", "its k is at the cap"
                 found.append(Finding(rule, [c.name], f"changes nothing: {why}"))
         return found
+
+    def _back_and_forth(self, actions, new):
+        """
+        A term's reference or k may change direction once (P6): the correction
+        that would take it back a second time is refused.
+        """
+        found = []
+        for a in actions:
+            if a.action not in ("shift_ref", "scale_k"):
+                continue
+            c = self.candidates[a.target]
+            value = "ref" if a.action == "shift_ref" else "k"
+            step = _direction(self.topology.find(c.beads), new.find(c.beads), value)
+            moves = [m for m in (*self._moves(c.beads, value), step) if m]
+            if sum(x != y for x, y in pairwise(moves)) >= 2:
+                what = "reference" if value == "ref" else "k"
+                message = (
+                    f"its {what} has gone one way and back already; moving it "
+                    "back again would make it oscillate"
+                )
+                found.append(Finding("P6", [c.name], message))
+        return found
+
+    def _moves(self, beads, value):
+        """
+        The directions in which the runs so far moved a term's "ref" or "k",
+        since it last got its values from AA (added, or estimated again when
+        its type changed).
+        """
+        moves, topologies = [], [run.topology for run in self.runs]
+        for before, after in pairwise(topologies):
+            old, term = before.find(beads), after.find(beads)
+            if _comparable(old, term):
+                moves.append(_direction(old, term, value))
+            else:
+                moves = []
+        return moves
+
+    def _removed_before(self, candidate):
+        """A term that an earlier step removed isn't added again (P6)."""
+        topologies = [run.topology for run in self.runs]
+        for n, (before, after) in enumerate(pairwise(topologies), start=2):
+            if (
+                before.find(candidate.beads) is not None
+                and after.find(candidate.beads) is None
+            ):
+                message = f"removed in iteration {n}; adding it again would oscillate"
+                return [("P6", message)]
+        return []
 
     def _not_needed(self, actions):
         """Terms that the CG run already reproduces without help (S06)."""

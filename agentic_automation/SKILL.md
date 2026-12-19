@@ -278,27 +278,34 @@ The writer cell only writes when `initial_CG.itp` is missing. To regenerate from
 the file first; that discards all hand edits (earlier versions stay in `CG_WAT/iter_*`).
 
 ### 6. Stop and report
-Stop when all of these hold, or after **10 iterations** (then report what's left):
+Stop when all of these hold, or after **10 iterations**, or as soon as one of them still fails and
+these rules leave no change that could fix it (in the last two cases, report what's left and what you
+tried):
 - every stage line of the last `runSim` (in `CG_WAT/runSim.status`) ends in ✓, i.e. `run["ok"]`: no
   LINCS warnings, no early stop and no crash files;
 - CG SASA ideally ✓ (within 5 % of AA), at most ⚠ (within 10 %). ⚠ is acceptable **only** once you
   have seen that no further change to the bonded parameters improves SASA while still following
   every other rule in this skill and in `martini_rules.md` (stages, caps, no dihedral without its
-  angles, no bond-length scaling for SASA, unimodal terms ✓/⚠ and not `mean-off`). Say so in the
-  report, with the changes you tried and why each was rejected (from `iteration_history`). ✗ (beyond
-  10 %) is never a stopping point; if the mapped model was already ✗ in step 2, you should have
-  stopped there;
+  angles, no bond-length scaling for SASA, unimodal terms ✓/⚠ and not `mean-off`). That includes
+  having no change left to try under these rules. Say so in the report, with the changes you tried
+  and why each was rejected (from `iteration_history`). ✗ (beyond 10 %) is never a stopping point;
+  if the mapped model was already ✗ in step 2, you should have stopped there;
 - every **unimodal** term is ✓ or ⚠ (OC ≥ 0.65) and not `mean-off` (CG mean within one AA sd; the
   report ignores shifts smaller than the bins resolve, and never marks a `flat` torsion `mean-off`, so
   that one is judged by its OC only). Terms entirely inside a rigid unit you built with virtual sites
-  don't count, except a hinge's improper: the frame fixes them and no term can correct them. List the
-  ones that are ✗ or `mean-off` in the report;
+  don't count, except a hinge's improper: the frame fixes them and no term can correct them. Nor do
+  angles inside a triangle of three constraints, for the same reason. List the ones that are ✗ or
+  `mean-off` in the report;
 - the mean overlap of the overlap matrix is at least **0.50**, the normally tolerated minimum.
   Higher is better; 0.50 is a floor, not a target;
-- the mean overlap in the `record_iteration` table improved by < 0.01 over the previous iteration.
+- the mean overlap in the `record_iteration` table improved by < 0.01 over the previous iteration, or
+  you have no further change to make under these rules. Don't run the same itp again just to measure
+  the plateau: it would only repeat the result.
 
-If the 10-iteration limit is reached with SASA ✗ or mean overlap below 0.50, report the model as not
-acceptable yet, with what's left; don't present it as finished.
+If you stop at the 10-iteration limit, or with nothing left to change, while a criterion still fails
+(SASA ✗, mean overlap below 0.50, a unimodal term ✗ or `mean-off`, an unstable run), report the model
+as not acceptable yet, with what's left; don't present it as finished. Running the same itp again
+won't fix it.
 
 An overlap plateau never overrides an open unimodal ✗/`mean-off` term. Before calling such a term
 unfixable, measure up to 3 alternative coordinates for the same degree of freedom (all that exist,

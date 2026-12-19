@@ -216,7 +216,7 @@ class TestStability:  # C1
         assert status(criteria(CANDIDATES, [lost]), "C1") == "unknown"
 
 
-class TestSasa:  # C2, M1, M33
+class TestSasa:  # C2, M1, M33, M41
     def test_within_5_percent(self):
         assert status(criteria(CANDIDATES, [run(104.0)]), "C2") == "pass"
 
@@ -244,6 +244,26 @@ class TestSasa:  # C2, M1, M33
         runs = [run(107.0), run(106.9, version=1), run(106.8, version=1)]
         assert status(criteria(CANDIDATES, runs), "C2") == "fail"
 
+    def test_justified_when_no_change_is_left(self):  # M41
+        for runs in ([run(94.5)], [run(94.5), run(93.0, version=1)]):
+            assert status(criteria(CANDIDATES, runs), "C2") == "fail"
+            (check,) = [
+                c
+                for c in criteria(CANDIDATES, runs, changes_left=False)
+                if c.id == "C2"
+            ]
+            assert check.status == "pass_justified"
+            assert "no allowed change is left" in check.caveats[0]
+        result_ = outcome(
+            GATES, CANDIDATES, [run(94.5)], [result()], changes_left=False
+        )
+        assert result_.label == "accepted_with_caveats"
+        # Still never beyond 10 %, nor before C1, C3 and C4 hold.
+        for runs in ([run(89.0)], [run(94.5, A_B_C=(0.5, False))]):
+            assert (
+                status(criteria(CANDIDATES, runs, changes_left=False), "C2") == "fail"
+            )
+
     def test_missing(self):
         assert status(criteria(CANDIDATES, [run(None)]), "C2") == "unknown"
         runs = [run(107.0), run(None, version=1), run(106.8, version=2)]
@@ -254,7 +274,7 @@ def c3(this_run):
     return next(c for c in criteria(CANDIDATES, [this_run]) if c.id == "C3")
 
 
-class TestTerms:  # C3, R33, X10, M32, M33
+class TestTerms:  # C3, R18, R33, X10, M32, M33, M40
     def test_all_matched(self):
         check = c3(run())
         assert check.status == "pass" and not check.caveats
@@ -285,6 +305,22 @@ class TestTerms:  # C3, R33, X10, M32, M33
         )
         unit.comparison = comparison(B_C=(0.40, True), A_B_C_D=(0.40, False))
         assert c3(unit).terms == ["A-B-C-D"]
+
+    def test_angles_inside_a_constraint_triangle_are_exempt(self):  # R18, M40
+        ring = run(A_B=(0.50, True), A_B_C=(0.20, True))
+        ring.topology = Topology("MOL", BEADS)
+        for pair in ("AB", "BC", "AC"):
+            ring.topology.add(Term("constraint", pair, 1, 0.35))
+        assert c3(ring).terms == ["A-B"]  # the triangle's pairs still count
+        ring.comparison = comparison(A_B_C=(0.20, True))
+        check = c3(ring)
+        assert (
+            check.status == "pass"
+            and "exempt, inside a constraint triangle" in check.caveats[0]
+        )
+        ring.topology.remove("AC")  # a bond can still be refined: not exempt
+        ring.topology.add(Term("bond", "AC", 1, 0.35, k=5000))
+        assert c3(ring).terms == ["A-B-C"]
 
     def test_missing(self):
         lost = run()
@@ -326,6 +362,22 @@ class TestPlateau:  # C5, S12
         assert status(criteria(CANDIDATES, [run()]), "C5") == "unknown"
         runs = [run(overlap=None), run(version=1)]
         assert status(criteria(CANDIDATES, runs), "C5") == "unknown"
+
+    def test_no_change_left(self):  # M38
+        improving = [run(overlap=0.70), run(overlap=0.75, version=1)]
+        after_a_crash = [run(overlap=None), run(version=1)]
+        for runs in (improving, after_a_crash):
+            checks = criteria(CANDIDATES, runs, changes_left=False)
+            assert status(checks, "C5") == "pass"
+        assert outcome(GATES, CANDIDATES, improving, [result()]).label is None
+        result_ = outcome(GATES, CANDIDATES, improving, [result()], changes_left=False)
+        assert result_.label == "accepted"
+
+    def test_never_over_a_failing_term(self):  # S12
+        runs = [run(), run(version=1, A_B_C=(0.5, False))]
+        result_ = outcome(GATES, CANDIDATES, runs, [result()], changes_left=False)
+        assert status(result_.checks, "C5") == "pass"
+        assert result_.label == "not_acceptable" and "C3 fail" in result_.message
 
 
 # ---------------------------------------------------------------------- outcome
@@ -373,6 +425,23 @@ class TestOutcome:
         assert outcome(GATES, CANDIDATES, failing[:9], [result()]).label is None
         result_ = outcome(GATES, CANDIDATES, failing, [result()])
         assert result_.label == "not_acceptable" and "C3 fail" in result_.message
+
+    def test_not_acceptable_when_no_change_is_left(self):  # S10, M39
+        unstable = Run(topology(1), comparison(), result(lincs=2), 101.0, 0.80)
+        for last in (
+            unstable,
+            run(overlap=0.45, version=1),
+            run(version=1, A_B_C=(0.5, False)),
+        ):
+            runs = [run(), last]
+            assert outcome(GATES, CANDIDATES, runs, [result()]).label is None
+            result_ = outcome(GATES, CANDIDATES, runs, [result()], changes_left=False)
+            assert result_.label == "not_acceptable"
+            assert "no allowed change is left" in result_.message
+        # Every criterion met: the reruns still come first, and must be stable.
+        assert outcome(GATES, CANDIDATES, DONE, changes_left=False).label is None
+        rerun = outcome(GATES, CANDIDATES, DONE, [result(lincs=2)], changes_left=False)
+        assert rerun.label == "not_acceptable" and "C1 fail" in rerun.message
 
     def test_missing_data_never_passes(self):
         runs = [run(), run(overlap=None, version=1)]
