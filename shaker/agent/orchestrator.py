@@ -43,6 +43,7 @@ from .deciders import (
     RulesDecider,
     actions,
     missing_alternatives,
+    rejection,
     rejections,
 )
 from .operations import ITP, RERUNS, RunRecord, mdrun_options
@@ -55,7 +56,7 @@ from .topology import Topology
 STATE = {
     "gates": [],  # G1–G3, as dicts of `Check`
     "start": None,  # the topology before any action
-    "added_targets": [],  # candidates added after the survey: {"id", "beads"}
+    "added_targets": [],  # added after the survey: {"id", "beads", "alternative"?}
     "boxes": [],  # run folders with a water box
     "runs": [],  # one per iteration run: folder, status, passed, rerun_failed
     "steps": [],  # one per topology: the decision that made it
@@ -196,6 +197,9 @@ class Orchestrator:
         new = []
         for batch in _batches([t["beads"] for t in targets]):
             new += self.ops.measure_targets(self.p, self.mapped, self.candidates, batch)
+        for c, target in zip(new, targets, strict=False):
+            if target.get("alternative"):
+                c.tags.append("alternative")
         if [_target(c) for c in new] != targets:
             raise ParameterizationError(
                 "the candidates added after the survey came back as "
@@ -431,6 +435,8 @@ class Orchestrator:
         new = self.ops.measure_targets(self.p, self.mapped, self.candidates, missing)
         if not new:
             return False
+        for c in new:
+            c.tags.append("alternative")  # counts in C3 once it has a term (M47)
         self.state["added_targets"] += [_target(c) for c in new]
         for i in range(len(self.runs)):
             self._complete(i)
@@ -746,20 +752,28 @@ class Orchestrator:
     def _unfixable(self, result):
         """
         For a run that ends not_acceptable: each term still failing C3, with
-        why the rules didn't act on each of its alternatives (S11).
+        why the rules didn't act on it and on each of its alternatives (S11).
         """
         if result.label != "not_acceptable" or not self.runs:
             return []
         k = len(self.runs)
         stage = max(k + 1, BORDERLINE_FROM)
         policy = Policy(self.candidates, self.start, self.runs, stage)
+        # The rules' reasons, not the iteration limit (S10): the label says that.
+        policy.iteration = min(policy.iteration, MAX_ITERATIONS)
         c3 = criteria(self.candidates, self.runs)[2]
         if c3.status != "fail":
             return []
         found = []
         for name in c3.terms:
             c = self.candidates.find(name.split("-"))
-            found.append({"term": name, "alternatives": rejections(policy, c)})
+            found.append(
+                {
+                    "term": name,
+                    "own": rejection(policy, c),
+                    "alternatives": rejections(policy, c),
+                }
+            )
         return found
 
 
@@ -767,7 +781,10 @@ class Orchestrator:
 
 
 def _target(candidate):
-    return {"id": candidate.id, "beads": list(candidate.beads)}
+    target = {"id": candidate.id, "beads": list(candidate.beads)}
+    if "alternative" in candidate.tags:
+        target["alternative"] = True  # measured for S11 (M47)
+    return target
 
 
 def _batches(targets):

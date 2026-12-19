@@ -320,6 +320,8 @@ def _exempt(candidate, topology):
     if "multimodal" in candidate.tags:
         return "multimodal (R33)"
     term = topology.find(candidate.beads)
+    if "alternative" in candidate.tags and term is None:
+        return "an S11 alternative without a term (S11)"
     if topology.is_inside_unit(candidate.beads) and not (
         term is not None and term.kind == "improper"
     ):
@@ -333,8 +335,10 @@ def _terms(candidates, run):
     """
     C3: every unimodal term ✓ or ⚠ (OC ≥ 0.65) and not `mean-off`. Exempt,
     and a caveat if they fail: multimodal terms (✗ only), terms inside a
-    built rigid unit except a hinge's improper (M32), and angles inside a
-    triangle of three constraints (M40). A pass below OC 0.67 is a caveat.
+    built rigid unit except a hinge's improper (M32), angles inside a
+    triangle of three constraints (M40), and alternatives measured for S11
+    while the topology has no term on them (M47). A pass below OC 0.67 is a
+    caveat.
     """
     if run.comparison is None:
         return Check("C3", "unknown", "no comparison with AA")

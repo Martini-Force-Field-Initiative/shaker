@@ -41,6 +41,14 @@ def lock_of(pid, host=None):
 
 
 class TestCreate:
+    def test_a_relative_folder_is_made_absolute(self, tmp_path, inputs, monkeypatch):
+        # prepare_setup_water and runSim read paths from their own run folder
+        monkeypatch.chdir(tmp_path)
+        with create("p", inputs) as parameterization:
+            assert parameterization.path == tmp_path / "p"
+        with Parameterization.open("p") as parameterization:
+            assert parameterization.path == tmp_path / "p"
+
     def test_the_folder(self, tmp_path, inputs):
         with create(
             tmp_path / "p", inputs, profile="dev", cores=(8, 16)

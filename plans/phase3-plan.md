@@ -93,7 +93,7 @@ M14).
   back.
 - **Every run is compared on every candidate.** A candidate added after runs exist (an alternative, M43) is
   measured in AA and in every finished run so far, whose trajectories are kept, not only in the last one. C3 judges
-  every candidate (M37), and C2 checks C1, C3 and C4 on every earlier run, so a run without the new candidate would
+  every candidate (M37; an alternative once the topology has a term on it, M47), and C2 checks C1, C3 and C4 on every earlier run, so a run without the new candidate would
   turn `unknown` and move the point where they first held. These extra comparisons aren't in the runs'
   `metrics.json`, so a resume measures them again (*added 2026-12-19, final check before step 4*).
 - **Nothing is overwritten.** Creating a parameterization in a folder that isn't empty is an error;
@@ -249,6 +249,12 @@ Why: the likeliest cause is noise, not a decider undoing its own work. Near the 
 sign is set by the run (TPP's A03: k 58.7 → 59.3), and D3 now refines the S08 ⚠ terms. Ending the run with
 `needs_review` would throw away a run that could be accepted over a 1 % up-down-up on a term that passes C3.
 
+*Added 2026-12-19 (M46), after the step 5 run:* **a refinement that had no effect isn't repeated.** A `shift_ref` or
+`scale_k` is refused on a term whose last two refinements each moved its OC by less than 0.02 (to 3 decimals),
+counted like the moves above; one whose run has no OC for the term doesn't count as without effect. Finding S16 in
+`policy.py`; SKILL.md step 5 and rule-classification S16 (`rule-changes.md` RC21). On the 1MNA smoke run it refuses A11–A13 after run 9, and the run ends there with nothing left (F)
+instead of at the limit.
+
 **I. Profiles and cores.**
 *Decided 2026-12-19 (user decision):* `smoke` and `dev` are for developing and evaluating the agent; `production` is
 for end users, whose machines won't be like ours.
@@ -362,8 +368,8 @@ step holds every fix of its kind (G); TPP's first D3 step has nine.
 | `shaker/system_builders.py` | `runSim` keeps crashed runs in `failed_*` folders; `iteration_history` lists them (E) | `_checkpoint`, `_stage_report` |
 | `shaker/helper.py`, `shaker/sasa.py` | `gmx_loc` is the folder of `gmx` everywhere (`_gmx`). `run_SASA` used it as a prefix, so a folder without a trailing "/" broke it while `runSim` accepted it (*fixed 2026-12-19, user decision*) | |
 | `deciders.py` | The decider interface (`Question`, D1–D4 answers in the Phase 0 schemas, `actions`), `RulesDecider`, `ReplayDecider` (recorded answers or a journal's, for tests) | `Candidates`, `Policy`, `criteria` |
-| `policy.py` | The stage an iteration's rules follow (M44, M45); the oscillation finding is S16. A rerun that crashed needs no change here: the orchestrator gives the last run its result (F) | |
-| `orchestrator.py` | The stages above, policy checks and re-ask, criteria and outcome, F, the reruns, the objection flow, resume, `summary.json` | `Policy`, `apply_step`, `criteria`, `outcome`, the deciders, `operations` |
+| `policy.py` | The stage an iteration's rules follow (M44, M45); the oscillation and no-effect findings are S16 (M42, M46). A rerun that crashed needs no change here: the orchestrator gives the last run its result (F) | |
+| `orchestrator.py` | The stages above, policy checks and re-ask, criteria and outcome, F, the reruns, the objection flow, resume, `summary.json`; the alternatives it measures are tagged `alternative` (M47) | `Policy`, `apply_step`, `criteria`, `outcome`, the deciders, `operations` |
 
 ## Resume
 
@@ -423,6 +429,34 @@ Each step ends with its tests passing, for you to review.
    hash, and the added candidates measured again with their IDs. The Phase 0 scorer still accepts every D1–D3 answer.
 5. **Smoke end to end.** 1MNA with the smoke profile, including a kill and a resume in the middle of a run. Checks
    the plumbing, not the science: it can't be accepted (P15).
+   *Run 2026-12-19* (`shaker_agent_work/phase3/smoke_e2e.py`, CPUs 16–23): `not_acceptable` after 10 iterations,
+   C1 unknown as expected, 20 decisions and no re-ask, about 2.5 min per iteration. The plumbing held:
+   - **a kill in the middle of a run** (SIGKILL to the orchestrator and to mdrun, 31 s into iteration 2's
+     production): the resume took over the stale lock, found no folder for the killed run and ran the same itp
+     again; the `iter_*` folders have no gap, and no journal line was cut;
+   - **a resume after an error:** the first launch failed on a relative folder (`prepare_setup_water` reads paths
+     from its run folder); fixed (the parameterization's folder is made absolute), and the same folder resumed;
+   - **the alternatives** (S11): two out-of-plane dihedrals measured in AA and compared in every run.
+
+   Found and fixed: the summary's reasons for the terms left failing all read "S10" after the 10th run; they are
+   now the rules' own (mostly R30 on 1MNA), with the failing term's own reason too.
+   Questions from it:
+   - (1) iterations 7–10 repeated one refinement step (A13's reference 29.4° → 23.1°, k of A11 and A12 250 → 17)
+     with their OC unchanged at about 0.45, so a change was always left and the run went to the iteration limit.
+     *Decided 2026-12-19 (M46):* a refinement that had no effect isn't repeated (H);
+   - (2) an alternative measured for S11 counted in C3 like any candidate (M37), so one the run doesn't reproduce
+     became a failing term (D05). *Decided 2026-12-19 (M47):* it counts once the topology has a term on it, and is
+     a caveat until then (SKILL.md step 6, rule-classification S11, `rule-changes.md` RC22);
+   - (3) could a kill leave mdrun running (it runs in its own session), so that a resume starts a second mdrun in
+     the same folder? *Closed 2026-12-19, no change (user decision):* no. mdrun writes its output into a pipe that
+     `runSim` reads, and with `-v` it writes several times a second; once the caller is dead, the next write kills
+     it (SIGPIPE). Tested with `runSim`'s `_run_mdrun` on a real run, killing only the caller: with SIGKILL and with
+     SIGTERM, mdrun was gone within 1 s, its log cut off mid-run with no checkpoint. Only an mdrun that has hung
+     and prints nothing would outlive the caller (its watchdog dies with it); it writes no files, but holds its
+     cores until killed.
+
+   With M46 and M47, replayed on the same runs: after run 9 nothing is left, so the run ends there `not_acceptable`
+   (C3 fails on AMD1-ARO2, AMD1-ARO3 and ARO2-CO1-ARO3; D05 is a caveat).
 6. **Exit.** The molecules of J with the dev profile, scored per 7b:
    - the label and C1 in all reruns;
    - SASA % of AA, C3 counts and mean OC;

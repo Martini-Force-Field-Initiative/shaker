@@ -11,6 +11,7 @@ the reason, so that the model can correct its answer.
 Rule IDs (R.., S.., X..) are the rows of plans/rule-classification.md.
 """
 
+import math
 from collections import Counter
 from dataclasses import dataclass, field
 from itertools import combinations, pairwise
@@ -23,6 +24,7 @@ MAX_ITERATIONS = 10  # S10
 MAX_CONSTRAINTS = 4  # R11, per bead
 BORDERLINE_FROM = 4  # R24, the first iteration with borderline torsions
 MAX_ALTERNATIVES = 3  # S11
+NO_EFFECT_OC = 0.02  # S16: a refinement that moved the term's OC less had no effect
 
 # What each action can act on.
 _TARGETS = {
@@ -429,14 +431,54 @@ class Policy:
             return [("R35", "the last run has no comparison for it")]
         if not record["mean_off"]:
             return [("R35", "only for a term whose CG mean is off (mean-off)")]
-        return []
+        return self._no_effect(candidate)
 
     def _scale_k(self, candidate, term, removed):
         if term.k is None:
             return [("R36", f"a {term.kind} has no single k to scale")]
         if self._record(candidate) is None:
             return [("R36", "the last run has no comparison for it")]
-        return []
+        return self._no_effect(candidate)
+
+    def _no_effect(self, candidate):
+        """
+        A term whose last two refinements each moved its OC by less than 0.02
+        isn't refined again (S16): something else holds it.
+        """
+        last = self._refinements(candidate)[-2:]
+        # to the 3 decimals the message gives, so that it never reads "0.020 < 0.02"
+        if len(last) < 2 or any(
+            g is None or round(abs(g), 3) >= NO_EFFECT_OC for _, g in last
+        ):
+            return []
+        (n, x), (m, y) = last
+        message = (
+            f"its refinements in iterations {n} and {m} moved its OC by {x:+.3f} and "
+            f"{y:+.3f}, less than {NO_EFFECT_OC} each; something else holds it"
+        )
+        return [("S16", message)]
+
+    def _refinements(self, candidate):
+        """
+        (iteration, change in OC) for each run whose topology changed the
+        term's reference or k, since it last got its values from AA; the change
+        is None when either run has no OC for it.
+        """
+        found = []
+        for n, (before, after) in enumerate(pairwise(self.runs), start=2):
+            old = before.topology.find(candidate.beads)
+            term = after.topology.find(candidate.beads)
+            if not _comparable(old, term):
+                found = []
+            elif (old.ref, old.k) != (term.ref, term.k):
+                ocs = [self._oc(candidate, run) for run in (before, after)]
+                found.append((n, None if None in ocs else ocs[1] - ocs[0]))
+        return found
+
+    def _oc(self, candidate, run):
+        record = self._record(candidate, run)
+        oc = None if record is None else record.get("oc")
+        return oc if oc is not None and math.isfinite(oc) else None
 
     def _set_type10(self, candidate, term, removed):
         """Only a repair: code sets the type that the AA data call for (R16)."""

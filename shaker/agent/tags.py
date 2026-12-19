@@ -66,7 +66,10 @@ class Candidate:
         - dihedrals: ``sharp``, ``borderline`` or ``flat``, by the widest peak;
         - ``stiff_enough`` to get a term from iteration 3 on;
         - ``skip_bead``: not along neighbouring beads; ``link``: through a
-          dummy (divide and conquer).
+          dummy (divide and conquer);
+        - ``alternative``: measured after the survey as an alternative of a
+          stuck term (S11); the orchestrator sets it. It counts in C3 only
+          once the topology has a term on it (M47).
     link : for neighbouring beads, how they are linked (kinds, linker_atoms).
     """
 

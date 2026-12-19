@@ -4,6 +4,8 @@ outcome labels. Each has a case with missing data, which must give "unknown",
 never a pass.
 """
 
+import copy
+
 import MDAnalysis as md
 import numpy as np
 import pytest
@@ -274,7 +276,7 @@ def c3(this_run):
     return next(c for c in criteria(CANDIDATES, [this_run]) if c.id == "C3")
 
 
-class TestTerms:  # C3, R18, R33, X10, M32, M33, M40
+class TestTerms:  # C3, R18, R33, X10, M32, M33, M40, M47
     def test_all_matched(self):
         check = c3(run())
         assert check.status == "pass" and not check.caveats
@@ -321,6 +323,19 @@ class TestTerms:  # C3, R18, R33, X10, M32, M33, M40
         ring.topology.remove("AC")  # a bond can still be refined: not exempt
         ring.topology.add(Term("bond", "AC", 1, 0.35, k=5000))
         assert c3(ring).terms == ["A-B-C"]
+
+    def test_an_alternative_counts_once_it_has_a_term(self):  # S11, M47
+        candidates = copy.deepcopy(CANDIDATES)
+        candidates.find("ABCD").tags.append("alternative")
+        runs = [run(), run(version=1, A_B_C_D=(0.40, False))]
+        [check] = [c for c in criteria(candidates, runs) if c.id == "C3"]
+        assert check.status == "pass"
+        assert "exempt, an S11 alternative without a term" in check.caveats[0]
+        result_ = outcome(GATES, candidates, runs, [result()])
+        assert result_.label == "accepted_with_caveats"
+        runs[-1].topology.add(Term("improper", "ABCD", 2, 60.0, k=100))
+        [check] = [c for c in criteria(candidates, runs) if c.id == "C3"]
+        assert check.terms == ["A-B-C-D"]
 
     def test_missing(self):
         lost = run()

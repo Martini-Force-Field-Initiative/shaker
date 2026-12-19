@@ -543,16 +543,20 @@ class TestCorrections:
         assert missed.warnings == []
 
 
-class TestOscillation:  # S16, M42
+class TestOscillation:  # S16, M42, M46
     @staticmethod
-    def chain(*values, value="ref"):
-        """Runs in which A-B-C's reference (or k) had these values (None: no term)."""
+    def chain(*values, value="ref", off=None):
+        """
+        Runs in which A-B-C's reference (or k) had these values (None: no
+        term), and in which A-B-C is off: in the runs `off`, by default the last.
+        """
         chain = Chain()
+        off = {len(values) - 1} if off is None else set(off)
         for n, x in enumerate(values):
             top = chain.topology(*(() if x is None else ("ABC",)))
             if x is not None:
                 setattr(top.find("ABC"), value, x)
-            chain.run(top, off=["A-B-C"] if n == len(values) - 1 else ())
+            chain.run(top, off=["A-B-C"] if n in off else ())
         return chain
 
     def test_a_reference_changes_direction_once(self):
@@ -579,6 +583,21 @@ class TestOscillation:  # S16, M42
     def test_a_removed_term_isnt_added_again(self):
         assert self.chain(100, None).errors(("add_angle", "ABC")) == {"S16"}
         assert self.chain(None, None).errors(("add_angle", "ABC")) == set()
+
+    def test_two_refinements_without_effect(self):  # M46
+        shift = ("shift_ref", "ABC")  # up: CG 70° for AA 100°
+        held = self.chain(100, 95, 90, off=range(3))  # its OC the same in every run
+        [error] = held.check(shift).errors
+        assert error.rule == "S16" and "less than 0.02 each" in error.message
+        allowed = Policy(held.candidates, held.start, held.runs).allowed
+        assert "shift_ref" not in allowed(held.candidates.find("ABC").id)
+        # the first refinement moved its OC: only one without effect
+        assert self.chain(100, 95, 90, off=[1, 2]).errors(shift) == set()
+        # a run that doesn't change it isn't a refinement
+        assert self.chain(100, 100, 95, off=range(3)).errors(shift) == set()
+        # without an OC, a refinement's effect is unknown
+        held.runs[1].comparison = None
+        assert held.errors(shift) == set()
 
 
 class TestRigidUnits:

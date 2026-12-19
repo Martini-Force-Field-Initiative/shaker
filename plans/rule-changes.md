@@ -608,3 +608,46 @@ them. A molecule whose iteration-2 set is empty (one whose iteration 1 already r
 angles are all inside a rigid unit) will show it in the Phase 3 exit runs.
 
 **Hold-out.** Not run.
+
+## RC21. A refinement that had no effect isn't repeated (2026-12-19, M46)
+
+**What changed** (`SKILL.md` step 5; rule-classification S16; `policy.py`, finding S16).
+
+| | before | after |
+|---|---|---|
+| a `shift_ref` or `scale_k` on a term whose last two refinements each moved its OC by less than 0.02 | allowed, while it didn't change direction twice (RC19) | refused |
+| a refinement whose run has no OC for the term | – | doesn't count as without effect |
+| a failing term with no move left | counts as nothing left to change (M39) | same |
+
+**Why** (the run itself). When something else holds a term (on 1MNA, the 1-3 bond CO1-ARO2, the constraints and
+the improper fix CO1's position on the ring), refining it changes its parameters but not its distribution. S16 only
+stopped a change of direction, so the same step could be repeated until the iteration limit, and a change always
+looked available. Counted from the term's last values from AA, like the changes of direction; compared to 3
+decimals, as the reason gives them.
+
+**Test set.** The Phase 0 scorer's verdicts don't change (19 of 19 accepted). The 1MNA smoke run of Phase 3 step 5,
+replayed: A11–A13 (refined at iterations 7–10 with their OC at about 0.45) are refused after run 9, so the run ends
+there with nothing left instead of at iteration 10; the label stays `not_acceptable`.
+
+**Hold-out.** Not run.
+
+## RC22. An alternative counts in C3 once it has a term (2026-12-19, M47)
+
+**What changed** (`SKILL.md` step 6; rule-classification S11; `criteria.py`, `orchestrator.py`, `tags.py`).
+
+| | before | after |
+|---|---|---|
+| an alternative measured for S11, no term on it, ✗ or `mean-off` in the run | a failing term in C3 (M37) | a caveat: the label is at best `accepted_with_caveats` |
+| the same alternative once the topology has a term on it | a failing term | same |
+| D3 acting on the alternative (S11 stand-in, S08) | allowed | same |
+| the out-of-plane dihedrals measured at iteration 1 for a construction (X09) | count in C3 | same |
+
+**Why** (the run itself). An alternative is measured only when a term gets stuck, so whether it is judged depended
+on the path: the same model could pass C3 in one run and fail it in another, and a new failing term could get stuck
+in turn and bring its own alternatives. Once the topology has a term on it, it is judged like every other term.
+
+**Test set.** The Phase 0 scorer doesn't measure alternatives, so its verdicts don't change (19 of 19 accepted). On
+the 1MNA smoke run of Phase 3 step 5, D05 (AMD1-ARO1-ARO3-ARO2, OC 0.34) goes from a failing term to a caveat; the
+label stays `not_acceptable`, as three other terms fail.
+
+**Hold-out.** Not run.

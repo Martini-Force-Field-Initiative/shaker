@@ -70,6 +70,11 @@ OFF = {  # CG distributions that don't match AA: ✗ and mean-off
     "B-C-D": [(70, 8, 1)],
     "A-B-C-D": [(-60, 20, 1)],
     "C-D-E-F": [(-60, 50, 1)],
+    "A-B-C-E": [(-60, 20, 1)],  # an alternative of A-B-C-D (S11)
+}
+WIDTHS = {  # in `off`: ✗, the mean right
+    "A-B-C:narrow": [(100, 3, 1)],
+    "A-B-C:narrower": [(100, 2, 1)],
 }
 PROD = {"nsteps": round(PRODUCTION_NS * 1000 / 0.02), "dt": 0.02}
 # The terms each scenario's runs miss until the topology has them.
@@ -112,11 +117,19 @@ def comparison(candidates, off, names=None):
             "bins": m["bins"],
             "targets": targets,
             "hist": [
-                gauss(category, *OFF[n]) if (n := "-".join(t)) in off else m["hist"][i]
+                gauss(category, *peaks) if (peaks := _cg(t, off)) else m["hist"][i]
                 for i, t in zip(keep, targets, strict=True)
             ],
         }
     return compare_bonded(aa, cg, categories=list(aa))
+
+
+def _cg(target, off):
+    """The CG peaks of a target the run misses, or None."""
+    name = "-".join(target)
+    if name in off:
+        return OFF[name]
+    return next((WIDTHS[o] for o in off if o.startswith(f"{name}:")), None)
 
 
 class FakeOperations:
@@ -400,7 +413,54 @@ class TestNotAcceptable:
         assert unfixable["term"] == "A-B-C-D"
         assert list(unfixable["alternatives"]) == ["A-B-C-E"]
         assert unfixable["alternatives"]["A-B-C-E"].startswith("R30")
+        assert unfixable["own"].startswith("R35")  # no reference to shift
         assert operations.calls["compare_missing"] >= 3  # each run compared on them
+
+    def test_an_alternative_counts_once_it_has_a_term(self, tmp_path, inputs):  # M47
+        # As above, with the alternative A-B-C-E off too: a caveat, not a failing
+        # term, as the topology has no term on it.
+        stuck = chain_cg(always=["A-B-C-D", "A-B-C-E"])
+        summary = parameterize(tmp_path / "p", inputs, FakeOperations(stuck))
+        added = state(tmp_path / "p")["added_targets"]
+        assert all(t["alternative"] for t in added)
+        [c3] = [c for c in summary["checks"] if c["id"] == "C3"]
+        assert c3["terms"] == ["A-B-C-D"]
+        assert any(
+            c.startswith("A-B-C-E OC") and "an S11 alternative without a term" in c
+            for c in c3["caveats"]
+        )
+
+    def test_a_refinement_without_effect(self, tmp_path, inputs):  # S16
+        # A-B-C stays as narrow however its k is scaled: after two scalings that
+        # don't move its OC, a third is refused, and nothing is left.
+        operations = FakeOperations(chain_cg(always=["A-B-C:narrow"]))
+        summary = parameterize(tmp_path / "p", inputs, operations)
+        assert summary["label"] == "not_acceptable"
+        assert "no allowed change is left" in summary["message"]
+        [unfixable] = summary["unfixable"]
+        assert unfixable["term"] == "A-B-C"
+        assert unfixable["own"].startswith("S16")
+        assert "less than 0.02 each" in unfixable["own"]
+
+    def test_the_iteration_limit(self, tmp_path, inputs):  # S10
+        # A-B-C stays too narrow however its k is scaled, though each scaling
+        # changes its width: a change is always left.
+        runs = []
+
+        def behaviour(topology, run_dir):
+            runs.append(run_dir)
+            width = "A-B-C:narrow" if len(runs) % 2 else "A-B-C:narrower"
+            return chain_cg(always=[width])(topology, run_dir)
+
+        summary = parameterize(tmp_path / "p", inputs, FakeOperations(behaviour))
+        assert summary["label"] == "not_acceptable"
+        assert summary["iterations"] == 10
+        [unfixable] = summary["unfixable"]
+        # the rules' reasons, not the limit, which the message gives
+        assert unfixable["term"] == "A-B-C"
+        assert unfixable["own"].startswith("allowed (scale_k A01)")
+        reasons = [unfixable["own"], *unfixable["alternatives"].values()]
+        assert not any(r.startswith("S10") for r in reasons)
 
     def test_crash_without_a_repair(self, tmp_path, inputs):  # M39, R16
         def behaviour(topology, run_dir):
@@ -744,6 +804,8 @@ class TestResume:
             orchestrator._setup()
             ids = [c.id for c in orchestrator.candidates]
         assert ids[-len(added) :] == [t["id"] for t in added] == ["A06", "D04"]
+        tagged = [c.id for c in orchestrator.candidates if "alternative" in c.tags]
+        assert tagged == ["A06", "D04"]  # measured for S11 (M47)
         # not the IDs state.json has: refused
         st = state(tmp_path / "p")
         st["added_targets"][0]["id"] = "A07"

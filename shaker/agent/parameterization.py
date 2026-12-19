@@ -53,7 +53,9 @@ class Parameterization:
     """
 
     def __init__(self, path, info, state, lines):
-        self.path = Path(path)
+        self.path = Path(
+            path
+        ).absolute()  # runSim and GROMACS take paths from other folders
         self.info = info
         self.state = state
         self._lines = lines  # events in the journal

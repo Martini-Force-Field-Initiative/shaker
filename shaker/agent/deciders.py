@@ -611,27 +611,38 @@ def rejections(policy, candidate):
     """
     Why the rules don't act on each alternative of a failing term (S11), as
     ``{"A-B-C": reason}``, written by code for the report and for
-    `Policy.unfixable`: that the run reproduces it, or the policy's findings
-    against the first action of the fix order.
+    `Policy.unfixable` (see `rejection`).
     """
-    records = {r["term"]: r for r in policy.comparison or ()}
-    rules, found = RulesDecider(), {}
+    found = {}
     for beads in policy.candidates.alternatives(candidate)[:MAX_ALTERNATIVES]:
         a = policy.candidates.find(beads)
         if a is None:
             found["-".join(beads)] = "not measured"
-            continue
-        record = records.get(a.name)
-        plan = rules._first(policy, a, records, lambda id: ACTIONS, candidate.id)
-        if record is None:
-            reason = "the last run has no comparison for it"
-        elif not plan:
-            reason = "the last run reproduces it (S06)"
         else:
-            errors = policy.check(plan).errors
-            reason = "; ".join(map(str, errors)) or "allowed, not tried before the end"
-        found[a.name] = reason
+            found[a.name] = rejection(policy, a, candidate.id)
     return found
+
+
+def rejection(policy, candidate, origin="failing"):
+    """
+    Why the rules don't act on a term, written by code: the policy's findings
+    against the first action of the fix order (R38), or why there is none.
+    `origin` is the failing term it stands in for, if it is an alternative.
+    """
+    records = {r["term"]: r for r in policy.comparison or ()}
+    record = records.get(candidate.name)
+    if record is None:
+        return "the last run has no comparison for it"
+    plan = RulesDecider()._first(policy, candidate, records, lambda id: ACTIONS, origin)
+    if not plan:
+        if reproduced(record):
+            return "the last run reproduces it (S06)"
+        return "no action of the fix order applies to it"
+    errors = policy.check(plan).errors
+    if errors:
+        return "; ".join(map(str, errors))
+    names = ", ".join(f"{a.action} {a.target}" for a in plan)
+    return f"allowed ({names}), but the run ended before it was tried"
 
 
 def _try(allowed, name, id, reason):

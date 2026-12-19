@@ -286,7 +286,9 @@ Diagnose before changing anything. Typical fixes, in order of preference:
 
 Don't let a term oscillate: its reference or k may change direction once (up, then down), never back
 a second time, and a term removed in an earlier iteration isn't added again (replacing a term within
-one change is fine). A failing term with no move left counts as nothing left to change (step 6).
+one change is fine). Nor refine a term again when its last two refinements each moved its OC by less
+than 0.02: something else holds it. A failing term with no move left counts as nothing left to change
+(step 6).
 
 Make manual changes **directly in `CG_WAT/initial_CG.itp`**, with a comment on each edited line giving
 the iteration, the observation, and the fix. One logical change per iteration where possible.
@@ -326,7 +328,9 @@ won't fix it.
 An overlap plateau never overrides an open unimodal ✗/`mean-off` term. Before calling such a term
 unfixable, measure up to 3 alternative coordinates for the same degree of freedom (all that exist,
 skip-bead terms first) with `measure_bonded_terms`, try each one the rules allow in the fix order of
-step 5, and record in the report why each was rejected.
+step 5, and record in the report why each was rejected. An alternative you measure this way counts
+toward the unimodal-term criterion only once you give it a term; until then, list it in the report if
+it's ✗ or `mean-off`.
 
 Terms the report hints as `multimodal` follow `martini_rules.md` ("Multimodal distributions"). Those
 left with a mean/sd term are exempt from the overlap criterion; say so in the report.
