@@ -95,17 +95,17 @@ class Chain:
         self.runs.append(Run(top or self.topology(*terms), comparison, result))
         return self
 
-    def check(self, *actions):
-        """("add_angle", "ABC"), ... for the next iteration."""
+    def check(self, *actions, stage=None):
+        """("add_angle", "ABC"), ... for the next iteration, at its own stage or `stage`."""
         todo = [
             Action(a[0], self.candidates.find(a[1]).id, a[2] if len(a) > 2 else "why")
             for a in actions
         ]
-        return Policy(self.candidates, self.start, self.runs).check(todo)
+        return Policy(self.candidates, self.start, self.runs, stage).check(todo)
 
-    def errors(self, *actions):
+    def errors(self, *actions, stage=None):
         """The rules that the step breaks."""
-        verdict = self.check(*actions)
+        verdict = self.check(*actions, stage=stage)
         assert (verdict.topology is None) == bool(verdict.errors)
         return {e.rule for e in verdict.errors}
 
@@ -255,6 +255,51 @@ class TestStages:
     def test_ten_iterations(self):  # S10
         assert later(runs=9).errors(("add_angle", "ABC")) == set()
         assert later(runs=10).errors(("add_angle", "ABC")) == {"S10"}
+
+
+class TestNextStageEarly:  # M44: nothing left at an iteration's stage
+    def test_iteration2_takes_the_rules_of_iteration3(self):  # R05, R28, S07
+        chain = Chain().run(off=["A-B-C"])  # A-B-C is the iteration-2 set
+        skip, dihedral = ("add_angle", "ACD"), ("add_proper", "ABCD")
+        assert chain.errors(skip) == {"R28"}
+        assert chain.errors(skip, stage=3) == set()  # and A-B-C needn't go in
+        assert chain.errors(("add_angle", "BCD"), stage=3) == set()
+        assert (
+            chain.errors(("add_angle", "ABC"), ("add_angle", "BCD"), dihedral, stage=3)
+            == set()
+        )
+
+    def test_iteration2_angles_are_s07_only_at_stage_2(self):
+        chain = Chain().run(off=["A-B-C"])
+        rules = [
+            chain.check(("add_angle", "ABC"), stage=stage).topology.find("ABC").changes
+            for stage in (2, 3)
+        ]
+        assert [(c[-1].iteration, c[-1].rule) for c in rules] == [
+            (2, "S07"),
+            (2, "S08"),
+        ]
+
+    def test_borderline_torsion_at_iteration3(self):  # R24
+        angles, borderline = ("BCD", "CDE", "DEF"), ("add_proper", "CDEF")
+        chain = later(*angles, runs=2)
+        assert chain.errors(borderline) == {"R24"}
+        assert chain.errors(borderline, stage=4) == set()
+        assert chain.errors((*borderline, ""), stage=4) == {"R24"}
+
+    def test_exclusions_and_s06_follow_the_stage(self):  # R02, S06
+        chain = later(runs=1)
+        verdict = chain.check(("add_angle", "ABC"), stage=3)
+        assert [w.rule for w in verdict.warnings] == ["S06"]
+        assert chain.check(("add_angle", "ABC")).warnings == []
+
+    def test_never_an_earlier_stage(self):
+        chain = later(runs=2)
+        with pytest.raises(ValueError, match="stage 2"):
+            Policy(chain.candidates, chain.start, chain.runs, stage=2)
+
+    def test_the_iteration_limit_stays(self):  # S10
+        assert later(runs=10).errors(("add_angle", "ABC"), stage=11) == {"S10"}
 
 
 class TestConstraints:

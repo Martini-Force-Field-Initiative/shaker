@@ -586,3 +586,25 @@ M42; this entry puts it in the skill, where the rule classification takes its ru
 **Test set.** No existing run sequence moves a term back twice, so no verdict changes.
 
 **Hold-out.** Not run.
+
+## RC20. The next stage early when nothing is left (2026-12-19, M45)
+
+**What changed** (`SKILL.md` step 3; rule-classification R05; `policy.py`, `Policy(stage=…)`). RC18 (M44) is one
+case of it.
+
+| | before | after |
+|---|---|---|
+| iteration 2, the iteration-2 set empty | nothing can be added, and the run ends `not_acceptable` at once (M39) | iteration 3's rules: any angle, dihedrals, skip-bead and multimodal terms, exclusions |
+| iteration 2, nothing at iteration 3's stage either | – | iteration 4's rules (borderline torsions) |
+| iteration 3, nothing else left | the borderline torsions (RC18) | same |
+| a repair after an unstable run at iteration 2 | refused by the binding iteration-2 set (S07) | iteration 3's rules, so the repair goes in alone (G) |
+
+**Why** (the run itself). The stages give the simpler terms one run to act first (R05). When a stage has nothing to
+add there is nothing to wait for, and ending the run would give a label one iteration before the next changes become
+allowed; running the same itp again would only repeat the result (M38). S10 still counts iterations, not stages.
+
+**Test set.** The three Phase 0 fixtures (1MNA, GPC, TPP) have non-empty iteration-2 sets, so no verdict changes on
+them. A molecule whose iteration-2 set is empty (one whose iteration 1 already reproduces every stiff angle, or whose
+angles are all inside a rigid unit) will show it in the Phase 3 exit runs.
+
+**Hold-out.** Not run.

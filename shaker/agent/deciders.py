@@ -26,7 +26,7 @@ Rule IDs (R.., S.., X..) are the rows of plans/rule-classification.md.
 import copy
 from dataclasses import dataclass, field
 
-from .build import ADDED, CHANGED, Action
+from .build import ACTIONS, ADDED, CHANGED, Action
 from .criteria import Outcome, criteria
 from .policy import MAX_ALTERNATIVES, Policy
 from .tags import reproduced
@@ -257,10 +257,11 @@ class RulesDecider:
       shared atom (S03); a pair joined only through unmapped atoms only if the
       molecule would be in pieces without it, the shortest first (R41).
     - D2: the iteration-2 set, one angle per geometry, the one R21 prefers.
-    - D3: for each term that fails C3, then each S08 term, the first allowed
-      action in the skill's order (R38); then one kind of fix per step (G):
-      the repairs after an unstable run, else the additions, else the
-      refinements.
+    - D3: after an unstable run, the repairs alone (G, F); otherwise for
+      each term that fails C3 (its alternatives in its place if it has
+      nothing allowed left, S11), then each S08 term, the first allowed
+      action in the skill's order (R38), and one kind of fix per step (G):
+      the additions, else the refinements.
     - D4: stop when there is a label, or when C1–C5 pass and the reruns of
       the final itp follow; otherwise go on.
     """
@@ -340,13 +341,21 @@ class RulesDecider:
 
     # ---------------------------------------------------------------- D3
 
-    def _d3(self, q):
-        policy = q.policy
-        records = {r["term"]: r for r in policy.comparison or ()}
+    def step(self, policy):
+        """
+        The D3 step the rules take with this policy, and its diagnosis; no
+        action if nothing allowed is left. After a crash or LINCS warnings
+        only a repair can come (G), so nothing else is looked at. The
+        orchestrator's check that a change is left (F) is this method.
+        """
         allowed = _Allowed(policy)
-        step, diagnosis = self._repairs(policy, allowed)
-        if not step:
-            step, diagnosis = self._fixes(policy, records, allowed)
+        if policy.runs and policy.runs[-1].stable is False:
+            return self._repairs(policy, allowed)
+        records = {r["term"]: r for r in policy.comparison or ()}
+        return self._fixes(policy, records, allowed)
+
+    def _d3(self, q):
+        step, diagnosis = self.step(q.policy)
         step = step or [Action("no_change", "none", "nothing allowed is left")]
         answer = {
             "diagnosis": diagnosis,
@@ -368,8 +377,6 @@ class RulesDecider:
 
     def _repairs(self, policy, allowed):
         """After a crash or LINCS warnings: type 10 on every angle it applies to."""
-        if not policy.runs or policy.runs[-1].stable is not False:
-            return [], ""
         reason = "R16: repair after a run that crashed or had LINCS warnings"
         step = [
             Action("set_type10", c.id, reason)
@@ -379,6 +386,11 @@ class RulesDecider:
             and "set_type10" in allowed(c.id)
         ]
         step = _keep_passing(policy, step)
+        if not step:
+            return [], (
+                "the last run was unstable, and no type-1 angle that a dihedral runs "
+                "through is left to repair (R16)"
+            )
         return step, f"the last run was unstable; repair: type 10 on {_ids(step)}"
 
     def _fixes(self, policy, records, allowed):
@@ -554,11 +566,72 @@ def _targets(policy, records):
 def alternatives(candidates, candidate):
     """
     The alternatives of a failing term that are candidates (S11): up to 3,
-    skip-bead first. The orchestrator measures the others in AA and in the
-    last run before it asks D3.
+    skip-bead first. The orchestrator measures the others in AA and in every
+    finished run before it asks D3 (`missing_alternatives`).
     """
     found = [candidates.find(beads) for beads in candidates.alternatives(candidate)]
     return [a for a in found[:MAX_ALTERNATIVES] if a is not None]
+
+
+def stuck(policy):
+    """
+    The terms that fail C3 and have no allowed action of their own in the fix
+    order, worst OC first (S11): their alternatives stand in for them.
+    """
+    records = {r["term"]: r for r in policy.comparison or ()}
+    failing, _ = _targets(policy, records)
+    allowed, rules = _Allowed(policy), RulesDecider()
+    return [
+        c for c in failing if not rules._first(policy, c, records, allowed, "failing")
+    ]
+
+
+def missing_alternatives(policy):
+    """
+    What to measure, in AA and in every finished run, before D3 is asked
+    (S11, M43): the first 3 alternatives of each stuck term that aren't
+    candidates yet, and the angles of a dihedral among them that aren't
+    either (R31 judges a skip-bead dihedral by them). Bead tuples, in order,
+    each once.
+    """
+    found, candidates = {}, policy.candidates
+    for c in stuck(policy):
+        for beads in candidates.alternatives(c)[:MAX_ALTERNATIVES]:
+            if candidates.find(beads) is not None:
+                continue
+            found[tuple(beads)] = None
+            if len(beads) == 4:
+                for angle in (beads[:3], beads[1:]):
+                    if candidates.find(angle) is None:
+                        found[tuple(angle)] = None
+    return list(found)
+
+
+def rejections(policy, candidate):
+    """
+    Why the rules don't act on each alternative of a failing term (S11), as
+    ``{"A-B-C": reason}``, written by code for the report and for
+    `Policy.unfixable`: that the run reproduces it, or the policy's findings
+    against the first action of the fix order.
+    """
+    records = {r["term"]: r for r in policy.comparison or ()}
+    rules, found = RulesDecider(), {}
+    for beads in policy.candidates.alternatives(candidate)[:MAX_ALTERNATIVES]:
+        a = policy.candidates.find(beads)
+        if a is None:
+            found["-".join(beads)] = "not measured"
+            continue
+        record = records.get(a.name)
+        plan = rules._first(policy, a, records, lambda id: ACTIONS, candidate.id)
+        if record is None:
+            reason = "the last run has no comparison for it"
+        elif not plan:
+            reason = "the last run reproduces it (S06)"
+        else:
+            errors = policy.check(plan).errors
+            reason = "; ".join(map(str, errors)) or "allowed, not tried before the end"
+        found[a.name] = reason
+    return found
 
 
 def _try(allowed, name, id, reason):

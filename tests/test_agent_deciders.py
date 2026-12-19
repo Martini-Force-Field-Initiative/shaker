@@ -21,8 +21,11 @@ from shaker.agent.deciders import (
     ReplayDecider,
     RulesDecider,
     actions,
+    missing_alternatives,
     question_ids,
+    rejections,
     schema,
+    stuck,
 )
 
 PHASE0 = importlib.util.spec_from_file_location(
@@ -219,6 +222,14 @@ class TestD3:
         answer = RulesDecider().decide(Question.at("D3", chain.policy))
         assert [a["action"] for a in answer["actions"]] == ["no_change"]
 
+    def test_no_fix_after_an_unstable_run_without_a_repair(self):  # G, F
+        # A-B-C fails and could be shifted, but no dihedral runs through it:
+        # nothing can repair the run, and nothing comes before a repair.
+        chain = Chain().run().run("ABC", off=["A-B-C"], stable=False)
+        step, diagnosis = RulesDecider().step(chain.policy)
+        assert step == [] and "no type-1 angle" in diagnosis
+        assert chain.step() == []
+
     def test_an_action_the_whole_step_refuses_waits(self):  # G, R30
         # A-B-C and A-C-D, which skips B over it, both fail and both are
         # additions; the policy refuses the two together, so the second waits.
@@ -235,6 +246,41 @@ class TestD3:
                 "reason": "nothing allowed is left",
             }
         ]
+
+
+class TestAlternatives:  # S11, M43
+    # A proper on A-B-C-D whose mean is off has nothing allowed left: a proper
+    # has no single reference to shift (R35). Its one alternative is A-B-C-E.
+    def stuck_chain(self):
+        return Chain().run().run("ABC", "BCD", "ABCD", off=["A-B-C-D"])
+
+    def test_what_to_measure(self):
+        chain = self.stuck_chain()
+        assert [c.name for c in stuck(chain.policy)] == ["A-B-C-D"]
+        # B-C-E too, an angle of A-B-C-E (R31)
+        missing = missing_alternatives(chain.policy)
+        assert missing == [("A", "B", "C", "E"), ("B", "C", "E")]
+        found = rejections(chain.policy, chain.candidates.find("ABCD"))
+        assert found == {"A-B-C-E": "not measured"}
+
+    def test_why_each_is_rejected(self):
+        chain = self.stuck_chain()
+        more = {
+            "angles": {"B-C-E": [(100, 8, 1)]},
+            "dihedrals": {"A-B-C-E": [(60, 20, 1)]},
+        }
+        chain.candidates.add(measured(**more))
+        for run in chain.runs:  # measured in every run, which reproduce them
+            run.comparison += compare_bonded(
+                measured(**more), measured(**more), categories=tuple(more)
+            )
+        policy, failing = chain.policy, chain.candidates.find("ABCD")
+        assert missing_alternatives(policy) == []
+        # A-B-C-E needs its angle B-C-E first, which skips D over B-C-D (R30)
+        found = rejections(policy, failing)
+        assert list(found) == ["A-B-C-E"] and found["A-B-C-E"].startswith("R30")
+        assert policy.unfixable(failing.id, found) == []
+        assert RulesDecider().step(policy)[0] == []
 
 
 class TestD1:

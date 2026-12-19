@@ -136,6 +136,12 @@ class Policy:
         divide-and-conquer links that are built in full in iteration 1.
     runs : list of Run, optional
         The iterations done so far, in order.
+    stage : int, optional
+        Whose rules apply to what enters the topology (R05, R24, R28, R32,
+        R02, S06, S07): the iteration's own by default. When nothing is left
+        to do at an iteration's stage, the next stage's changes are allowed at
+        once (M44): at iteration 2 those of iteration 3, at iteration 3 the
+        borderline torsions of iteration 4. Never an earlier stage.
 
     Examples
     --------
@@ -144,10 +150,15 @@ class Policy:
     >>> verdict.topology if verdict.ok else [str(e) for e in verdict.errors]
     """
 
-    def __init__(self, candidates, start, runs=()):
+    def __init__(self, candidates, start, runs=(), stage=None):
         self.candidates = candidates
         self.runs = list(runs)
         self.iteration = len(self.runs) + 1
+        self.stage = self.iteration if stage is None else stage
+        if self.stage < self.iteration:
+            raise ValueError(
+                f"iteration {self.iteration} can't take the rules of stage {self.stage}"
+            )
         self.topology = self.runs[-1].topology if self.runs else start
         self.comparison = self.runs[-1].comparison if self.runs else None
 
@@ -186,14 +197,19 @@ class Policy:
             for (what, id), n in asked.items()
             if n > 1
         ]
-        if whole_step and self.iteration == 2 and not verdict.errors:
+        if whole_step and self.stage == 2 and not verdict.errors:
             errors, verdict.warnings = self._iteration2(actions)
             verdict.errors += errors
         if verdict.errors:
             return verdict
 
         new = apply_step(
-            actions, self.candidates, self.topology, self.comparison, self.iteration
+            actions,
+            self.candidates,
+            self.topology,
+            self.comparison,
+            self.iteration,
+            self.stage,
         )
         verdict.errors += self._without_effect(actions, new)
         verdict.errors += self._back_and_forth(actions, new)
@@ -256,15 +272,15 @@ class Policy:
         return record is not None and is_off(record)
 
     def _stage(self, name, candidate):
-        """Which terms can enter in this iteration (R05, R20, R28, R32)."""
+        """Which terms can enter at this stage (R05, R20, R28, R32)."""
         found = []
-        if self.iteration == 1 and name != "add_bond":
+        if self.stage == 1 and name != "add_bond":
             found.append(("R05", "iteration 1 has only bonds and constraints"))
-        if self.iteration == 2 and name != "add_angle":
+        if self.stage == 2 and name != "add_angle":
             found.append(("R05", "iteration 2 only adds the first angles"))
-        if self.iteration < 3 and "skip_bead" in candidate.tags:
+        if self.stage < 3 and "skip_bead" in candidate.tags:
             found.append(("R28", "skip-bead terms only from iteration 3 on"))
-        if self.iteration < 3 and "multimodal" in candidate.tags:
+        if self.stage < 3 and "multimodal" in candidate.tags:
             found.append(("R32", "multimodal terms only from iteration 3 on"))
         if self.topology.is_inside_unit(candidate.beads):
             message = "all its beads are in a rigid unit, whose frame fixes them"
@@ -272,7 +288,7 @@ class Policy:
         return found
 
     def _add_bond(self, candidate, action):
-        if self.iteration == 1 and self.candidates.never_interact(*candidate.beads):
+        if self.stage == 1 and self.candidates.never_interact(*candidate.beads):
             message = "iteration 1 joins the two fragments only through their dummies"
             return [("X08", message)]
         if candidate.link is None:
@@ -281,7 +297,7 @@ class Policy:
         return []
 
     def _add_angle(self, candidate, action):
-        if self.iteration != 2 or {"skip_bead", "multimodal"} & set(candidate.tags):
+        if self.stage != 2 or {"skip_bead", "multimodal"} & set(candidate.tags):
             return []  # `_stage` judges those
         if self.comparison is None:
             return [("R05", "iteration 1 gave no comparison to choose angles from")]
@@ -298,8 +314,11 @@ class Policy:
         if "flat" in candidate.tags:
             found.append(("R24", "flat torsion: no clear minima in AA"))
         elif "borderline" in candidate.tags:
-            if self.iteration < BORDERLINE_FROM:
-                message = f"borderline torsion: only from iteration {BORDERLINE_FROM}"
+            if self.stage < BORDERLINE_FROM:
+                message = (
+                    f"borderline torsion: only from iteration {BORDERLINE_FROM}, or "
+                    f"{BORDERLINE_FROM - 1} when nothing else is left (M44)"
+                )
                 found.append(("R24", message))
             elif not action.reason.strip():
                 found.append(("R24", "a borderline torsion needs a reason"))
@@ -347,7 +366,7 @@ class Policy:
             found.append(("invalid", "there is already an exclusion"))
         if self.topology.find(candidate.beads) and candidate.id not in removed:
             found.append(("R02", "bonded beads are excluded already"))
-        if self.iteration < 3:
+        if self.stage < 3:
             found.append(("R02", "exclusions only from iteration 3 on"))
         missing = [
             what
@@ -547,7 +566,7 @@ class Policy:
 
     def _not_needed(self, actions):
         """Terms that the CG run already reproduces without help (S06)."""
-        if self.iteration < 3:
+        if self.stage < 3:
             return []
         added = [self.candidates[a.target] for a in actions if a.action in ADDED]
         return [

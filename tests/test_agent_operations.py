@@ -10,10 +10,17 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from agent_test_data import Molecule
+from agent_test_data import BINS, CHAIN, Molecule, gauss, measured
 
 import shaker.system_builders as sb
-from shaker.agent import Parameterization, ParameterizationError, Topology, operations
+from shaker import compare_bonded
+from shaker.agent import (
+    Candidates,
+    Parameterization,
+    ParameterizationError,
+    Topology,
+    operations,
+)
 from shaker.agent import parameterization as parameterization_module
 
 MAPPING = {
@@ -441,3 +448,94 @@ class TestAASide:
             "aa_measured",
             "constructions",
         ]
+
+
+class TestAddedTargets:  # S11, M43, Resume
+    """Candidates added after the survey: measured in AA, then in the runs."""
+
+    @staticmethod
+    def chain():
+        aa = {
+            "distances": {"A-B": [(3.5, 0.3, 1)], "B-C": [(3.6, 0.3, 1)]},
+            "angles": {"A-B-C": [(100, 8, 1)]},
+        }
+        return Candidates(CHAIN, measured(**aa))
+
+    @staticmethod
+    def measuring(monkeypatch, peaks, calls):
+        """`measure_bonded_terms` of made-up peaks, every category as the real one."""
+
+        def measure(u, resname, dist_tgts, ang_tgts, dihed_tgts):
+            calls.append((u, [dist_tgts, ang_tgts, dihed_tgts]))
+            found = {}
+            for category, targets in zip(
+                BINS, (dist_tgts, ang_tgts, dihed_tgts), strict=True
+            ):
+                found[category] = {
+                    "targets": targets,
+                    "bins": BINS[category],
+                    "hist": [gauss(category, *peaks["-".join(t)]) for t in targets],
+                }
+            return found
+
+        monkeypatch.setattr(operations, "measure_bonded_terms", measure)
+
+    def test_measured_in_aa_and_added(self, tmp_path, monkeypatch):
+        candidates, calls = self.chain(), []
+        peaks = {"B-C-D": [(110, 8, 1)], "A-B-C-D": [(60, 20, 1)]}
+        self.measuring(monkeypatch, peaks, calls)
+        parameterization = make(tmp_path)
+        mapped = operations.Mapped(Path("cg_mapped.gro"), Path("cg_mapped.xtc"))
+        mapped.universe = lambda: "u"
+
+        new = operations.measure_targets(
+            parameterization,
+            mapped,
+            candidates,
+            [("A", "B", "C", "D"), ("B", "C", "D")],
+        )
+
+        assert calls == [("u", [[], [["B", "C", "D"]], [["A", "B", "C", "D"]]])]
+        assert [(c.id, c.name) for c in new] == [("A02", "B-C-D"), ("D01", "A-B-C-D")]
+        (event,) = events(parameterization, "targets_measured")
+        assert event["added"] == {"A02": "B-C-D", "D01": "A-B-C-D"}
+
+    def test_a_run_compared_on_what_it_lacks(self, tmp_path, monkeypatch):
+        candidates, calls = self.chain(), []
+        peaks = {"B-C-D": [(110, 8, 1)]}
+        candidates.add(measured(angles=peaks))
+        self.measuring(monkeypatch, peaks, calls)  # the run reproduces it
+        monkeypatch.setattr(operations, "md", SimpleNamespace(Universe=lambda *a: a))
+        parameterization = make(tmp_path)
+        folder = parameterization.path / "cg" / "iter_0_20260101_000000"
+        old = measured(
+            distances={"A-B": [(3.5, 0.3, 1)], "B-C": [(3.6, 0.3, 1)]},
+            angles={"A-B-C": [(100, 8, 1)]},
+        )
+        comparison = compare_bonded(old, old, categories=("distances", "angles"))
+
+        records = operations.compare_missing(
+            parameterization, candidates, folder, comparison
+        )
+
+        assert calls[0][0] == (str(folder / "pbc.pdb"), str(folder / "pbc.xtc"))
+        assert calls[0][1] == [[], [["B", "C", "D"]], []]
+        assert [(r["term"], r["status"]) for r in records] == [("B-C-D", "✓")]
+        # nothing missing: nothing measured
+        again = operations.compare_missing(
+            parameterization, candidates, folder, [*comparison, *records]
+        )
+        assert again == [] and len(calls) == 1
+
+    def test_g3_on_the_inputs(self, tmp_path, monkeypatch):
+        seen = []
+        monkeypatch.setattr(
+            operations, "check_inputs", lambda *args: seen.append(args) or "G3"
+        )
+        parameterization = make(tmp_path)
+        mapped = operations.mapped(parameterization)
+        mapped.universe = lambda: "u"
+        assert operations.inputs_whole(parameterization, mapped, {"links": []}) == "G3"
+        structure = parameterization.info["inputs"]["structure"]["path"]
+        assert seen == [(structure, MAPPING, "MOL", "u", {"links": []})]
+        assert mapped.gro == parameterization.path / "aa" / "cg_mapped.gro"

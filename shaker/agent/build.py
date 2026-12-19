@@ -154,7 +154,7 @@ def set_angle_types(topology, candidates, iteration):
         topology.terms[n] = new
 
 
-def apply_step(actions, candidates, topology, comparison, iteration):
+def apply_step(actions, candidates, topology, comparison, iteration, stage=None):
     """
     A copy of the topology with all the actions applied: removals first, then
     changes, new terms and exclusions, and last the angle types.
@@ -170,6 +170,9 @@ def apply_step(actions, candidates, topology, comparison, iteration):
         by `shift_ref` and `scale_k`.
     iteration : int
         The iteration the result is for, written next to each change.
+    stage : int, optional
+        The stage whose rules the step followed (`Policy`), by default the
+        iteration's. The angles of stage 2 are the iteration-2 set (S07).
     """
     new = copy.deepcopy(topology)
     sites = [s.bead for s in new.sites]
@@ -184,7 +187,7 @@ def apply_step(actions, candidates, topology, comparison, iteration):
             new.add(Exclusion(candidate.beads, [change]))
         elif a.action in ADDED:
             kind, rule = ADDED[a.action]
-            if a.action == "add_angle" and iteration == 2:
+            if a.action == "add_angle" and (stage or iteration) == 2:
                 rule = "S07"
             term = estimate(candidates, candidate, kind, sites=sites)
             term.changes = [Change(iteration, rule, a.reason)]

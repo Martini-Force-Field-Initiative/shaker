@@ -183,7 +183,9 @@ one `runSim` and its analysis.
    through it. When two angles fix the same geometry, take the one further from 180° if either is
    near-linear; otherwise take the stiffer one (smaller sd). A close non-neighbour pair that the
    bonds-only run distorts gets the angle spanning it, stiff or not, if that angle is unimodal.
-   Multimodal angles wait for iteration 3, whatever they span. Still no dihedrals.
+   Multimodal angles wait for iteration 3, whatever they span. Still no dihedrals. If nothing goes in
+   by these rules, iteration 2 follows iteration 3's rules at once (and iteration 4's if those give
+   nothing either).
 4. **Iteration 3 onward: more complex angles and dihedrals**, only where the CG run shows they're
    needed. Candidates are terms the bonded report marks ✗/⚠ or `mean-off` while they are reasonably
    stiff in AA. Add one logical group at a time. This is also where **terms off the bonded frame**

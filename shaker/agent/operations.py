@@ -25,7 +25,7 @@ import MDAnalysis as md
 from ..mapper import bead_neighbours, map_aa2cg
 from ..measurer import measure_bonded_terms
 from ..overlap import assess_overlap_matrix
-from ..plot import sasa_summary
+from ..plot import compare_bonded, sasa_summary
 from ..sasa import run_SASA
 from ..system_builders import (
     iteration_history,
@@ -35,6 +35,7 @@ from ..system_builders import (
 )
 from ..vsites import rigid_units
 from .constructions import start_topology
+from .criteria import check_inputs
 from .parameterization import ParameterizationError
 from .tags import Candidates, targets
 
@@ -89,11 +90,20 @@ def _inputs(parameterization):
 
 def map_aa(parameterization):
     """Map the AA trajectory to the beads, into `aa/cg_mapped.gro/.xtc`."""
+    map_aa2cg(
+        *_inputs(parameterization),
+        parameterization.mapping,
+        outdir=parameterization.path / "aa",
+    )
+    found = mapped(parameterization)
+    parameterization.log("mapped", gro=found.gro, xtc=found.xtc)
+    return found
+
+
+def mapped(parameterization):
+    """The files `map_aa` wrote, for a parameterization that has mapped."""
     aa = parameterization.path / "aa"
-    map_aa2cg(*_inputs(parameterization), parameterization.mapping, outdir=aa)
-    mapped = Mapped(aa / "cg_mapped.gro", aa / "cg_mapped.xtc")
-    parameterization.log("mapped", gro=mapped.gro, xtc=mapped.xtc)
-    return mapped
+    return Mapped(aa / "cg_mapped.gro", aa / "cg_mapped.xtc")
 
 
 def mapping_sasa(parameterization, mapped):
@@ -140,6 +150,18 @@ def survey(parameterization, mapped):
     return found, units
 
 
+def inputs_whole(parameterization, mapped, found):
+    """G3 (`check_inputs`): every mapped atom is there, the molecules whole."""
+    structure, _ = _inputs(parameterization)
+    return check_inputs(
+        structure,
+        parameterization.mapping,
+        parameterization.info["resname"],
+        mapped.universe(),
+        found,
+    )
+
+
 def measure_aa(parameterization, mapped, found):
     """The candidates: every target of the survey, measured on the mapped AA."""
     resname = parameterization.info["resname"]
@@ -147,6 +169,56 @@ def measure_aa(parameterization, mapped, found):
     candidates = Candidates(found, aa)
     parameterization.log("aa_measured", candidates=len(candidates))
     return candidates
+
+
+def _by_length(beads):
+    """Bead tuples as `measure_bonded_terms`' distance, angle and dihedral targets."""
+    return [[list(t) for t in beads if len(t) == n] for n in (2, 3, 4)]
+
+
+def measure_targets(parameterization, mapped, candidates, beads):
+    """
+    Bead tuples measured on the mapped AA and added to the candidates, those
+    that aren't candidates yet: the alternatives of a stuck term (S11), or
+    on a resume the targets added after the survey. IDs continue, per kind
+    in the order given. Returns the new candidates.
+    """
+    before = len(candidates)
+    resname = parameterization.info["resname"]
+    candidates.add(measure_bonded_terms(mapped.universe(), resname, *_by_length(beads)))
+    new = list(candidates)[before:]
+    parameterization.log("targets_measured", added={c.id: c.name for c in new})
+    return new
+
+
+def compare_missing(parameterization, candidates, folder, comparison):
+    """
+    The `compare_bonded` records of a finished run (its `iter_*` folder) for
+    the candidates its comparison lacks: those added after it ran. Not
+    stored in its `metrics.json`; a resume compares them again.
+    """
+    have = {record["term"] for record in comparison or ()}
+    missing = [c for c in candidates if c.name not in have]
+    if not missing:
+        return []
+    folder, resname = Path(folder), parameterization.info["resname"]
+    u_cg = md.Universe(str(folder / "pbc.pdb"), str(folder / "pbc.xtc"))
+    cg = measure_bonded_terms(u_cg, resname, *_by_length([c.beads for c in missing]))
+    aa = {}
+    for category, measured in candidates.measured.items():
+        index = {tuple(t): i for i, t in enumerate(measured["targets"])}
+        chosen = [index[tuple(t)] for t in cg[category]["targets"]]
+        aa[category] = {
+            "bins": measured["bins"],
+            "targets": cg[category]["targets"],
+            "hist": [measured["hist"][i] for i in chosen],
+        }
+    categories = [c for c in aa if cg[c]["targets"]]
+    records = compare_bonded(aa, cg, categories=categories)
+    parameterization.log(
+        "compared_again", folder=folder, terms=[r["term"] for r in records]
+    )
+    return records
 
 
 def first_topology(parameterization, mapped, candidates, units):

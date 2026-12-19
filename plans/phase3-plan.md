@@ -61,6 +61,7 @@ M14).
   cg/                    runSim's run_dir: memion_2.gro, topol.top, initial_CG.itp, iter_*/ (run.json,
                          metrics.json), failed_*/ (run.json, itp, logs; E)
   replicates/r1…         one run_dir per rerun of the final itp
+  summary.json           written when the run ends (below)
 ```
 
 - **Iteration history.** Each iteration's scores live only in its `iter_*` folder, as now (M20). No folder is ever
@@ -72,6 +73,10 @@ M14).
     alternatives of M43. Candidate IDs are numbered in the order of measuring, and topologies, decisions and
     objections refer to them (*added 2026-12-19, final check before step 4*);
   - the stage, and the number of journal lines it covers.
+  - *Added in step 4:* the gates' results, the topology before any action (`start`), the run folders that have a
+    water box, each iteration's run folder and status (and whether it passed C1–C5 in its own run, and the rerun
+    that crashed, if one did), the step that made each topology, the sets of reruns, the iteration whose D4 is
+    answered, and the wall time so far.
 
   The decisions themselves are in the journal.
 
@@ -93,6 +98,14 @@ M14).
   `metrics.json`, so a resume measures them again (*added 2026-12-19, final check before step 4*).
 - **Nothing is overwritten.** Creating a parameterization in a folder that isn't empty is an error;
   resuming it is a separate call.
+- **Summary.** `summary.json`: the label, its message, caveats and notes, the checks, the profile, the number of
+  iterations, one row per iteration, the reruns, the terms still failing with why each alternative was rejected
+  (S11), the objections, the number of decisions and re-asks, and the wall time. It is written before the outcome
+  goes into `state.json`, so a parameterization with an outcome always has it.
+  - **Which itp** (*decided 2026-12-19, user decision*): the itp of the last run, and also the last itp that passed
+    C1–C5 in its own run when that is a different one. They differ when the reruns of a passing itp crashed and
+    what followed didn't pass.
+
 
 ## The run, stage by stage
 
@@ -165,7 +178,7 @@ would only repeat the result.
     passes `changes_left=False` only when no failing term, none of its alternatives (S11) and no S08 term has an
     allowed action in the skill's fix order, the order the RulesDecider uses (R38: the missing term, `shift_ref`
     for a mean offset, `scale_k` for a width that's off), and every alternative is measured: one that isn't a
-    candidate yet is measured in AA and in the last run (`Candidates.add`) before D3 is asked. Code writes why each
+    candidate yet is measured in AA and in every finished run (`Candidates.add`) before D3 is asked. Code writes why each
     alternative was rejected (the policy's finding against its action, or that the run reproduces it), for the
     report and for `Policy.unfixable`. The fix order, not everything `Policy.allowed` lists, is the measure: a
     `scale_k` on a term the run reproduces, or on a term whose mean is off, is accepted but isn't a fix, and
@@ -183,8 +196,14 @@ would only repeat the result.
   - **The report** names what fails, what was tried (from the journal) and why each alternative was rejected.
   - **A borderline torsion as the last change** (*decided 2026-12-19, user decision, M44*). R24 allows its proper
     from iteration 4; at iteration 3 too when nothing else is left, so the run doesn't end one iteration before the
-    change is allowed. The orchestrator checks with the usual policy first, then with borderline torsions allowed.
-    To do in step 4 (`policy.py`).
+    change is allowed.
+  - **The next stage early** (*decided 2026-12-19, user decision, M45*; M44 is one case of it). When nothing is
+    left at an iteration's stage, the next stage's changes are allowed at once: at iteration 2 (an empty
+    iteration-2 set) iteration 3's, at iteration 3 the borderline torsions of iteration 4, and at iteration 2 with
+    nothing at iteration 3's stage either, iteration 4's. A repair after an unstable run follows iteration 3's
+    rules. The orchestrator asks the RulesDecider's D3 code at the iteration's own stage first, then at the next,
+    up to stage 4; "no change left" means none at any of them. *Done in step 4:* `Policy(stage=…)`, whose rules
+    for what can enter (R05, R24, R28, R32, R02, S06, S07) follow the stage, while S10 counts iterations. In SKILL.md step 3 and rule R05 (`rule-changes.md` RC20).
 - **SASA within 10 % with no allowed change left** (*decided 2026-12-19, M41*): C2 counts it as justified once C1,
   C3 and C4 have held, so it doesn't end the run under case 2; it is a caveat. Done in `criteria.py`.
 - **Angles inside a triangle of three constraints** (*decided 2026-12-19, M40*) don't count in C3, as M32 for built
@@ -339,12 +358,12 @@ step holds every fix of its kind (G); TPP's first D3 step has nine.
 | file | content | reuses |
 |---|---|---|
 | `parameterization.py` | `Parameterization`: the folder, `parameterization.json`, `state.json`, journal, lock, resume checks | `Topology` save and load |
-| `operations.py` | What needs no decision: mapping, SASA, survey, AA and CG measurements, itp writing and hashing, `runSim` with a profile, crashed or technical failure (E), analysis, reruns | Shaker's structured APIs; `start_topology` |
+| `operations.py` | What needs no decision: mapping, SASA, survey, G3's inputs, AA and CG measurements, the candidates added after the survey (measured in AA, then compared in each run), itp writing and hashing, `runSim` with a profile, crashed or technical failure (E), analysis, reruns | Shaker's structured APIs; `start_topology` |
 | `shaker/system_builders.py` | `runSim` keeps crashed runs in `failed_*` folders; `iteration_history` lists them (E) | `_checkpoint`, `_stage_report` |
 | `shaker/helper.py`, `shaker/sasa.py` | `gmx_loc` is the folder of `gmx` everywhere (`_gmx`). `run_SASA` used it as a prefix, so a folder without a trailing "/" broke it while `runSim` accepted it (*fixed 2026-12-19, user decision*) | |
 | `deciders.py` | The decider interface (`Question`, D1–D4 answers in the Phase 0 schemas, `actions`), `RulesDecider`, `ReplayDecider` (recorded answers or a journal's, for tests) | `Candidates`, `Policy`, `criteria` |
-| `policy.py` | A borderline proper at iteration 3 when nothing else is left (M44); `set_type10` after a rerun that crashed (F). The oscillation finding is S16 (done) | |
-| `orchestrator.py` | The stages above, policy checks and re-ask, criteria and outcome, F, the objection flow, resume | `Policy`, `apply_step`, `criteria`, `outcome` |
+| `policy.py` | The stage an iteration's rules follow (M44, M45); the oscillation finding is S16. A rerun that crashed needs no change here: the orchestrator gives the last run its result (F) | |
+| `orchestrator.py` | The stages above, policy checks and re-ask, criteria and outcome, F, the reruns, the objection flow, resume, `summary.json` | `Policy`, `apply_step`, `criteria`, `outcome`, the deciders, `operations` |
 
 ## Resume
 
@@ -355,6 +374,9 @@ them again on the candidates added after them. Then it continues from the last c
   equals the topology's, it is used, crash included. Otherwise the run starts again; `runSim` clears its own partial
   files.
 - **The analysis didn't finish:** it runs again; it is deterministic.
+- **The reruns didn't all finish:** each replicate folder is searched the same way, and only the missing reruns run.
+- **Water boxes** are recorded in `state.json` once built; a box that isn't recorded is built again.
+- **D4** is asked again if its answer isn't recorded; the journal keeps both answers.
 - **Never on trust:** nothing is skipped because a file exists. Each step either has its record in `state.json` or
   runs again.
 
@@ -386,6 +408,19 @@ Each step ends with its tests passing, for you to review.
 4. **Orchestrator.** The stages, re-ask, F, `failed`, the objection flow (scripted decider) and resume, tested
    with a fake runner that returns stored results. These tests give the `failed` label its test, the one Phase 2
    left open.
+   *Done 2026-12-19:* `shaker/agent/orchestrator.py`, `tests/test_agent_orchestrator.py`; `Policy(stage=…)` (M45),
+   the RulesDecider's `step` (repairs alone after an unstable run) with `stuck`, `missing_alternatives` and
+   `rejections` (S11), and `operations.measure_targets`, `compare_missing` and `inputs_whole`. The fake runner
+   writes `iter_*` and `failed_*` folders with a `run.json` and a `metrics.json`, so the real `iteration_history`
+   reads them back. Tested on a made-up chain: accepted after the reruns; `not_acceptable` with nothing left (a
+   stuck proper whose alternative is measured in AA and in every run, then rejected by R30) and after a crash with
+   nothing to repair; `needs_mapping`, `force_mapping` and `needs_review`; `failed` after two technical failures
+   and after an answer refused twice; a re-ask that succeeds, and `no_change` refused while a change is left; a
+   crash and LINCS warnings repaired with `set_type10`; a crashed rerun repaired, the reruns started over, and the
+   summary's two itps; an empty iteration-2 set (D3 at stage 3) and a borderline torsion at iteration 3 (stage 4);
+   objections raised, shown with evidence, kept open by the rules, dismissed, and `acted` refused without an action;
+   resume after interruptions at nine points, with the same summary as a run without them, a run found by its itp
+   hash, and the added candidates measured again with their IDs. The Phase 0 scorer still accepts every D1–D3 answer.
 5. **Smoke end to end.** 1MNA with the smoke profile, including a kill and a resume in the middle of a run. Checks
    the plumbing, not the science: it can't be accepted (P15).
 6. **Exit.** The molecules of J with the dev profile, scored per 7b:
