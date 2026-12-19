@@ -45,15 +45,15 @@ shaker.set_options(
 | `bonded_estimator(u, resname, dist_tgts, ang_tgts, harm_dihed_tgts, imp_dihed_tgts, use_indices=True, virtual_sites=None)` | Boltzmann-inversion estimates | **str** (itp sections) | rules below. Saves one `dihedral_fit_<B1-B2-B3-B4>.svg` per proper dihedral; `outfile=None` to skip. `virtual_sites`: beads built as sites (no constraint to them) |
 | `write_initial_CGitp(resname, mapping, filename="initial_CG.itp", header=, footer=)` | writes the itp | file (overwrites) | the stock notebook guards it with `if not exists`. Writes a bead's `mass` if the mapping has one; a type-U (dummy) bead always gets mass 0 |
 | `prepare_setup_water(cg_gro, n_mols=1, box_size=4, run_dir=)` | insert, solvate, neutralise, NaCl | `topol.top`, `memion_2.gro` in `run_dir` (default cwd; created if missing); gmx output in `gmx_setup_water.log` there | run once. Relative paths (`cg_gro`, `structure_itp="initial_CG.itp"`) are taken from `run_dir`; raises if either file is missing. `topol.top` `#include`s the itp by absolute path |
-| `runSim(prodOPT="-pin on -nt 8", keep_last=-1, run_dir=)` | min → rel (10 ns) → prod (200 ns) in `run_dir` (default cwd) | `m/r/p.*`, `pbc.pdb/.xtc`, `runSim.status`, new `iter_N_<stamp>/` with `run.json`; returns `{'ok', 'stages', 'itp_sha256', 'run_dir', 'iter_dir'}` | see "Running simulations" |
-| `list_iterations(run_dir)` | checkpoint folders | `[Path, ...]` oldest → newest | each holds itp, `pbc.pdb/.xtc`, `run.json`, `mapping.json` (if passed), `metrics.json` (if recorded) |
+| `runSim(prodOPT="-pin on -nt 8", keep_last=-1, run_dir=)` | min → rel (10 ns) → prod (200 ns) in `run_dir` (default cwd) | `m/r/p.*`, `pbc.pdb/.xtc`, `runSim.status`, new `iter_N_<stamp>/` with `run.json`; returns `{'ok', 'stages', 'itp_sha256', 'run_dir', 'iter_dir'}`; a crashed mdrun leaves `failed_N_<stamp>/` and raises | see "Running simulations" |
+| `list_iterations(run_dir)` | checkpoint folders | `[Path, ...]` oldest → newest | each holds itp, `pbc.pdb/.xtc`, `run.json`, `mapping.json` (if passed), `metrics.json` (if recorded); crashed runs (`failed_*`) aren't listed |
 | `measure_bonded_terms(u, resname, dist_tgts, ang_tgts, dihed_tgts, stride=1)` | histograms | `{'distances'/'angles'/'dihedrals': {'bins','hist','targets'}}` | `hist[i]` is a density over bin centres for `targets[i]`. **No PBC handling**: use PBC-fixed trajectories |
 | `describe_distribution(bins, hist, kind)` | shape of one histogram; `kind` = `"distance"`, `"angle"` or `"dihedral"` | `{'mean','sd','p01','p99','peaks','flags'}`; `peaks` = `[{'position','weight','sd'}, ...]` by position; `flags` from multimodal, flat, planar, near-linear | pass `meas[cat]["bins"], meas[cat]["hist"][i]`. Same flags as the bonded report's hints. `p01`/`p99` are None for dihedrals. `near-linear` = mean > 150° or p99 > 170° (not the estimator's type-10 test) |
 | `plot_bonded_distributions(AA, CG, [prev], labels=, colors=)` | comparison figure | `fig`; saves `cleanbonds.svg`; **prints a report** | datasets must share targets and bins. `only_flagged=True` lists only ⚠/✗/mean-off terms |
 | `compare_bonded(AA, CG, prev=None)` | the bonded report's per-term comparison, as data | list of dicts, one per term: `type`, `term`, `ref_mean`, `ref_sd`, `mean`, `sd`, `delta`, `oc`, `w`, `status` (✓/⚠/✗), `mean_off`, `hints`, `peaks` (AA); with `prev` also `prev_oc`, `prev_status`, `change` (`better`/`worse`/`same`) | no figure, no printing. Same numbers as `plot_bonded_distributions`' report. Dicts must share targets and bins |
 | `assess_overlap_matrix(u_aa, u_cg, resname)` | all bead-pair distance overlap | `(oc, fig, axes)`, `oc = {'matrix','overlaps','pairs','bead_names','summary'}`; `summary` = mean_oc, counts per mark, beads (bead, oc, status; worst first), pairs (pair, oc, status, ref_mean/ref_sd = AA Å, mean/sd = CG, delta = CG − AA, mean_off; worst first); saves `overlap_matrix.svg`; **prints a summary** | PBC-correct. For the data alone: `outfile=None, show=False`, ignore `fig`. delta > 0: the CG beads sit too far apart. `print_matrix=True` adds the full N×N matrix (grows with N²) |
 | `record_iteration(run_dir, note=, overlap=oc, bonded=(AA, CG), sasa=sasa_values)` | stores this iteration's scores: SASA %, mean overlap, overlap per bead and per pair, bonded counts and the `compare_bonded` per-term records | `metrics.json` in the latest `iter_*` (returns its path); **prints the history table** | nothing is re-measured; call after the analysis of each run. Calling it again overwrites the latest folder's `metrics.json` (new timestamp, and the note you pass) |
-| `iteration_history(run_dir)` | everything `record_iteration` stored, per iteration | list of dicts, oldest first: `iteration`, `dir`, `run` (from `run.json`: `ok`, `stages`, `itp_sha256`), plus `note`, `recorded`, `sasa_pct`, `sasa_reference`, `overlap_mean_oc`, `overlap_beads` (`{bead: mean OC}`), `overlap_pairs` (`{"A-B": OC}`), `bonded` (counts), `terms` (`compare_bonded` records) | unrecorded iterations have only `iteration` and `dir`. Pruned iterations (`keep_last`) are gone with their metrics: keep all |
+| `iteration_history(run_dir)` | everything `record_iteration` stored, per iteration | list of dicts, oldest first, crashed runs (`failed_*`) included: `iteration`, `dir`, `run` (from `run.json`: `ok`, `stages`, `itp_sha256`; `failed` for a crash), plus `note`, `recorded`, `sasa_pct`, `sasa_reference`, `overlap_mean_oc`, `overlap_beads` (`{bead: mean OC}`), `overlap_pairs` (`{"A-B": OC}`), `bonded` (counts), `terms` (`compare_bonded` records) | unrecorded iterations have only `iteration` and `dir`. Pruned iterations (`keep_last`) are gone with their metrics: keep all |
 | `align_mol_to_single_traj(gro, xtc, selection=, align_selection=)` | aligns all copies onto one | writes `aligned_molecules.xtc`, `reference_molecule.gro`, `average_molecule.gro` in the cwd; returns None | first step for virtual sites; `align_selection="name " + unit beads` |
 | `vsite_frames(u, resname, beads, average, survey=None, kinds=("hinge", "triangle"), top=5)` | scores every frame that could build the unit `beads` | list of dicts (buildable first; then hinges before triangles, and hinges sharing a diagonal first; then by `worst_p95` to 0.001 Å, `max_side_sd`, `mean_side_sd`): `kind`, `frame` (pass as `frame_names`; hinge `[a, b, c, d]`, shared edge b-c), `sites`, `constraints` (frame pairs, written by the generators), `improper` (hinge), `diagonal` (hinge: shared edge is a diagonal of the four, \|fold\| > 90°), `buildable`, `problem`, `error` (`{site: {average, mean, p95, max}}`, Å), `worst_p95`, `worst_max`, `side_sd`, `max_side_sd`, `mean_side_sd`, `equilateral` (shortest/longest side), `max_angle`, `inside` (triangle: sites inside it), `funct` (triangle), `fold` (hinge: mean, sd of the improper), `attachments_on_frame`, `attachments_as_sites` (with `survey`); **prints** the best `top` per kind | `u` = mapped trajectory; `average = md.Universe("average_molecule.gro")`. Same maths as the generators; a hinge is buildable iff `generate_virtual_sitesN` accepts every site. Nothing written |
 | `generate_virtual_sites3(u, frame_names, selection=, mass_split=, mapping=, resname=)` | 3-bead-frame vsites (+ the triangle's constraints, exclusions) | `(lines, mapping_copy_or_None)` | `u = md.Universe("average_molecule.gro")`. Pass `selection="name " + unit beads`: only beads in `selection` get sites, exclusions and masses (`mass_split="equal"`: each frame bead keeps its own mass plus an equal share of the sites', sites 0; a dummy adds nothing). The returned copy holds the masses; `mapping` is not changed |
@@ -69,7 +69,8 @@ and delete it afterwards (see SKILL.md); the SVGs are the user's.
   stays there; relative paths in other arguments are taken from it. Runs in different folders don't
   interfere (two at once in threads was tested).
 - `runSim` blocks until done. It **first deletes** the previous run's `m.*`, `r.*`, `p.*`, `pbc.*`,
-  `step*`, `crash*` in `run_dir` (`cleanOldRun=True`). Earlier results survive only in `iter_*`.
+  `step*`, `crash*` in `run_dir` (`cleanOldRun=True`). Earlier results survive only in `iter_*` and
+  `failed_*`.
 - GROMACS output goes to `gmx_run.log` in `run_dir`; the cell shows one line per stage:
   ```
   runSim · output → gmx_run.log
@@ -86,9 +87,23 @@ and delete it afterwards (see SKILL.md); the SVGs are the user's.
   production read them; those versions are what `iter_*` keeps), `run_dir`, `iter_dir`. `ok`,
   `stages` and `itp_sha256` are saved as `iter_*/run.json`.
 - Failures raise with the last lines of GROMACS output in the message; the stage line ends `✗ failed`.
+- **A crashed run is kept.** A failure from minimization's mdrun to the end of production is the
+  run's: an mdrun that crashes, hits a fatal error or hangs, or the `grompp` of relaxation or
+  production. The last is how a run that blew up usually shows: its mdrun ends with exit status 0,
+  crash files and coordinates that aren't numbers, and the next `grompp` fails on them. `runSim`
+  first saves `failed_N_<stamp>/`, N continuing the iteration numbers (`iter_0`, `iter_1`,
+  `failed_2`, `iter_3`), then raises as above; the error's note names the folder. It holds the itp(s)
+  the stage read, the logs of the stages whose mdrun started, `gmx_run.log`, the crash files,
+  `mapping.json` (if passed) and `run.json`: `ok` false, `failed` (`{"stage", "reason"}`, the reason
+  ending with GROMACS's fatal error) and the `stages` so far, the failed one flagged `did not finish`
+  or `grompp failed`. Nothing is kept for minimization's `grompp` (the inputs: it fails again on
+  rerun), the trajectory cleanup, Ctrl-C, or when nothing would be checkpointed (`keep_last=None`,
+  `cleanTraj=False`). A missing `memion_2.gro`, `topol.top` or MDP file raises before anything is
+  deleted. `keep_last=N` also prunes the `failed_*` folders older than the oldest `iter_*` it keeps.
 - **`runSim.status`** in the run folder tracks the run without the notebook. First line:
   `runSim · running <stage>`, then `runSim · done   <time>   → iter_N_<stamp>` or
-  `runSim · failed <stage>   <time>   <reason>`; below it, the finished stage lines as above.
+  `runSim · failed <stage>   <time>   <reason>` (plus `→ failed_N_<stamp>` when kept); below it, the
+  finished stage lines as above.
   Note the time before starting the `runSim` cell and only trust a status written after it: until a
   queued cell actually starts, the file still shows the previous run. A `running` line whose
   timestamp and `gmx_run.log` stop changing means the kernel died.

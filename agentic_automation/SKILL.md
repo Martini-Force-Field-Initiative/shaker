@@ -37,7 +37,8 @@ are fine for one-off checks.
    - GROMACS output goes to `CG_WAT/gmx_run.log`; the cell prints one line per stage when it's done.
    - Watch `CG_WAT/runSim.status` (see step 4) with a background watcher if one is available.
    - A 200 ns single-molecule run typically takes 5–10 min on a GPU. A failed or hung run raises an
-     error with the last lines of GROMACS output; read it before retrying.
+     error with the last lines of GROMACS output; read it before retrying. If it failed after
+     minimization's mdrun started, the run is kept as `CG_WAT/failed_N_<stamp>/` (see step 4).
 5. **Order matters.** The notebook reuses global names between steps. Re-run the cell that defines the
    comparison targets before re-measuring, or give step 3 and step 5 different variable names.
 6. Keep scratch cells to a minimum, end them with `_ = ...` so nothing renders into the output, and
@@ -221,6 +222,14 @@ get values for new terms (list just those in its targets), and paste them into
 - Every run is checkpointed to `CG_WAT/iter_N_<stamp>/`. Keep all of them: don't pass `keep_last`
   (the default, -1, keeps everything) and never delete an `iter_*` folder. Their `run.json`
   (stability, written by `runSim`) and `metrics.json` (scores, step 5) are the iteration history.
+- A run that fails once minimization's mdrun has started is kept too, as `CG_WAT/failed_N_<stamp>/`
+  (N continues the numbering: `iter_0`, `iter_1`, `failed_2`, `iter_3`), and `runSim` still raises:
+  an mdrun that crashes, hits a fatal error or hangs, or a later `grompp` that fails on what a
+  blown-up stage left. It holds the itp, the logs, `gmx_run.log`, the crash files and a `run.json`
+  with `ok` false and `failed` (stage and reason). It counts as an iteration whose stability failed
+  (step 6): read its logs, fix the itp (step 5, near-linear instability) and run again. Don't
+  analyse it; it has no trajectory. `iteration_history` lists it, `list_iterations` doesn't. An
+  error in minimization's `grompp` leaves no folder: fix the input and rerun.
 - `run` holds the result: `run["ok"]` (every stage ✓), `run["stages"]` (per stage: finished,
   steps, LINCS warnings, stopped early, crash files, flags) and `run["itp_sha256"]` (the itp the
   production read, also saved in the `iter_*` folder). Don't edit the itp while a run is going.
@@ -229,7 +238,8 @@ get values for new terms (list just those in its targets), and paste them into
   that's expected, and in iteration 2 as well if the angle spanning it is multimodal; include those
   pairs in the comparison targets and check them first.
 - Watch `CG_WAT/runSim.status`. Its first line is `runSim · running <stage>`, `runSim · done` (with the
-  new `iter_*` folder) or `runSim · failed <stage>` (with the reason), plus a timestamp; the finished
+  new `iter_*` folder) or `runSim · failed <stage>` (with the reason and, for a crash, the
+  `failed_*` folder), plus a timestamp; the finished
   stage lines follow. Note the time before starting the `runSim` cell and only trust a status written
   after it: until the queued cell actually starts, the file still shows the previous run. A `running`
   line whose timestamp and `gmx_run.log` stop changing means the kernel died.

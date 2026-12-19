@@ -361,6 +361,20 @@ class TestRecordIteration:
         assert h["bonded"] == {"✓": 0, "⚠": 0, "✗": 1, "mean_off": 1}
 
 
+def test_failure_reason_has_the_fatal_error():
+    hung = RuntimeError(
+        "mdrun hung (still running 30 s after a fatal error) and was killed.\n"
+        "Command: gmx mdrun\nLast output:\nFatal error:\nNo particles\nmore"
+    )
+    assert sb._failure_reason(hung) == (
+        "mdrun hung (still running 30 s after a fatal error) and was killed: No particles"
+    )
+    assert (
+        sb._failure_reason(sb._GmxError(2, ["gmx"], output="")) == "gmx exit status 2"
+    )
+    assert sb._failure_reason(KeyboardInterrupt()) == "interrupted"
+
+
 def test_runsim_status_file(monkeypatch, capsys):
     Path("memion_2.gro").write_text("gro")
     Path("topol.top").write_text("top")
@@ -396,6 +410,16 @@ class TestRunSimRunDir:
             sb.runSim(verbose=False)
 
         assert Path("p.notes").exists() and Path("step7b.pdb").exists()
+
+    def test_missing_mdp_raises_before_deleting(self):
+        for name in ("memion_2.gro", "topol.top"):
+            Path(name).write_text(name)
+        Path("p.notes").write_text("keep")
+
+        with pytest.raises(FileNotFoundError, match="MDP file not found: rel_typo.mdp"):
+            sb.runSim(relMDP="rel_typo.mdp", verbose=False)
+
+        assert Path("p.notes").exists()
 
     def test_runs_in_run_dir_and_returns_the_run(self, tmp_path, monkeypatch):
         run_dir = tmp_path / "CG_WAT"
@@ -503,7 +527,7 @@ _MAPPING = {"MOL": {"B1": {"type": "SC3", "charge": 0, "atoms": ["C1"]}}}
 
 
 class TestCrashedRun:
-    """runSim keeps a run whose mdrun failed as failed_<N>_* (GROMACS faked)."""
+    """runSim keeps a run that failed in its stages as failed_<N>_* (GROMACS faked)."""
 
     @pytest.fixture
     def run_dir(self, tmp_path):
@@ -516,12 +540,24 @@ class TestCrashedRun:
         (run_dir / "step0a.pdb").write_text("an earlier run's")  # cleaned away
         return run_dir
 
-    def _fake(self, monkeypatch, error=None, at="p", grompp_error=None):
-        """GROMACS that writes the stage logs, and fails in stage `at`."""
+    def _fake(
+        self,
+        monkeypatch,
+        error=None,
+        at="p",
+        grompp_error=None,
+        grompp_at=None,
+        cleanup_error=None,
+    ):
+        """
+        GROMACS that writes the stage logs. Stage `at`'s mdrun leaves a log cut
+        short and a crash file, then raises `error` (if any); stage
+        `grompp_at`'s grompp raises `grompp_error`; the cleanup `cleanup_error`.
+        """
         logs = {"m": "min_finished.log", "r": "prod_finished.log"}
 
         def grompp(cmd, *, cwd, **kwargs):
-            if grompp_error and cmd[cmd.index("-o") + 1] == f"{at}.tpr":
+            if grompp_error and cmd[cmd.index("-o") + 1] == f"{grompp_at}.tpr":
                 raise grompp_error
 
         def mdrun(cmd, *, cwd, **kwargs):
@@ -535,14 +571,22 @@ class TestCrashedRun:
             if error is not None:
                 raise error
 
+        def cleanup(*args, run_dir, **kwargs):
+            if cleanup_error is not None:
+                raise cleanup_error
+            _make_cleaned_traj(run_dir)
+
         monkeypatch.setattr(sb, "_run", grompp)
         monkeypatch.setattr(sb, "_run_mdrun", mdrun)
-        monkeypatch.setattr(
-            sb, "_traj_cleanup", lambda *a, run_dir, **k: _make_cleaned_traj(run_dir)
-        )
+        monkeypatch.setattr(sb, "_traj_cleanup", cleanup)
 
     def test_kept_with_its_logs_and_itp(self, run_dir, monkeypatch, capsys):
-        error = sb._GmxError(1, ["gmx", "mdrun"], output="Fatal error: LINCS")
+        output = (
+            "Fatal error:\nToo many LINCS warnings (1000)\n"
+            "If you know what you are doing you can adjust the lincs warning threshold"
+        )
+        error = sb._GmxError(1, ["gmx", "mdrun"], output=output)
+        reason = "gmx exit status 1: Too many LINCS warnings (1000)"
         self._fake(monkeypatch, error)
 
         with pytest.raises(subprocess.CalledProcessError) as raised:
@@ -564,7 +608,7 @@ class TestCrashedRun:
         ]
         run = json.loads((failed / "run.json").read_text())
         assert run["ok"] is False
-        assert run["failed"] == {"stage": "prod", "reason": "gmx exit status 1"}
+        assert run["failed"] == {"stage": "prod", "reason": reason}
         assert list(run["stages"]) == ["min", "rel", "prod"]
         assert run["stages"]["prod"]["flags"] == [
             "did not finish",
@@ -576,7 +620,7 @@ class TestCrashedRun:
         }
         status = (run_dir / "runSim.status").read_text().splitlines()
         assert status[0].startswith("runSim · failed prod")
-        assert status[0].endswith(f"gmx exit status 1 → {failed.name}")
+        assert status[0].endswith(f"{reason} → {failed.name}")
 
         # In the history, in order; list_iterations still sees only iter_*.
         history = iteration_history(run_dir)
@@ -591,7 +635,7 @@ class TestCrashedRun:
         )
         record_iteration(run_dir, note="fixed")
         rows = capsys.readouterr().out.splitlines()
-        crashed = "✗ crashed in prod: gmx exit status 1"
+        crashed = f"✗ crashed in prod: {reason}"
         assert rows[2].rstrip().split(None, 6) == ["1", *["–"] * 5, crashed]
         assert rows[3].split()[-1] == "fixed"
 
@@ -616,18 +660,61 @@ class TestCrashedRun:
             "step12b.pdb",
         ]
 
+    def test_grompp_after_a_blown_up_stage(self, run_dir, monkeypatch):
+        """rel's mdrun leaves crash files and broken coordinates without failing;
+        prod's grompp fails on them (the Phase 3 step 2 smoke run)."""
+        output = (
+            "Fatal error:\nA coordinate in file r.gro does not contain a '.'\n"
+            "For more information and tips for troubleshooting, please check"
+        )
+        error = sb._GmxError(1, ["gmx", "grompp"], output=output)
+        self._fake(monkeypatch, at="r", grompp_error=error, grompp_at="p")
+
+        with pytest.raises(subprocess.CalledProcessError):
+            sb.runSim(run_dir=run_dir, verbose=False)
+
+        (failed,) = run_dir.glob("failed_*")
+        run = json.loads((failed / "run.json").read_text())
+        reason = "gmx exit status 1: A coordinate in file r.gro does not contain a '.'"
+        assert run["failed"] == {"stage": "prod", "reason": reason}
+        assert run["stages"]["rel"]["flags"] == [
+            "did not finish",
+            "1 LINCS warnings",
+            "1 crash files",
+        ]
+        assert run["stages"]["prod"] == {"crash_files": [], "flags": ["grompp failed"]}
+        assert sorted(p.name for p in failed.iterdir()) == [
+            "gmx_run.log",
+            "initial_CG.itp",
+            "m.log",
+            "r.log",
+            "run.json",
+            "step12b.pdb",
+        ]
+
     @pytest.mark.parametrize(
-        ("error", "grompp_error", "options"),
+        ("fake", "options"),
         [
-            (None, sb._GmxError(1, ["gmx", "grompp"]), {}),  # reproduces on rerun
-            (KeyboardInterrupt(), None, {}),
-            (sb._GmxError(1, ["gmx", "mdrun"]), None, {"keep_last": None}),
-            (sb._GmxError(1, ["gmx", "mdrun"]), None, {"cleanTraj": False}),
+            # the inputs: fails again on rerun
+            (
+                {"grompp_error": sb._GmxError(1, ["gmx", "grompp"]), "grompp_at": "m"},
+                {},
+            ),
+            ({"error": KeyboardInterrupt()}, {}),
+            ({"cleanup_error": sb._GmxError(1, ["gmx", "trjconv"])}, {}),
+            ({"error": sb._GmxError(1, ["gmx", "mdrun"])}, {"keep_last": None}),
+            ({"error": sb._GmxError(1, ["gmx", "mdrun"])}, {"cleanTraj": False}),
         ],
-        ids=["grompp error", "interrupted", "keep_last=None", "cleanTraj=False"],
+        ids=[
+            "minimization grompp",
+            "interrupted",
+            "cleanup",
+            "keep_last=None",
+            "cleanTraj=False",
+        ],
     )
-    def test_nothing_kept(self, run_dir, monkeypatch, error, grompp_error, options):
-        self._fake(monkeypatch, error, grompp_error=grompp_error)
+    def test_nothing_kept(self, run_dir, monkeypatch, fake, options):
+        self._fake(monkeypatch, **fake)
 
         with pytest.raises(
             (subprocess.CalledProcessError, KeyboardInterrupt)

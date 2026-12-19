@@ -410,20 +410,26 @@ def runSim(
     Raises
     ------
     FileNotFoundError
-        If `memion_2.gro` or `topol.top` is not in `run_dir`. Checked before
-        anything is deleted.
+        If `memion_2.gro` or `topol.top` is not in `run_dir`, or an MDP file
+        doesn't exist. Checked before anything is deleted.
     subprocess.CalledProcessError, RuntimeError
         If a GROMACS command fails, or mdrun hangs (see `hang_timeout`).
-        When mdrun is what failed (a crash, a fatal error, a hang) and the
+        A failure from minimization's mdrun to the end of production is the
+        run's: an mdrun that crashed, hit a fatal error or hung, or the
+        grompp of relaxation or production (e.g. on the coordinates a
+        blown-up stage left; mdrun can end with exit status 0 then). If the
         run would have been checkpointed, it is first kept as
         `failed_<N>_<timestamp>/`, N continuing the iteration numbers (e.g.
         `iter_0`, `iter_1`, `failed_2`, `iter_3`). The folder holds the
-        itp(s) the stage ran, the stage logs, `gmx_run.log`, the crash
-        files, `mapping.json` (if given) and `run.json`, as for a finished
-        run but with ok false and failed: {"stage", "reason"}; the failed
-        stage's flags start with "did not finish". The error names the
-        folder in a note. Nothing is kept for a grompp error or Ctrl-C.
-        `iteration_history` lists these runs; `list_iterations` doesn't.
+        itp(s) the stage read, the logs of the stages whose mdrun started,
+        `gmx_run.log`, the crash files, `mapping.json` (if given) and
+        `run.json`, as for a finished run but with ok false and failed:
+        {"stage", "reason"}. The failed stage's flags start with "did not
+        finish", or are ["grompp failed"]. The reason ends with the first
+        line of GROMACS's fatal error, if any. The error names the folder in
+        a note. Nothing is kept for minimization's grompp (the inputs), the
+        trajectory cleanup or Ctrl-C. `iteration_history` lists these runs;
+        `list_iterations` doesn't.
 
     Notes
     -----
@@ -476,12 +482,20 @@ def runSim(
         prodMDP = files("shaker.data.mdps") / "prod.mdp"
 
     run_dir = _run_dir(run_dir)
-    # Checked before the cleanup, so a wrong folder loses nothing.
+    # Checked before the cleanup, so a wrong folder or path loses nothing.
     missing = [f for f in ("memion_2.gro", "topol.top") if not (run_dir / f).is_file()]
     if missing:
         raise FileNotFoundError(
             f"{' and '.join(missing)} not found in {run_dir}: build the system "
             "there first (prepare_setup_water). Nothing was deleted."
+        )
+    missing = [
+        str(m) for m in (minMDP, relMDP, prodMDP) if not Path(run_dir, str(m)).is_file()
+    ]
+    if missing:
+        raise FileNotFoundError(
+            f"MDP file not found: {', '.join(missing)} (relative paths are taken "
+            "from run_dir). Nothing was deleted."
         )
     if cleanOldRun:
         _clean_old_files(run_dir)
@@ -507,7 +521,7 @@ def runSim(
     records = {}  # stage name → its numbers, for the returned dict
     crash_seen = set(_crash_files(run_dir))  # left over if cleanOldRun=False
     leftover = set(crash_seen)
-    in_mdrun = False  # a failure now is mdrun's: the run is kept (failed_*)
+    ran = []  # stages whose mdrun started; from the first, a failure is the run's
     try:
         with contextlib.ExitStack() as stack:
             # Not streaming: all gmx output goes to gmx_run.log; errors still
@@ -547,7 +561,7 @@ def runSim(
                         env=env,
                         cwd=run_dir,
                     )
-                    in_mdrun = True
+                    ran.append(prefix)
                     _run_mdrun(
                         [gmx, "mdrun", "-v", "-deffnm", prefix, *shlex.split(opt)],
                         log=log,
@@ -556,7 +570,6 @@ def runSim(
                         on_output=line,
                         cwd=run_dir,
                     )
-                    in_mdrun = False
                 except BaseException:
                     if line is not None:  # end the line, so the error starts on its own
                         line.finish("✗ failed")
@@ -586,24 +599,31 @@ def runSim(
             )
     except BaseException as err:
         reason = _failure_reason(err)
-        # mdrun crashed, hit a fatal error or hung: the run is kept like a
-        # finished one, as failed_<N>_*. Not for grompp errors or missing files
-        # (they reproduce on rerun), nor for Ctrl-C.
+        # From minimization's mdrun to the end of production, a failing gmx
+        # command is the run's: an mdrun that crashed, hit a fatal error or
+        # hung, or a later grompp, e.g. on the coordinates a blown-up stage
+        # left (mdrun can end with exit status 0 then). The run is kept like a
+        # finished one, as failed_<N>_*. Not for minimization's grompp (the
+        # inputs; it fails again on rerun), the cleanup or Ctrl-C.
         crashed = isinstance(err, (subprocess.CalledProcessError, RuntimeError))
-        if in_mdrun and crashed and cleanTraj and keep_last is not None:
-            rep = _stage_report(run_dir / f"{prefix}.log")
-            crash = [f for f in _crash_files(run_dir) if f not in crash_seen]
-            flags = _stage_flags(rep, crash)
-            if "did not finish" not in flags:
-                flags.insert(0, "did not finish")
-            records[stage] = {**(rep or {}), "crash_files": crash, "flags": flags}
+        stages_ran = ran and stage in _STAGES.values()
+        if stages_ran and crashed and cleanTraj and keep_last is not None:
+            if ran[-1] == prefix:  # this stage's mdrun failed
+                rep = _stage_report(run_dir / f"{prefix}.log")
+                crash = [f for f in _crash_files(run_dir) if f not in crash_seen]
+                flags = _stage_flags(rep, crash)
+                if "did not finish" not in flags:
+                    flags.insert(0, "did not finish")
+                records[stage] = {**(rep or {}), "crash_files": crash, "flags": flags}
+            else:  # its grompp failed
+                records[stage] = {"crash_files": [], "flags": ["grompp failed"]}
             run = {
                 "ok": False,
                 "failed": {"stage": stage, "reason": reason},
                 "stages": records,
                 "itp_sha256": _sha256(itps),
             }
-            kept = [f"{p}.log" for p, name in _STAGES.items() if name in records]
+            kept = [f"{p}.log" for p in ran]
             kept += [f for f in _crash_files(run_dir) if f not in leftover]
             if not stream_gmx:
                 kept.append(log_path.name)
@@ -688,12 +708,25 @@ def _write_status(run_dir, state, finished, detail=""):
 
 
 def _failure_reason(err):
-    """Short reason for the status file; the full error is raised as usual."""
+    """
+    Short reason for the status file and a kept crash's run.json, with the
+    first line of GROMACS's last "Fatal error" if it printed one; the full
+    error is raised as usual.
+    """
     if isinstance(err, KeyboardInterrupt):
         return "interrupted"
     if isinstance(err, subprocess.CalledProcessError):
-        return f"gmx exit status {err.returncode}"
-    return (str(err).splitlines() or [type(err).__name__])[0]
+        reason = f"gmx exit status {err.returncode}"
+    else:
+        reason = (str(err).splitlines() or [type(err).__name__])[0]
+    output = getattr(err, "output", None)
+    text = output if isinstance(output, str) else str(err)
+    if "Fatal error:" in text:
+        lines = text.rsplit("Fatal error:", 1)[1].splitlines()
+        fatal = next((line.strip() for line in lines if line.strip()), "")
+        if fatal:
+            reason = f"{reason.rstrip('.')}: {fatal}"
+    return reason
 
 
 def list_iterations(run_dir):
