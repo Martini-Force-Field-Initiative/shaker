@@ -97,6 +97,10 @@ class TestCreate:
         with pytest.raises(ParameterizationError, match=error):
             create(tmp_path / "p", inputs, **options)
 
+    def test_gmx_loc_is_kept(self, tmp_path, inputs):
+        with create(tmp_path / "p", inputs, gmx_loc="/opt/gromacs/bin") as made:
+            assert made.info["gmx_loc"] == "/opt/gromacs/bin"
+
     def test_inputs(self, tmp_path, inputs):
         with pytest.raises(ParameterizationError, match="no residue"):
             Parameterization.create(tmp_path / "p", *inputs, "LIG", MAPPING)

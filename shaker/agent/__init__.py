@@ -1,8 +1,9 @@
 """
 Building blocks of the parameterization agent (plans/phase2-plan.md), and a
 molecule's parameterization on disk (plans/phase3-plan.md). Nothing here calls
-a language model or runs a simulation; `Parameterization.create` only asks
-GROMACS its version.
+a language model. Only `operations` (what needs no decision, imported as a
+module) runs GROMACS and Shaker's analyses; `Parameterization.create` asks GROMACS
+its version.
 """
 
 from .build import Action, apply_step, estimate

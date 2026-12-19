@@ -24,8 +24,8 @@ Three things come with it:
 - **the parts of 6b left over from Phase 2:** the `failed` label and the objection flow (M13). Oscillation (P6)
   became a policy rule (H).
 
-Phase 3 calls the structured APIs of Shaker (S1–S9) and the Phase 2 modules. The only change to Shaker is that
-`runSim` keeps crashed runs (E).
+Phase 3 calls the structured APIs of Shaker (S1–S9) and the Phase 2 modules. It changes Shaker twice: `runSim`
+keeps crashed runs (E), and `gmx_loc` means the same in every function (a bug fix, below).
 
 ## Inputs
 
@@ -113,8 +113,12 @@ folder and no `run.json`, and the next call's cleanup deletes the crash's logs a
 crash as a failed run, not as an error: C1, the `set_type10` repair, and a manual user's history.
 *Decided 2026-12-19 (user decision):* `runSim` keeps crashed runs, in their own folders.
 - **Kept:** when mdrun fails (a crash, a fatal error, or a hang that `runSim` kills), `runSim` saves
-  `failed_<N>_<stamp>/` in the run folder before it raises. It holds:
-  - a `run.json` with `ok: false`, the stages so far, and the failed stage with its reason;
+  `failed_<N>_<stamp>/` in the run folder before it raises. So it does when the `grompp` of relaxation or
+  production fails (*added 2026-12-19, user decision*, after the step 2 smoke run): a run that blows up often ends
+  its mdrun with exit status 0, crash files and coordinates that aren't numbers, and the next `grompp` fails on
+  them. The folder holds:
+  - a `run.json` with `ok: false`, the stages so far, and the failed stage with its reason, which ends with the
+    first line of GROMACS's fatal error;
   - the itp the run used;
   - the stage logs and the crash files, but not the partial trajectory.
 
@@ -126,7 +130,9 @@ crash as a failed run, not as an error: C1, the `set_type10` repair, and a manua
     crashed row.
   - `list_iterations`, `record_iteration` and the tutorial's "previous iteration = `iters[-2]`" cell see only
     `iter_*` folders, which always hold a trajectory, so they don't change.
-- **Not kept:** nothing is saved for a `grompp` error or a missing file, which reproduce on rerun, nor for Ctrl-C.
+- **Not kept:** nothing is saved for minimization's `grompp` error, which comes from the inputs and reproduces on
+  rerun, nor for the trajectory cleanup or Ctrl-C. A missing `memion_2.gro`, `topol.top` or MDP file raises before
+  anything is deleted.
 - **The orchestrator:**
   - **a `failed_*` folder means a crashed iteration.** The orchestrator reads it from `iteration_history` like any
     other iteration. It counts towards the 10 iterations, C1 fails, and D3 may repair with `set_type10`. The next
@@ -135,9 +141,8 @@ crash as a failed run, not as an error: C1, the `set_type10` repair, and a manua
   - **No folder means a technical failure,** retried once and then `failed`.
 
   The crash is on disk before the orchestrator does anything else, so a resume can't run it again and lose it.
-- **Documented:** in `shaker_reference.md` and SKILL.md step 4, with tests in `tests/`. It is the only Shaker
-  change in Phase 3.
-
+- **Documented:** in `shaker_reference.md` and SKILL.md step 4, with tests in `tests/`. Apart from the
+  `gmx_loc` fix (see Files), it is the only Shaker change in Phase 3.
 **F. When nothing is left to change.** The decider can propose no change after a run. That happens, for example,
 when C1–C4 pass but C5 doesn't yet, because the last change still gained more than 0.01. Running the same itp again
 would only repeat the result.
@@ -241,6 +246,10 @@ for end users, whose machines won't be like ours.
   per physical core and 128–255 their second threads, but GROMACS counts offsets in its own order; the mdrun log
   prints the pinning), and the speed with more than six runs at once, which wasn't measured. Keep a parameterization's runs on
   one NUMA node.
+  *Checked 2026-12-19 (step 2 smoke run):* GROMACS lists the cores as `[0 128] [1 129] …`, so a run from CPU c takes
+  `-pinoffset 2c`; with the stride it picks (2), its four threads ran only on CPUs c to c+3, one per physical core.
+  Two runs side by side took 134–140 s against 102–108 s alone (smoke profile). More than six at once: still to
+  measure.
 - **End-user defaults get a second look in Phase 6** (CLI and packaging), once the agent runs on other machines.
   `runSim`'s own default for manual users, `-pin on -nt 8` without an offset, has the same clash problem (P10) and
   stays as it is in Phase 3.
@@ -297,8 +306,9 @@ fits the same interface.
 | file | content | reuses |
 |---|---|---|
 | `parameterization.py` | `Parameterization`: the folder, `parameterization.json`, `state.json`, journal, lock, resume checks | `Topology` save and load |
-| `steps.py` | The automatic steps: mapping, SASA, survey, AA and CG measurements, itp writing and hashing, `runSim` with a profile, crashed or technical failure (E), analysis, reruns | Shaker's structured APIs; `start_topology` |
+| `operations.py` | What needs no decision: mapping, SASA, survey, AA and CG measurements, itp writing and hashing, `runSim` with a profile, crashed or technical failure (E), analysis, reruns | Shaker's structured APIs; `start_topology` |
 | `shaker/system_builders.py` | `runSim` keeps crashed runs in `failed_*` folders; `iteration_history` lists them (E) | `_checkpoint`, `_stage_report` |
+| `shaker/helper.py`, `shaker/sasa.py` | `gmx_loc` is the folder of `gmx` everywhere (`_gmx`). `run_SASA` used it as a prefix, so a folder without a trailing "/" broke it while `runSim` accepted it (*fixed 2026-12-19, user decision*) | |
 | `deciders.py` | The decider interface (D1–D4, Phase 0 schemas), `RulesDecider`, `ReplayDecider` (recorded decisions, for tests) | `Candidates`, `Policy` |
 | `orchestrator.py` | The stages above, policy checks and re-ask, criteria and outcome, F, the objection flow, resume | `Policy`, `apply_step`, `criteria`, `outcome` |
 
@@ -323,6 +333,11 @@ Each step ends with its tests passing, for you to review.
 2. **Automatic steps.** Each wrapper is tested with a fake for the unit tests. Real GROMACS is used in a short smoke
    run on 1MNA, outside the default test suite, as the Phase 1 checks were. The `runSim` change (E) comes first, with
    its own tests and a crash forced in the smoke run.
+   *Done 2026-12-19:* `runSim` keeps crashed runs (`shaker/system_builders.py`, `tests/test_system_builders.py`);
+   `shaker/agent/operations.py`, `tests/test_agent_operations.py`. The smoke run (`shaker_agent_work/phase3/smoke_steps.py`)
+   went from the inputs to an analysed iteration, a run after a failure and two reruns side by side. Its forced
+   crash (an impossible constraint triangle) blew up with mdrun's exit status 0, and production's `grompp` failed;
+   that is now kept too (E). A real mdrun failure was kept as `failed_1`, after `iter_0`.
 3. **Deciders.** The interface, the RulesDecider and the ReplayDecider. The RulesDecider's D1–D3 answers are scored
    with the Phase 0 scorer on all fixtures, and its steps follow G.
 4. **Orchestrator.** The stages, re-ask, F, `failed`, the objection flow (scripted decider) and resume, tested

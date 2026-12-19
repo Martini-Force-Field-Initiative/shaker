@@ -23,11 +23,13 @@ import os
 import platform
 import socket
 import subprocess
+import threading
 from dataclasses import asdict, is_dataclass
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
 
+from ..helper import _gmx
 from .topology import Topology
 
 SCHEMA = 1  # of parameterization.json and state.json
@@ -56,6 +58,7 @@ class Parameterization:
         self.state = state
         self._lines = lines  # events in the journal
         self._open = True
+        self._journal_lock = threading.Lock()  # the reruns log from threads
 
     # ------------------------------------------------------- create and resume
 
@@ -99,7 +102,8 @@ class Parameterization:
         force_mapping : bool
             Go on with a mapping beyond 10 % of the AA SASA (M11).
         gmx_loc : str
-            Prefix of the GROMACS executable, as in `runSim`.
+            Folder of the GROMACS executable, as in `runSim`; "" for the
+            `gmx` on the PATH. Kept for every GROMACS call.
         """
         path = Path(path)
         if path.exists() and (not path.is_dir() or any(path.iterdir())):
@@ -128,6 +132,7 @@ class Parameterization:
             "cores": _cores(cores, profile),
             "mdrun": mdrun,
             "force_mapping": bool(force_mapping),
+            "gmx_loc": gmx_loc,
             "hardware": hardware(),
             "versions": versions(gmx_loc),
         }
@@ -264,11 +269,14 @@ class Parameterization:
         """Append one event to the journal, on disk at once."""
         self._check_open()
         line = json.dumps({"time": _now(), "event": event, **data}, default=_plain)
-        with open(self.path / "journal.jsonl", "a", encoding="utf-8") as f:
+        with (
+            self._journal_lock,
+            open(self.path / "journal.jsonl", "a", encoding="utf-8") as f,
+        ):
             f.write(line + "\n")
             f.flush()
             os.fsync(f.fileno())
-        self._lines += 1
+            self._lines += 1
 
     def journal(self, since=0):
         """The events of the journal, from line `since` (0: all)."""
@@ -308,7 +316,7 @@ def hardware():
 def versions(gmx_loc=""):
     """Shaker (and its git commit, if it runs from a checkout), GROMACS, Python."""
     here = Path(__file__).parent
-    gmx = _output([f"{gmx_loc}gmx", "--version"]) or ""
+    gmx = _output([_gmx(gmx_loc), "--version"]) or ""
     gromacs = next(
         (
             line.partition(":")[2].strip()
