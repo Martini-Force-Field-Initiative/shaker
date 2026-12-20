@@ -14,7 +14,7 @@ Reference topologies are never used as answers (M4/M5).
 | `fixtures/*.npz` | The survey and the AA and iteration-1 CG histograms of the same runs, from which `scenarios.py` builds the agent's candidates. The tests of `shaker/agent` use them too. |
 | `scenarios.py` | 25 scenarios: digest shown to the model, output schema, semantic validation and acceptance check. The rules come from `shaker/agent` (since 2026-12-18, Phase 2 step 6): candidates and tags, the iteration-2 set, same-geometry pairs and R21, the policy that judges D1–D3 answers and lists the actions it allows, C3 and G1. The digests show the fixture's own records. |
 | `prompts/` | System prompt and one instruction file per decision point; `*_raw.md` variants state the thresholds instead of showing code tags. |
-| `llm.py` | One decision call via LiteLLM in `json` (response_format json_schema) or `tool` (one `submit_decision` tool) mode; schema + semantic validation with up to 2 re-asks; Ollama 5xx retries; token counts and a truncation check. Local models only. |
+| `llm.py` | One decision call through the package's client (`shaker/agent/llm.py`, since Phase 4 step 2): JSON mode (the `tool` mode was dropped, M55); schema + semantic validation with up to 2 re-asks; endpoint retries; token counts and a truncation check. `claude-code/<model>` goes through `evals/phase4/claude_code.py` (needs `--allow-cloud` and `--claude-cli`). Results recorded before 2026-12-20 came from its own copy of the client, with a `tool` mode. |
 | `run_eval.py` | Runner: model × mode × scenario × seed → `results.jsonl` and `summary.md` (default output under `/local/pcardona/shaker_agent_work/evals_logs/phase0/`). "Seed" is the repeat index (`--n` repeats) and is passed to Ollama as the sampling seed, so Ollama runs are reproducible per repeat. Claude Code has no seed, so Opus repeats are independent. D3 answers get one policy re-ask (below). |
 
 ## Scenarios
@@ -47,7 +47,7 @@ cd /local/pcardona/shaker/evals/phase0
 uv run --no-sync --project /local/pcardona/shaker python build_fixtures.py          # once
 uv run --no-sync --project /local/pcardona/shaker python run_eval.py \
     --models ollama_chat/gpt-oss:120b ollama_chat/qwen3.5:122b ollama_chat/qwen3:30b-a3b \
-    --modes json tool --n 10
+    --n 10
 ```
 
 ## Known gaps and interpretations (for review)

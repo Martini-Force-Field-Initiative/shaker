@@ -9,7 +9,8 @@ re-ask with the reasons, as in the pipeline. Both answers are scored: `accepted_
 before the re-ask existed) and `accepted` (final). `attempts` counts all model calls, re-ask included.
 
 Usage:
-  python run_eval.py --models ollama_chat/gpt-oss:120b --modes json tool --n 10 [--only D2] [--out DIR]
+  python run_eval.py --models ollama_chat/gpt-oss:120b --n 10 [--only D2] [--out DIR] [--timeout S]
+  python run_eval.py --models claude-code/claude-opus-5-5 --allow-cloud --claude-cli PATH --n 10
   python run_eval.py --summarize DIR
 
 Results: <out>/results.jsonl (one record per call) and <out>/summary.md.
@@ -65,6 +66,8 @@ def run(args):
                             "reasoning_effort": args.reasoning_effort,
                             "api_base": args.api_base,
                             "allow_cloud": args.allow_cloud,
+                            "claude_cli": args.claude_cli,
+                            "timeout": args.timeout,
                         }
                         rec = first = decide(model, system, user, sc["schema"], **call)
                         score = lambda r, sc=sc: (
@@ -224,7 +227,11 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--models", nargs="+", default=["ollama_chat/gpt-oss:120b"])
     p.add_argument(
-        "--modes", nargs="+", default=["json", "tool"], choices=["json", "tool"]
+        "--modes",
+        nargs="+",
+        default=["json"],
+        choices=["json"],
+        help="json only since Phase 4 (M55); results recorded earlier may have tool",
     )
     p.add_argument("--n", type=int, default=10)
     p.add_argument("--only", nargs="*")
@@ -238,6 +245,12 @@ if __name__ == "__main__":
         "--allow-cloud",
         action="store_true",
         help="permit claude-code/<model> (sends prompts to Anthropic)",
+    )
+    p.add_argument(
+        "--claude-cli", help="path to claude for claude-code/<model> (else CLAUDE_CLI)"
+    )
+    p.add_argument(
+        "--timeout", type=float, default=600, help="seconds per request once sent"
     )
     p.add_argument("--summarize")
     a = p.parse_args()

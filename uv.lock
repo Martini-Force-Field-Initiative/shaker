@@ -2421,7 +2421,7 @@ typecheck = [
 requires-dist = [
     { name = "ipywidgets", specifier = "==8.1.8" },
     { name = "jsonschema", marker = "extra == 'agent'", specifier = ">=4" },
-    { name = "litellm-core", marker = "extra == 'agent'", specifier = ">=1.110.2,<2" },
+    { name = "litellm-core", marker = "extra == 'agent'", specifier = ">=1.110.2,<1.111" },
     { name = "matplotlib" },
     { name = "mdanalysis" },
     { name = "nglview", specifier = "==3.1.4" },

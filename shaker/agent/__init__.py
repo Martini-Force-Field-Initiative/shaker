@@ -1,9 +1,10 @@
 """
 Building blocks of the parameterization agent (plans/phase2-plan.md), and a
-molecule's parameterization on disk (plans/phase3-plan.md). Nothing here calls
-a language model. Only `operations` (what needs no decision, imported as a
-module) runs GROMACS and Shaker's analyses; `Parameterization.create` asks GROMACS
-its version. `Orchestrator` runs a whole parameterization with them.
+molecule's parameterization on disk (plans/phase3-plan.md). Only `operations`
+(what needs no decision, imported as a module) runs GROMACS and Shaker's
+analyses; `Parameterization.create` asks GROMACS its version. `Orchestrator`
+runs a whole parameterization with them. Only `ModelClient` calls a language
+model (plans/phase4-plan.md).
 """
 
 from .build import Action, apply_step, estimate
@@ -19,6 +20,7 @@ from .criteria import (
     outcome,
 )
 from .deciders import Question, ReplayDecider, RulesDecider
+from .llm import ModelClient
 from .orchestrator import Orchestrator
 from .parameterization import Parameterization, ParameterizationError
 from .policy import Finding, Policy, Run, Verdict, check_frame
@@ -33,6 +35,7 @@ __all__ = [
     "Check",
     "Exclusion",
     "Finding",
+    "ModelClient",
     "Orchestrator",
     "Outcome",
     "Parameterization",

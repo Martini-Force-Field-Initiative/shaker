@@ -162,6 +162,10 @@ rare but possible, and it costs the whole run.
   timeout; Phase 0 never paid that, its calls came back to back. Each request sends `keep_alive` (30 min, an option
   of the client), longer than a run. The batch script unloads its model when the batch ends (`keep_alive` 0), so
   the next local model has the GPU. The smoke run measures a cold load.
+  - *Measured 2026-12-20 (step 2):* a cold call took 95.7 s for gpt-oss and 115.9 s for qwen4 (load and a short D4
+    answer), a warm one about 1 s; Ollama reported the model loaded for 30 min after the last call. A cold call is
+    close to gpt-oss's 120 s timeout, so the batch script also loads the model before the runs start (one request
+    with `keep_alive`).
 - **One call at a time per local model:** a batch's six molecules start together and their decisions bunch up. The
   system Ollama doesn't set how many requests it serves in parallel, so calls to a model this large likely queue,
   and the wait counts against the timeout: six qwen4 D3 calls of about a minute leave the last one near its 420 s
@@ -344,7 +348,9 @@ endpoint, the consent, the Ollama and LiteLLM versions, and the hash of the prom
 2. **The client** (`llm.py`), moved from Phase 0, with tests on a fake LiteLLM: invalid JSON, a missing field, a 5xx,
    a timeout, a rate limit, a truncated prompt, `keep_alive` sent, and the call lock held across two processes (Q).
    The `agent` extra pinned (R). The Claude Code client goes to `evals/phase4/` (R), with its usage-limit pause.
-   Phase 0's harness calls both.
+   Phase 0's harness calls both. *Done 2026-12-20:* `ModelClient` in `shaker/agent/llm.py` (31 tests), Claude Code
+   as its backend in `evals/phase4/claude_code.py` (checked on a fake `claude`), Phase 0's `llm.py` on the package
+   client (JSON mode only); a live D4 call to gpt-oss and qwen4 through it was valid and accepted, cold and warm.
 3. **Digests and prompts** (O), moved and updated, with the constructions; `scenarios.py` builds `Question`s from
    its fixtures. Check: the Phase 0 scenarios on the package digests, 3 models × 25 scenarios × 10 (about 3.5 h,
    mostly qwen4), with qwen4's prompt plus output measured (Q); digest sizes measured on the six molecules' exit

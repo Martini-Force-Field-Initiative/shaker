@@ -521,7 +521,9 @@ class TestFailed:
         decider = ReplayDecider([("D1", bad), ("D1", bad)])
         summary = parameterize(tmp_path / "p", inputs, FakeOperations(), decider)
         assert summary["label"] == "failed"
-        assert "refused twice" in summary["message"] and "schema" in summary["message"]
+        assert "refused twice" in summary["message"]
+        # jsonschema refuses the unknown ID; without the extra, the coverage check does
+        assert any(s in summary["message"] for s in ("schema", "not decided"))
         assert summary["decisions"] == 2 and summary["re_asks"] == 1
 
     def test_each_id_decided_once(self, tmp_path, inputs):
