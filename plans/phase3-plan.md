@@ -713,8 +713,9 @@ Each step ends with its tests passing, for you to review.
        `not_acceptable` at iteration 9 with iteration 8's itp as `last_stable_itp`.
      - Documents: SKILL.md steps 5 and 6, rule-classification S16 (approved 2026-12-20), RC23, the roadmap's
        M48 and the Phase 4 note.
-8. **Dihedrals in C3 (L).** *Added 2026-12-20; L decided (M49); not started.* Before Phase 4, for the
-   same reason as step 7.
+8. **Dihedrals in C3 (L).** *Added 2026-12-20; L decided (M49); code, tests, the judging of the exit runs and
+   the 1MNA and TPP reruns done 2026-12-20. Two questions from the reruns are open (see the end of this step).*
+   Before Phase 4, for the same reason as step 7.
    - **Code.**
      - `criteria._exempt`: a multimodal dihedral is no longer exempt; any dihedral with a near-linear angle of its
        own is;
@@ -738,6 +739,77 @@ Each step ends with its tests passing, for you to review.
      - `rule-changes.md` RC24;
      - the roadmap's C3 row and its decision (M49);
      - `shaker_reference.md` (`compare_bonded`).
+   - **Done so far.**
+     - `Candidates.near_linear_angle` gives a dihedral's own near-linear angle (S05). `criteria._exempt` exempts
+       such a dihedral (checked last, so a term that another exemption covers keeps its reason) and no longer a
+       multimodal dihedral. C3 judges multimodal terms and those dihedrals by OC only. `deciders._targets` drops
+       them from S08. `compare_bonded` never flags a flat or multimodal dihedral `mean-off`, and its report
+       legend says so.
+     - No new measurement was needed. A survey dihedral's two angles are survey angles, the S11 alternatives are
+       measured with theirs (M43), and a construction's out-of-plane dihedral has the linking angle (measured)
+       and a frame corner chosen closest to 90°, which can't be near-linear.
+     - Tests: 7 new (C3 by OC only, both kinds of dihedral with a near-linear angle exempt, the angle itself still
+       counting, S08, `compare_bonded` on a two-peaked torsion and angle), and the TPP Phase 0 D3 order updated
+       (the same nine actions). 801 pass, ruff clean, Phase 0 scorer 19 of 19.
+     - The six exit runs judged again on copies (`shaker_agent_work/phase3/step8/rejudge.py`): GPC, NAPH, LTRP
+       and 2T keep their path and label; 1MNA diverges after run 4 (`add_proper D01` with `add_improper D03`),
+       TPP after run 3 (`add_proper D04` joins the step).
+     - Documents: SKILL.md steps 3 and 6, `martini_rules.md`, `shaker_reference.md`, RC24, the roadmap's C3 row.
+       Rule-classification R33, S08 and S05 (approved 2026-12-20).
+     - 1MNA and TPP rerun in `dev` (`shaker_agent_work/phase3/step8/dev`), 2026-12-20, 15:38–18:10. Both
+       reached the 10-iteration limit and ended `not_acceptable`.
+       - 1MNA took the predicted step at iteration 5 (`add_proper D01`, `add_improper D03`). After that run both
+         dihedrals passed, and so did AMD1-ARO2 and AMD1-ARO3, which the exit never fixed. From run 6 on only the
+         skip-bead angle ARO2-CO1-ARO3 failed: AA 29.41 ± 0.82°, CG 30.53 ± 0.92°, OC 0.46, `mean-off` by 1.1°.
+         Its k is capped at 250 (from 12 159), and two `shift_ref` steps (29.41 → 28.28 → 27.16) moved the CG mean
+         by 0.02°, so S16 stopped them. The exit ended at iteration 9 with three failing terms (M39). SASA is 94.4 %
+         of AA, so C2 holds once C3 does.
+       - 1MNA's iteration 8 (`scale_k A12` alone) crashed. Iteration 9 was the type-10 repair on A01
+         (AMD1-CO1-ARO1) and was stable. This is the first real crash the step 7 handling repaired. Iteration 10
+         lowered A12's k again (30.3 → 18.8); its OC stayed 0.49. The no-effect check (S16) can't see the first of
+         these two refinements, because the run that measured it crashed.
+       - TPP took `add_proper D04` at iteration 4, as predicted. The same 11 non-dihedral terms as the exit's
+         still fail. Two dihedrals now count and fail (PYR2-PYR1-PYR3-THA1, THA1-THA2-C1-P1); three others passed
+         from run 8 on. Iterations 6–10 lowered the k of two S11 alternatives (R36), both type 10: A03
+         (PYR1-PYR3-THA1) went from 64.6 to 2.2 and A08 (THA2-C1-P1) from 13.0 to 0.4. S16 stopped A03 after
+         two changes under 0.02 (−0.004, −0.009). A08's changes alternated above and below 0.02 (+0.057, +0.002,
+         +0.023, −0.005), so it was never two in a row. Since iteration 3 the 1-3 bond THA2-P1 (P24, 0.516 nm)
+         and the THA2-C1 and C1-P1 bonds hold A08 near 104°, whatever its own k: its CG mean stays at 102–104°.
+         Lowering k from 13.0 to 0.4 only widened it (sd 15 → 21°, OC 0.60 → 0.68). The AA has a peak at 87° and
+         a plateau up to 170° (mean 108°), and no CG run had that peak (plot:
+         `shaker_agent_work/phase3/plots/tpp_tha2_c1_p1.png`).
+       - TPP's iteration 10 (A08's k 0.7 → 0.4, the step's only change) crashed at 32.04 ns ("Bond length not
+         finite"). Its 32 ns before the crash look like iteration 9's (THA2-C1-P1 between 47° and 165°), and the
+         frame 20 ps before the crash is normal. In the first crash frame only C1 has gone (about 15 nm away), the
+         other seven beads in place. C1 is A08's vertex and an inner bead of the proper THA1-THA2-C1-P1 (D06), which
+         is undefined when A08 reaches 180°. As it was the last iteration, the run ended naming iteration 9's itp
+         (M48).
+       - Test outside the rules (`shaker_agent_work/phase3/step8/angle_test`): iteration 10 again from iteration
+         9's itp, with A08 removed instead of its k lowered. The policy allows the removal, because R22 accepts the
+         1-3 bond THA2-P1 in place of the angle. Built with `apply_step`, run in the dev profile, judged as
+         iteration 10:
+         - A (A08 removed, D06 kept): crashed at 149.4 ns. Before the crash A08 matches iteration 9 (OC 0.68,
+           mean 102.6 ± 21.2°) but goes past 170° (0.17 % of frames, up to 177.7°), which iteration 9 never did
+           (at most 168°). Again only C1 has gone in the first crash frame.
+         - B (A08 and D06 removed): stable for 200 ns, though A08 reaches 179.9°. C1, C2, C4 and C5 pass, C3
+           fails on 16 terms (iteration 9: 13): A08 now fails (OC 0.56), and so do PYR2-P2 (0.64) and
+           PYR3-THA2-P1 (0.44, `mean-off`). D06 fails worse without its term (OC 0.33; 0.58 in iteration 9).
+         - Taken together, D06 crashes the run once nothing keeps A08 away from 180°. A08's type 10 is that guard
+           (R16, R25), and with k 0.7 it still held (iteration 9). At k 0.4 the run crashed at 32 ns, and with no
+           angle at all at 149 ns. Each is one run: one 200 ns run is a noisy stability verdict.
+     - Questions from the reruns:
+       - R36 has no lower bound on k. It lowered TPP's A08, a type-10 angle that a proper runs through (R16) and
+         that a 1-3 bond across it already sets, from 13.0 to 0.4. That weakened the guard at 180° that keeps the
+         proper defined (angle test above). *Answered 2026-12-20: no change.*
+       - A `mean-off` angle with a very narrow AA distribution (1MNA: 1.1° off, σ 0.82°) fails C3 although
+         nothing allowed can move it. Is that the intended verdict? *Deferred 2026-12-20: to decide after
+         Phase 4's results (see "Not in Phase 3").*
+     - Results per 7b: `evals/phase3/results/2026-12-20_step8.md`, with the scorer's full output and the judging
+       of the six exit runs again (`evals/phase3/rejudge_step8.py`).
+     - Messages, after the reruns: a run that stops at the iteration limit now says so first, "the limit of 10
+       iterations is reached (S10); …", as one that stops under M39 does. C3 says "1 term", and M10 "rerun the
+       final itp once". SKILL.md: the report says why the run stopped. Tests updated; 801 pass, ruff clean,
+       Phase 0 scorer 19 of 19.
 
 ## Not in Phase 3
 
@@ -758,6 +830,32 @@ Each step ends with its tests passing, for you to review.
   - **Dihedrals in C3** (L, M49, step 8). Phase 0's prompts and scenarios exempt every multimodal term. D3's digest
     must show a failing multimodal dihedral as failing, judged by OC only, and say why a dihedral with a near-linear
     angle of its own is left out.
+  - **An exempt pair that causes failing terms** (found 2026-12-20 in TPP's step 8 rerun; to compare in Phase 4).
+    PYR3–THA2 is a 1-3 pair through THA1, two SC2 beads (σ 0.41 nm, ε 2.35 kJ/mol), with `nrexcl 1` and no
+    exclusion. In AA it sits at 0.327 ± 0.029 nm (main peak 0.31 nm, a small one at 0.39 nm), where the LJ costs
+    about 105 kJ/mol, so every CG run with the angle PYR3-THA1-THA2 holds it at about 0.41 nm. That angle (62.9°,
+    k 126) sits at 79.5°, the AA's minor peak. The opening at THA1 moves the pyrimidine away from the thiazole, and
+    accounts for most of TPP's 13 failing terms (PYR1-THA2, PYR1-C1, PYR2-C1, PYR3-C1, PYR1-THA1-THA2,
+    PYR1-THA1-C1, PYR3-THA1-C1). The mapping causes this: the CH₂ bridge is in PYR3, two bonds from C4 in THA2.
+    - The pair is multimodal, so C3 exempts it (R33, OC 0.13).
+    - At iteration 10 the policy allows `add_1_3_bond P15` (the angle was tried and the pair stayed off). An
+      exclusion only after that bond fails (R02).
+    - The RulesDecider never acts on it: its D3 targets are the terms failing C3, the S08 terms and the S11
+      alternatives.
+    - Phase 0's D3 prompt wouldn't lead a model to it either. It says "Terms marked multimodal-exempt need no fix;
+      don't chase their overlap", and its close-pair rule covers only a pair pulled together, not one pushed apart.
+    - **To compare in Phase 4:** TPP with the D3 prompt as it is, and with a prompt that says an exempt pair can
+      cause failing terms, and that a close 1-3 pair held apart by LJ (CG at about σ, AA below it) gets a 1-3
+      bond (R02's path). Compare the path, the label and the failing terms.
+    - Phase 0's TPP D3 fixtures keep older hints, in which P15 isn't multimodal. There P15 fails C3, and the
+      RulesDecider's first action is `add_1_3_bond P15` (Phase 0 scorer, 2026-12-20). Whether the bond comes
+      depends on that tag alone.
+    - Evidence: `shaker_agent_work/phase3/plots/tpp_pyr3_tha2.png` (distance, LJ, angle), `tpp_mapping.png`,
+      `tpp_tha2_p1.png`, and the policy's answers in `shaker_agent_work/phase3/step8/angle_test/policy_check.py`.
+  - **A narrow `mean-off` angle that nothing can move** (step 8, deferred 2026-12-20). 1MNA's skip-bead angle
+    ARO2-CO1-ARO3 is 1.1° off with σ 0.82° in AA (OC 0.46). Its k is capped (R17), and two `shift_ref` moved it by
+    0.02°, so S16 stopped them. It is the only term failing in the step 8 rerun. Whether C3 should fail such a term
+    is to be decided from Phase 4's results.
 - **Phase 6:** the CLI, the markdown report and notebook, and packaging. Phase 3 ends with the outcome and a JSON
   summary.
 - **Phase 5:** the hold-out molecules.

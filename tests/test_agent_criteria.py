@@ -290,7 +290,7 @@ class TestTerms:  # C3, R18, R33, X10, M32, M33, M40, M47
         check = c3(run(A_B=(0.66, False)))
         assert check.status == "pass" and "A-B OC 0.66" in check.caveats[0]
 
-    def test_multimodal_terms_are_exempt(self):
+    def test_multimodal_angles_are_exempt(self):  # R33, angles and distances only
         assert "multimodal" in CANDIDATES.find("DEF").tags
         check = c3(run(D_E_F=(0.40, False)))
         assert check.status == "pass" and "exempt, multimodal" in check.caveats[0]
@@ -345,6 +345,64 @@ class TestTerms:  # C3, R18, R33, X10, M32, M33, M40, M47
         assert c3(lost).status == "unknown" and c3(lost).terms == ["A-B"]
         lost.comparison = comparison(A_B=(float("nan"), False))
         assert c3(lost).status == "unknown" and c3(lost).terms == ["A-B"]
+
+
+class TestDihedrals:  # C3, R33, S05, M49
+    # B-C-D is near-linear; A-B-C-D runs through it, and so does the two-peaked
+    # B-C-D-E. C-D-E-F has two peaks and ordinary angles.
+    candidates = Candidates(
+        CHAIN,
+        measured(
+            angles={
+                "A-B-C": [(100, 8, 1)],
+                "B-C-D": [(165, 5, 1)],
+                "C-D-E": [(110, 8, 1)],
+                "D-E-F": [(115, 8, 1)],
+            },
+            dihedrals={
+                "A-B-C-D": [(60, 20, 1)],
+                "B-C-D-E": [(-90, 15, 0.5), (90, 15, 0.5)],
+                "C-D-E-F": [(-90, 15, 0.5), (90, 15, 0.5)],
+            },
+        ),
+    )
+
+    def c3(self, **worse):
+        """C3 of a run with every term matched unless given as A_B=(oc, mean_off)."""
+        records = []
+        for c in self.candidates:
+            oc, mean_off = worse.get(c.name.replace("-", "_"), (0.90, False))
+            status = _oc_status(oc)
+            records.append(
+                {"term": c.name, "oc": oc, "status": status, "mean_off": mean_off}
+            )
+        this_run = Run(topology(), records, result(), 101.0, 0.80)
+        return next(c for c in criteria(self.candidates, [this_run]) if c.id == "C3")
+
+    def test_a_multimodal_dihedral_counts_by_its_oc(self):
+        found = self.candidates.find("CDEF")
+        assert "multimodal" in found.tags
+        assert self.candidates.near_linear_angle(found) is None
+        assert self.c3(C_D_E_F=(0.50, False)).terms == ["C-D-E-F"]
+        check = self.c3(C_D_E_F=(0.85, True))  # its mean isn't a target
+        assert check.status == "pass" and not check.caveats
+        check = self.c3(C_D_E_F=(0.66, False))
+        assert check.status == "pass" and "within 0.02" in check.caveats[0]
+
+    @pytest.mark.parametrize("name", ["A-B-C-D", "B-C-D-E"])
+    def test_a_dihedral_with_a_near_linear_angle_is_exempt(self, name):
+        found = self.candidates.find(name.split("-"))
+        assert self.candidates.near_linear_angle(found).name == "B-C-D"
+        key = name.replace("-", "_")
+        check = self.c3(**{key: (0.40, False)})
+        assert check.status == "pass" and check.caveats == [
+            f"{name} OC 0.40: exempt, its angle B-C-D is near-linear (R33)"
+        ]
+        check = self.c3(**{key: (0.85, True)})  # by its OC only: no caveat
+        assert check.status == "pass" and not check.caveats
+
+    def test_the_near_linear_angle_itself_counts(self):
+        assert self.c3(B_C_D=(0.40, False)).terms == ["B-C-D"]
 
 
 class TestOverlap:  # C4, M3, M33
@@ -429,9 +487,9 @@ class TestOutcome:
 
     def test_the_final_itp_is_run_again_first(self):  # M10
         assert outcome(GATES, CANDIDATES, DONE).label is None
-        assert "rerun the final itp 1 times" in outcome(GATES, CANDIDATES, DONE).message
+        assert "rerun the final itp once" in outcome(GATES, CANDIDATES, DONE).message
         dev = outcome(GATES, CANDIDATES, DONE, [result()] * 2, profile="dev")
-        assert dev.label is None
+        assert dev.label is None and "rerun the final itp 3 times" in dev.message
         assert (
             outcome(GATES, CANDIDATES, DONE, [result()] * 3, profile="dev").label
             == "accepted"
@@ -448,7 +506,15 @@ class TestOutcome:
         failing = [run(version=n, A_B_C=(0.5, False)) for n in range(10)]
         assert outcome(GATES, CANDIDATES, failing[:9], [result()]).label is None
         result_ = outcome(GATES, CANDIDATES, failing, [result()])
-        assert result_.label == "not_acceptable" and "C3 fail" in result_.message
+        assert result_.label == "not_acceptable"
+        # Why it stopped comes first, then what still fails; one term, singular.
+        assert result_.message.startswith(
+            "the limit of 10 iterations is reached (S10); "
+        )
+        assert "C3 fail: 1 term ✗ or mean-off: A-B-C" in result_.message
+        # The limit says it even when no change is left either.
+        last = outcome(GATES, CANDIDATES, failing, [result()], changes_left=False)
+        assert last.message.startswith("the limit of 10 iterations is reached (S10); ")
 
     def test_not_acceptable_when_no_change_is_left(self):  # S10, M39
         unstable = Run(topology(1), comparison(), result(lincs=2), 101.0, 0.80)

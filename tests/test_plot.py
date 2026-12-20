@@ -194,7 +194,9 @@ def test_bonded_report_lists_reference_peak_positions(capsys):
     ref, cg = bonded(peak(-121) + peak(121)), bonded(peak(0))
     plot_bonded_distributions(ref, cg, outfile=None, show=False)
     out = capsys.readouterr().out
-    assert re.search(r"A-B-C-D .*✗ mean-off  multimodal \(-121, \+121\)", out)
+    # the mean of a two-peaked torsion means nothing: never mean-off (M49)
+    assert re.search(r"A-B-C-D .*✗  multimodal \(-121, \+121\)", out)
+    assert "mean-off  multimodal" not in out
     assert "multimodal (peak positions) = two or more clear peaks" in out
 
 
@@ -265,6 +267,30 @@ class TestCompareBonded:
         assert row["hints"] == ["flat"]
         assert abs(row["delta"]) > row["ref_sd"]
         assert row["mean_off"] is False
+
+    def test_multimodal_dihedral_is_never_mean_off(self):  # M49
+        # peaks at ±120°: their circular mean (180°) is 180° from the CG run's
+        two = _dihedral_dict(-120)
+        two["dihedrals"]["hist"] += _dihedral_dict(120)["dihedrals"]["hist"]
+        (row,) = compare_bonded(two, _dihedral_dict(0))
+        assert row["hints"] == ["multimodal"] and row["status"] == "✗"
+        assert row["mean_off"] is False
+
+    def test_multimodal_angle_can_be_mean_off(self):  # R33: only dihedrals
+        bins = np.arange(1, 180, 2.0)
+
+        def angles(*mus):
+            h = sum(np.exp(-0.5 * ((bins - mu) / 5) ** 2) for mu in mus)
+            return {
+                "targets": [["A", "B", "C"]],
+                "bins": bins,
+                "hist": h[None] / h.sum(),
+            }
+
+        (row,) = compare_bonded(
+            {"angles": angles(80, 120)}, {"angles": angles(150)}, categories=["angles"]
+        )
+        assert row["hints"] == ["multimodal"] and row["mean_off"] is True
 
     def test_prev_says_better_or_worse(self):
         rows = compare_bonded(self.ref, self.cg, self.prev)

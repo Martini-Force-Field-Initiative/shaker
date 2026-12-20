@@ -1002,7 +1002,7 @@ def compare_bonded(
         - status: "✓" (OC ≥ 0.80), "⚠" (≥ 0.65) or "✗".
         - mean_off: |delta| > ref_sd, ignoring shifts smaller than the bins
           resolve (bin width / √12). Always False for a dihedral that is
-          "flat" in `ref`: its mean has no meaning.
+          "flat" or "multimodal" in `ref`: its mean has no meaning.
         - hints, peaks: flags and peak positions of the `ref` distribution
           (see `describe_distribution`).
 
@@ -1046,8 +1046,10 @@ def compare_bonded(
                     "oc": float(oc),
                     "w": float(w),
                     "status": _oc_status(oc),
-                    # the mean of a flat torsion means nothing
-                    "mean_off": "flat" not in ref_shape["flags"]
+                    # the mean of a flat or multimodal torsion means nothing
+                    "mean_off": not (
+                        periodic and {"flat", "multimodal"} & set(ref_shape["flags"])
+                    )
                     and _mean_off(delta, ref_sd, ref_bins),
                     "hints": ref_shape["flags"],
                     "peaks": [p["position"] for p in ref_shape["peaks"]],
@@ -1176,7 +1178,7 @@ def _bonded_report(summaries, labels, only_flagged=False):
         )
     lines.append(
         f"(OC ✓ ≥ {_OC_GOOD:.2f}, ⚠ ≥ {_OC_WARN:.2f}; mean-off: |Δ| > {ref} sd, "
-        "shifts below the bin resolution and flat dihedrals ignored; "
+        "shifts below the bin resolution and flat or multimodal dihedrals ignored; "
         "distances Å, angles/dihedrals °)"
     )
     return "\n".join(lines)

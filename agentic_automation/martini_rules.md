@@ -223,6 +223,13 @@ distorted close pair):
 4. **Peaks far apart, no unimodal alternative:** still match mean and sd, keep k weak, and report that
    its overlap stays low by construction. Don't chase its overlap.
 
+A multimodal **dihedral** is different. When its peaks are sharp they are clear minima, and a proper
+dihedral with several terms can fit them, so it goes in like any torsion (from iteration 3, its angles
+first) and its overlap counts. Judge it by its overlap only: the mean of two peaks says nothing. A
+dihedral with one of its own angles near-linear (mean > 150° or p99 > 170° in AA) isn't a torsion,
+whatever its shape: its value comes from small deviations from a straight line. Leave it out of the
+criteria, and judge the motion by another quadruplet.
+
 Do not use tabulated potentials.
 
 ## Refinement heuristics

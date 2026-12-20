@@ -760,6 +760,9 @@ class TestGoingBack:  # M48
         summary = parameterize(tmp_path / "p", inputs, FakeOperations(behaviour))
         assert summary["label"] == "not_acceptable" and summary["iterations"] == 10
         assert "M39" not in summary["message"]
+        assert summary["message"].startswith(
+            "the limit of 10 iterations is reached (S10); "
+        )
         assert summary["message"].endswith(
             f"the last stable itp is iteration 9's, cg/iter_8_20261219_000008/{ITP}: "
             "use it (M48)"

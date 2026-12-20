@@ -188,7 +188,8 @@ one `runSim` and its analysis.
    nothing either).
 4. **Iteration 3 onward: more complex angles and dihedrals**, only where the CG run shows they're
    needed. Candidates are terms the bonded report marks ✗/⚠ or `mean-off` while they are reasonably
-   stiff in AA. Add one logical group at a time. This is also where **terms off the bonded frame**
+   stiff in AA, except a dihedral with one of its own angles `near-linear` (step 6). Add one logical
+   group at a time. This is also where **terms off the bonded frame**
    come in (`martini_rules.md`): skip-bead angles chosen from the survey, a second angle aimed at a
    region an existing angle already targets, and, more rarely, skip-bead dihedrals to set the relative
    plane of two rigid parts. Measure such candidates with `measure_bonded_terms` before choosing.
@@ -314,12 +315,15 @@ tried):
   having no change left to try under these rules. Say so in the report, with the changes you tried
   and why each was rejected (from `iteration_history`). ✗ (beyond 10 %) is never a stopping point;
   if the mapped model was already ✗ in step 2, you should have stopped there;
-- every **unimodal** term is ✓ or ⚠ (OC ≥ 0.65) and not `mean-off` (CG mean within one AA sd; the
-  report ignores shifts smaller than the bins resolve, and never marks a `flat` torsion `mean-off`, so
-  that one is judged by its OC only). Terms entirely inside a rigid unit you built with virtual sites
-  don't count, except a hinge's improper: the frame fixes them and no term can correct them. Nor do
-  angles inside a triangle of three constraints, for the same reason. List the ones that are ✗ or
-  `mean-off` in the report;
+- every **unimodal** term, and every multimodal dihedral, is ✓ or ⚠ (OC ≥ 0.65) and not `mean-off`
+  (CG mean within one AA sd; the report ignores shifts smaller than the bins resolve, and never marks
+  a `flat` or `multimodal` torsion `mean-off`, so those are judged by their OC only). Terms entirely
+  inside a rigid unit you built with virtual sites don't count, except a hinge's improper: the frame
+  fixes them and no term can correct them. Nor do angles inside a triangle of three constraints, for
+  the same reason. Nor does a dihedral, whatever its shape, with one of its own two angles
+  `near-linear` in AA (mean > 150° or p99 > 170°): through a near-straight angle its value is mostly
+  noise, no proper dihedral can go across that angle, and another quadruplet measures the same motion.
+  List the ones that are ✗ or `mean-off` in the report (✗ only for that dihedral);
 - the mean overlap of the overlap matrix is at least **0.50**, the normally tolerated minimum.
   Higher is better; 0.50 is a floor, not a target;
 - the mean overlap in the `record_iteration` table improved by < 0.01 over the previous iteration, or
@@ -328,7 +332,8 @@ tried):
 
 If you stop at the 10-iteration limit, or with nothing left to change, while a criterion still fails
 (SASA ✗, mean overlap below 0.50, a unimodal term ✗ or `mean-off`, an unstable run), report the model
-as not acceptable yet, with what's left; don't present it as finished. Running the same itp again
+as not acceptable yet, with why you stopped (the limit, or nothing left to change) and what's left;
+don't present it as finished. Running the same itp again
 won't fix it. If the last run was unstable, the model to use is the last itp whose run was stable: name
 it in the report and leave it at `CG_WAT/initial_CG.itp`.
 
@@ -339,8 +344,9 @@ step 5, and record in the report why each was rejected. An alternative you measu
 toward the unimodal-term criterion only once you give it a term; until then, list it in the report if
 it's ✗ or `mean-off`.
 
-Terms the report hints as `multimodal` follow `martini_rules.md` ("Multimodal distributions"). Those
-left with a mean/sd term are exempt from the overlap criterion; say so in the report.
+Terms the report hints as `multimodal` follow `martini_rules.md` ("Multimodal distributions"). Angles
+and distances left with a mean/sd term are exempt from the overlap criterion; say so in the report. A
+multimodal dihedral isn't: a proper dihedral with several terms can fit its peaks.
 
 Finish with:
 - a markdown results cell in the notebook: the `record_iteration` history table (change, SASA %, mean

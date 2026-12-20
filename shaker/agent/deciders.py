@@ -542,8 +542,8 @@ class _Allowed:
 def _targets(policy, records):
     """
     The terms that fail C3 in the last kept run and the S08 terms (stiff
-    enough in AA, not reproduced, not failing), each worst OC first, ties by
-    ID.
+    enough in AA, not reproduced, not failing, not a dihedral with a
+    near-linear angle of its own, M49), each worst OC first, ties by ID.
     """
     found = policy.candidates
     names = []
@@ -556,6 +556,7 @@ def _targets(policy, records):
         for c in found
         if "stiff_enough" in c.tags
         and c not in failing
+        and found.near_linear_angle(c) is None
         and (record := records.get(c.name)) is not None
         and not reproduced(record)
     ]

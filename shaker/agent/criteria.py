@@ -317,9 +317,9 @@ def _sasa(candidates, runs, i, changes_left=True):
     return Check("C2", "pass_justified", text, caveats=[caveat])
 
 
-def _exempt(candidate, topology):
-    """Why a term doesn't count in C3, or None."""
-    if "multimodal" in candidate.tags:
+def _exempt(candidates, candidate, topology):
+    """Why a term doesn't count in C3, or None; the first reason that applies."""
+    if "multimodal" in candidate.tags and candidate.kind != "dihedral":
         return "multimodal (R33)"
     term = topology.find(candidate.beads)
     if "alternative" in candidate.tags and term is None:
@@ -330,17 +330,20 @@ def _exempt(candidate, topology):
         return "inside a rigid unit (X10)"
     if candidate.kind == "angle" and topology.is_constraint_triangle(candidate.beads):
         return "inside a constraint triangle (R18)"
+    if (angle := candidates.near_linear_angle(candidate)) is not None:
+        return f"its angle {angle.name} is near-linear (R33)"
     return None
 
 
 def _terms(candidates, run):
     """
-    C3: every unimodal term ✓ or ⚠ (OC ≥ 0.65) and not `mean-off`. Exempt,
-    and a caveat if they fail: multimodal terms (✗ only), terms inside a
-    built rigid unit except a hinge's improper (M32), angles inside a
-    triangle of three constraints (M40), and alternatives measured for S11
-    while the topology has no term on them (M47). A pass below OC 0.67 is a
-    caveat.
+    C3: every term ✓ or ⚠ (OC ≥ 0.65) and not `mean-off`; a multimodal
+    dihedral by its OC only (M49). Exempt, and a caveat if they fail:
+    multimodal angles and distances (✗ only), dihedrals with a near-linear
+    angle of their own (✗ only, M49), terms inside a built rigid unit except
+    a hinge's improper (M32), angles inside a triangle of three constraints
+    (M40), and alternatives measured for S11 while the topology has no term
+    on them (M47). A pass below OC 0.67 is a caveat.
     """
     if run.comparison is None:
         return Check("C3", "unknown", "no comparison with AA")
@@ -351,24 +354,27 @@ def _terms(candidates, run):
         if record is None or not np.isfinite(record["oc"]):
             missing.append(c.name)
             continue
-        oc, why = record["oc"], _exempt(c, run.topology)
+        oc, why = record["oc"], _exempt(candidates, c, run.topology)
         label = f"{c.name} OC {oc:.2f}{' mean-off' if record['mean_off'] else ''}"
+        # The mean of a multimodal term isn't a target (R32), nor that of a
+        # dihedral through a near-straight angle (M49): only their OC.
+        oc_only = "multimodal" in c.tags or candidates.near_linear_angle(c)
+        off = record["status"] == "✗" if oc_only else is_off(record)
         if why is not None:
-            # The mean of a multimodal term isn't a target (R32): only its OC.
-            multimodal = "multimodal" in c.tags
-            if record["status"] == "✗" if multimodal else is_off(record):
+            if off:
                 caveats.append(f"{label}: exempt, {why}")
-        elif is_off(record):
+        elif off:
             failing.append(c.name)
         elif round(oc, 2) < OC_MARGIN:
             caveats.append(f"{label}: within 0.02 of the limit")
     if failing:
-        message = f"{len(failing)} terms ✗ or mean-off: {', '.join(failing)}"
+        terms = "term" if len(failing) == 1 else "terms"
+        message = f"{len(failing)} {terms} ✗ or mean-off: {', '.join(failing)}"
         return Check("C3", "fail", message, terms=failing, caveats=caveats)
     if missing:
         message = f"no comparison for {', '.join(missing)}"
         return Check("C3", "unknown", message, terms=missing)
-    return Check("C3", "pass", "every unimodal term ✓ or ⚠", caveats=caveats)
+    return Check("C3", "pass", "every term judged ✓ or ⚠", caveats=caveats)
 
 
 def _overlap(run):
@@ -456,7 +462,8 @@ def outcome(
             message = f"a rerun of the final itp: {unstable[0].message}"
             checks[0] = Check("C1", "fail", message)
         elif sum(r.passed for r in reruns) < needed:
-            message = f"C1–C5 pass: rerun the final itp {needed} times (M10)"
+            times = "once" if needed == 1 else f"{needed} times"
+            message = f"C1–C5 pass: rerun the final itp {times} (M10)"
             return Outcome(None, message, checks, caveats, notes)
         else:
             if profile == "production":
@@ -467,6 +474,9 @@ def outcome(
     open_checks = [check for check in checks if not check.passed]
     message = "; ".join(map(str, open_checks))
     if len(runs) >= MAX_ITERATIONS:
+        message = (
+            f"the limit of {MAX_ITERATIONS} iterations is reached (S10); {message}"
+        )
         return Outcome("not_acceptable", message, checks, caveats, notes)
     if not changes_left:
         message = f"no allowed change is left to make (M39); {message}"

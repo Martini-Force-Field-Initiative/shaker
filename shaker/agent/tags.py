@@ -162,6 +162,19 @@ class Candidates:
         both = tuple(beads), tuple(beads)[::-1]
         return next((c for c in self._items if c.beads in both), None)
 
+    def near_linear_angle(self, candidate):
+        """
+        A near-linear angle of a dihedral's own (S05: mean > 150° or p99 >
+        170° in AA), or None. Such a dihedral isn't judged in C3 nor an S08
+        target (M49). An angle that isn't a candidate counts as not
+        near-linear: the survey's dihedrals have theirs among its angles, and
+        the alternatives of a stuck term are measured with theirs.
+        """
+        if candidate.kind != "dihedral":
+            return None
+        angles = (self.find(b) for b in (candidate.beads[:3], candidate.beads[1:]))
+        return next((a for a in angles if a and "near-linear" in a.tags), None)
+
     def add(self, aa):
         """Add what was measured and isn't a candidate yet; IDs continue."""
         for category, kind in (

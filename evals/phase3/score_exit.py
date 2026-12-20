@@ -1,7 +1,7 @@
 """
 Phase 3 step 6: the exit's scores per 7b, from each molecule's summary.json.
 
-Usage: score_exit.py OUT        print the tables as markdown
+Usage: score_exit.py OUT [MOL ...]   print the tables as markdown (default: the six of J)
 
 Per molecule (roadmap 7b): the label; C1 in the reruns of the final itp; SASA %
 of AA, C3 and mean OC of the last run; iterations, wall time, decisions and
@@ -36,7 +36,8 @@ def _c3(summary):
         return "–"
     text = c3["status"]
     if c3["status"] == "fail":
-        text += f": {len(c3['terms'])} terms"
+        n = len(c3["terms"])
+        text += f": {n} term{'' if n == 1 else 's'}"
     if c3["caveats"]:
         text += f" ({len(c3['caveats'])} caveats)"
     return text
@@ -94,14 +95,16 @@ def details(mol, s):
     if s["caveats"]:
         lines += ["", "Caveats:"] + [f"- {c}" for c in s["caveats"]]
     lines += ["", f"itp: `{s['itp']}`"]
+    if s.get("last_stable_itp") and s["last_stable_itp"] != s["itp"]:  # M48
+        lines.append(f"last stable itp: `{s['last_stable_itp']}`")
     if s["last_passing_itp"]:
         lines.append(f"last passing itp: `{s['last_passing_itp']}`")
     return "\n".join(lines)
 
 
-def main(out):
+def main(out, molecules=MOLECULES):
     summaries = {}
-    for mol in MOLECULES:
+    for mol in molecules:
         path = Path(out) / mol / "summary.json"
         summaries[mol] = json.loads(path.read_text()) if path.exists() else None
     print(table(summaries))
@@ -112,6 +115,6 @@ def main(out):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    if len(sys.argv) < 2:
         sys.exit(__doc__)
-    main(sys.argv[1])
+    main(sys.argv[1], sys.argv[2:] or MOLECULES)

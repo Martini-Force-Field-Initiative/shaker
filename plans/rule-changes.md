@@ -689,3 +689,42 @@ each change refused (the first version), the run ended at iteration 9 with itera
 molecules had an unstable run, so their results don't change.
 
 **Hold-out.** Not run.
+
+## RC24. Dihedrals in C3: a multimodal one counts, one with a near-linear angle doesn't (2026-12-20, M49)
+
+**What changed** (`SKILL.md` steps 3 and 6; `martini_rules.md` "Multimodal distributions"; rule-classification
+R33, S08 and S05; `criteria.py`, `deciders.py`, `tags.py`; Shaker's `compare_bonded`).
+
+| | before | after |
+|---|---|---|
+| a multimodal dihedral in C3 | exempt (a caveat if ✗) | counts: ✓/⚠ at OC ≥ 0.65, by OC only |
+| `compare_bonded`'s `mean_off` on a multimodal dihedral | from its circular mean | always False, as for a flat one (RC9) |
+| a multimodal angle or distance in C3 | exempt (R33) | same |
+| a dihedral with one of its own angles `near-linear` in AA (S05: mean > 150° or p99 > 170°), whatever its shape | counts, unless another exemption applies | exempt, a caveat if ✗; not an S08 target |
+| the reason a caveat gives, when several exemptions apply | – | the others first; "its angle … is near-linear" only when none of them does |
+
+**Why** (the run itself, and NAPH). The exemption came from the skill: one harmonic term can't fit several peaks.
+M35 settled that a proper dihedral can, but C3 kept exempting every multimodal candidate. 1MNA's torsion
+AMD1-CO1-ARO1-ARO2 ended the exit at OC 0.35 and `mean-off`, never acted on; its proper (test C) was stable twice and
+brought it to 0.93. The circular mean of two equal peaks is noise (NAPH: R between 0.003 and 0.065, two of four
+dihedrals flagged `mean-off` at OC 0.87–0.90), so such a dihedral is judged by its OC. Through a near-straight
+angle a dihedral's value comes from small deviations from a straight line (NAPH's R1-R3-R5 averages 176°). No
+proper can go across that angle (R25), and the same motion has another quadruplet (1MNA's D04 and D03).
+
+**Test set.** The Phase 0 scorer's verdicts don't change (19 of 19 accepted; its fixtures keep their old hints).
+The RulesDecider's TPP D3 answer keeps its nine actions in another order: D02 and D03 now fail C3 and sort by OC
+among the failing pairs. The six exit runs judged again with the new code (`shaker_agent_work/phase3/step8`,
+`rejudge.py`): GPC, NAPH, LTRP and 2T take the same path to the same label (LTRP's caveats unchanged); 1MNA
+diverges after run 4 (`add_proper D01` joins `add_improper D03`), TPP after run 3 (`add_proper D04` joins the
+step). Both were rerun in `dev`, and both ended `not_acceptable` at the 10-iteration limit:
+- 1MNA: the proper and improper fixed both dihedrals and the AMD1-ARO2 and AMD1-ARO3 distances, which the exit
+  never fixed. Only the skip-bead angle ARO2-CO1-ARO3 failed from run 6 on (1.1° `mean-off`, OC 0.46); the exit
+  ended with three failing terms.
+- TPP: the same 11 non-dihedral terms as the exit's still fail. Two multimodal dihedrals now count and fail. The
+  last run crashed at 32 ns, so the run names iteration 9's itp. That step only lowered the k of THA2-C1-P1 (0.7 →
+  0.4; 13.0 at iteration 5), an angle the 1-3 bond THA2-P1 had set since iteration 3. Its type 10 guards the proper
+  THA1-THA2-C1-P1 at 180° (R25). In the first crash frame only C1, the bead the two share, has gone. Iteration 10
+  run again with the angle removed (D06 kept) crashed at 149 ns. With the proper removed too it was stable, and
+  C3 failed on 16 terms instead of 13 (`phase3-plan.md`, step 8).
+
+**Hold-out.** Not run.

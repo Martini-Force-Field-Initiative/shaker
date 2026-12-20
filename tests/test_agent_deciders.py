@@ -20,6 +20,7 @@ from shaker.agent.deciders import (
     Question,
     ReplayDecider,
     RulesDecider,
+    _targets,
     actions,
     missing_alternatives,
     question_ids,
@@ -75,12 +76,15 @@ class TestPhase0:
             # nothing fails: the S08 terms choose the kind
             ("GPC", ["scale_k A03", "scale_k A01"]),
             # failing pairs need 1-3 bonds, so the step holds additions only; the
-            # failing angles' refinements wait, the S08 additions join
+            # failing angles' refinements wait, the S08 additions join. D03 and
+            # D02 are multimodal and fail C3 (M49): they come in OC order.
             (
                 "TPP",
                 [
-                    *(f"add_1_3_bond {p}" for p in ("P15", "P09", "P24", "P27", "P20")),
-                    *(f"add_proper {d}" for d in ("D03", "D02", "D01")),
+                    *(f"add_1_3_bond {p}" for p in ("P15", "P09", "P24")),
+                    *(f"add_proper {d}" for d in ("D03", "D02")),
+                    *(f"add_1_3_bond {p}" for p in ("P27", "P20")),
+                    "add_proper D01",
                     "add_angle A02",
                 ],
             ),
@@ -239,6 +243,24 @@ class TestD3:
         assert not chain.policy.repairing
         step, diagnosis = RulesDecider().step(chain.policy)
         assert step == [] and "set_type10" not in diagnosis
+
+    def test_no_s08_target_through_a_near_linear_angle(self):  # M49
+        # Both dihedrals are sharp and missed; A-B-C-D runs through B-C-D.
+        aa = {
+            "angles": {
+                "A-B-C": [(100, 8, 1)],
+                "B-C-D": [(165, 5, 1)],
+                "C-D-E": [(110, 8, 1)],
+                "D-E-F": [(115, 8, 1)],
+            },
+            "dihedrals": {"A-B-C-D": [(60, 20, 1)], "C-D-E-F": [(60, 20, 1)]},
+        }
+        found = Candidates(CHAIN, measured(**aa))
+        policy = Policy(found, Topology("MOL", {b: {} for b in CHAIN["neighbours"]}))
+        missed = {"oc": 0.40, "status": "✗", "mean_off": False}
+        records = {name: {"term": name, **missed} for name in ("A-B-C-D", "C-D-E-F")}
+        _, s08 = _targets(policy, records)
+        assert [c.name for c in s08] == ["C-D-E-F"]
 
     def test_an_action_the_whole_step_refuses_waits(self):  # G, R30
         # A-B-C and A-C-D, which skips B over it, both fail and both are
