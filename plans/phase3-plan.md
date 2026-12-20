@@ -778,6 +778,18 @@ Each step ends with its tests passing, for you to review.
          Lowering k from 13.0 to 0.4 only widened it (sd 15 → 21°, OC 0.60 → 0.68). The AA has a peak at 87° and
          a plateau up to 170° (mean 108°), and no CG run had that peak (plot:
          `shaker_agent_work/phase3/plots/tpp_tha2_c1_p1.png`).
+       - TPP's last stable itp has a lower mean OC than the exit's (0.660 against 0.676, iteration 9 in both).
+         The only real difference between the two itps is the proper PYR2-PYR3-THA1-THA2 (D04), added at
+         iteration 4 because M49 made it count (OC 0.61 then); the k values differ little. Most of the loss is in
+         two pairs: PYR2-C1 (0.55 → 0.33) and PYR2-THA2 (0.37 → 0.20).
+         - With D04, the rotation about PYR3–THA1 spends 81 % of the time in the 180° state (AA 67 %, exit 57 %)
+           and switches state four times less often.
+         - In that state the CG puts PYR2 about 0.1 nm too far from THA2 and C1, because of the PYR3–THA2 LJ wall
+           (Phase 4 notes). So the more time there, the worse those distances.
+         - D04 itself went from 0.65 to 0.69 and D02 from 0.85 to 0.80.
+         - Likely cause, not tested: D02 (PYR1-PYR3-THA1-THA2) is on the same bond and moves with D04 in AA
+           (correlation of the cosines 0.63, mean offset −3°). Each term was fitted alone from AA, so with both,
+           the preference for 180° counts about twice. To test in Phase 4 (see "Not in Phase 3").
        - TPP's iteration 10 (A08's k 0.7 → 0.4, the step's only change) crashed at 32.04 ns ("Bond length not
          finite"). Its 32 ns before the crash look like iteration 9's (THA2-C1-P1 between 47° and 165°), and the
          frame 20 ps before the crash is normal. In the first crash frame only C1 has gone (about 15 nm away), the
@@ -852,6 +864,27 @@ Each step ends with its tests passing, for you to review.
       depends on that tag alone.
     - Evidence: `shaker_agent_work/phase3/plots/tpp_pyr3_tha2.png` (distance, LJ, angle), `tpp_mapping.png`,
       `tpp_tha2_p1.png`, and the policy's answers in `shaker_agent_work/phase3/step8/angle_test/policy_check.py`.
+  - **Two propers on one central bond** (found 2026-12-20 in TPP's step 8 rerun; to test in Phase 4). Step 8's last
+    stable itp scores lower than the exit's (mean OC 0.660 against 0.676) because of D04, PYR2-PYR3-THA1-THA2,
+    added at iteration 4 once M49 made it count. D02, PYR1-PYR3-THA1-THA2, is in both itps on the same bond
+    PYR3–THA1 (step 8 notes above).
+    - Each proper was fitted alone from AA, and the two move together in AA (cosines correlate at 0.63, mean offset
+      −3°, but circular sd 72°, so not locked). With both, the rotation spends 81 % of its time near 180° (AA 67 %,
+      exit 57 %), where the CG puts PYR2 too far from THA2 and C1. PYR2-C1 falls from 0.55 to 0.33, PYR2-THA2 from
+      0.37 to 0.20.
+    - R27 says to pick the sharpest quadruplet for a rotation, so one proper per central bond. Nothing in the code
+      checks it: angles have one per geometry (R20, `_one_per_geometry`), dihedrals have no such check, and the
+      RulesDecider adds any failing dihedral.
+    - **To test in Phase 4:** step 8's iteration 9 itp run again as iteration 10, once without D04 and once without
+      D02 (dev profile, as the angle test). Compare the mean OC, PYR2-THA2, PYR2-C1, the time near 180° and both
+      dihedrals. Then TPP with the D3 prompt as it is, and with one that says a second proper on a central bond
+      already holding one can count its preference twice (R27). Compare the path, the label and the failing terms.
+    - **Also to test in Phase 4: one proper per central bond enforced in code.** The policy would refuse a second
+      proper on a central bond that already has one, as R20 does for angles. Run TPP with and without the check,
+      for both the RulesDecider and the model, and compare as above. If it is kept, R27's row in
+      rule-classification.md moves from T + J to I, which needs approval.
+    - It touches the exempt pair above: PYR2 sits too far in the 180° state because of the PYR3–THA2 wall, so
+      with a 1-3 bond on that pair D04 may do less harm. Test both with and without that bond.
   - **A narrow `mean-off` angle that nothing can move** (step 8, deferred 2026-12-20). 1MNA's skip-bead angle
     ARO2-CO1-ARO3 is 1.1° off with σ 0.82° in AA (OC 0.46). Its k is capped (R17), and two `shift_ref` moved it by
     0.02°, so S16 stopped them. It is the only term failing in the step 8 rerun. Whether C3 should fail such a term
