@@ -14,6 +14,7 @@ Rule IDs (R.., S.., X..) are the rows of plans/rule-classification.md.
 import math
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import cached_property
 from itertools import combinations, pairwise
 
 from .build import ACTIONS, ADDED, ANGLE_CAP, Action, apply_step
@@ -47,6 +48,10 @@ class Run:
     result : `runSim`'s result ("run"): ok and the stages.
     sasa : SASA as % of AA ("sasa_pct").
     overlap : mean OC of the overlap matrix ("overlap_mean_oc").
+    undone : the iteration the orchestrator went back to past this run, after
+        an unstable run that no repair fixed (M48); None for a kept run. An
+        undone run isn't part of the history the rules read, and the model
+        doesn't get all the changes of its itp again.
     """
 
     topology: Topology
@@ -54,6 +59,7 @@ class Run:
     result: dict | None = None
     sasa: float | None = None
     overlap: float | None = None
+    undone: int | None = None
 
     @classmethod
     def from_history(cls, topology, entry):
@@ -126,6 +132,49 @@ def _direction(old, term, value):
     return (change > 0) - (change < 0)
 
 
+def _term_changes(before, after, beads):
+    """
+    What going from one topology to another did on these beads, as a set:
+    ("added",), ("removed",), ("made", kind, funct) when the term changed type,
+    ("ref" or "k", 1 or -1) for a value moved up or down, ("excluded",).
+    """
+    old, term = before.find(beads), after.find(beads)
+    changes = set()
+    if old is None and term is not None:
+        changes.add(("added",))
+    elif old is not None and term is None:
+        changes.add(("removed",))
+    elif old is not None and not _comparable(old, term):
+        changes.add(("made", term.kind, term.funct))
+    elif old is not None:
+        changes |= {(v, d) for v in ("ref", "k") if (d := _direction(old, term, v))}
+    if len(beads) == 2 and after.is_excluded(*beads) and not before.is_excluded(*beads):
+        changes.add(("excluded",))
+    return changes
+
+
+def _changes(candidates, before, after):
+    """(ID, `_term_changes`) of every candidate that changed."""
+    found = [(c.id, _term_changes(before, after, c.beads)) for c in candidates]
+    return [(id, changes) for id, changes in found if changes]
+
+
+def _said(change, name=None):
+    """A change of `_term_changes`, in words, on "it" or on the term `name`."""
+    what, it, its = change[0], name or "it", f"the {{}} of {name}" if name else "its {}"
+    if what in ("added", "removed"):
+        return f"{what} {it}"
+    if what == "excluded":
+        return f"excluded {name}" if name else "excluded the pair"
+    if what == "made":
+        kind, funct = change[1:]
+        return f"made {it} " + (
+            "a constraint" if kind == "constraint" else f"type {funct}"
+        )
+    way = "raised" if change[1] > 0 else "lowered"
+    return f"{way} " + its.format("reference" if what == "ref" else "k")
+
+
 class Policy:
     """
     The checks for the next iteration of one molecule.
@@ -137,7 +186,9 @@ class Policy:
         The topology before any action: the beads, plus the rigid units and
         divide-and-conquer links that are built in full in iteration 1.
     runs : list of Run, optional
-        The iterations done so far, in order.
+        The iterations done so far, in order. The undone ones count towards
+        the limit (S10), but the step starts from the last kept run, and the
+        rules read only the kept runs (M48).
     stage : int, optional
         Whose rules apply to what enters the topology (R05, R24, R28, R32,
         R02, S06, S07): the iteration's own by default. When nothing is left
@@ -161,8 +212,18 @@ class Policy:
             raise ValueError(
                 f"iteration {self.iteration} can't take the rules of stage {self.stage}"
             )
-        self.topology = self.runs[-1].topology if self.runs else start
-        self.comparison = self.runs[-1].comparison if self.runs else None
+        self.kept = [run for run in self.runs if run.undone is None]
+        self.topology = self.kept[-1].topology if self.kept else start
+        self.comparison = self.kept[-1].comparison if self.kept else None
+
+    @property
+    def repairing(self):
+        """Whether the step repairs an unstable run (G): the last kept one."""
+        return bool(self.kept) and self.kept[-1].stable is False
+
+    def _history(self):
+        """(iteration, run) of each kept run, in order."""
+        return [(n, run) for n, run in enumerate(self.runs, 1) if run.undone is None]
 
     def check(self, actions):
         """The `Verdict` on a step, a list of `Action`."""
@@ -215,6 +276,7 @@ class Policy:
         )
         verdict.errors += self._without_effect(actions, new)
         verdict.errors += self._back_and_forth(actions, new)
+        verdict.errors += self._undone(actions, new)
         before = self._topology(self.topology)
         for finding in self._topology(new):
             # A step isn't blamed for what was there before it.
@@ -400,13 +462,13 @@ class Policy:
         """Whether a run had such a term and the pair was still ✗ or `mean-off`."""
         return any(
             self._holds(run.topology, candidate, kind) and self._missed(candidate, run)
-            for run in self.runs
+            for run in self.kept
         )
 
     def _was_capped(self, candidate):
         return any(
             term.capped_from is not None
-            for run in self.runs
+            for run in self.kept
             for term in self._holds(run.topology, candidate, "angle")
         )
 
@@ -465,7 +527,7 @@ class Policy:
         is None when either run has no OC for it.
         """
         found = []
-        for n, (before, after) in enumerate(pairwise(self.runs), start=2):
+        for (_, before), (n, after) in pairwise(self._history()):
             old = before.topology.find(candidate.beads)
             term = after.topology.find(candidate.beads)
             if not _comparable(old, term):
@@ -491,7 +553,7 @@ class Policy:
         ]
         if not through:
             return [("R16", "no dihedral runs through it, so type 1 is fine")]
-        if self.runs[-1].stable is not False:
+        if not self.repairing:
             message = "only to repair a run that crashed or had LINCS warnings"
             return [("R16", message)]
         return []
@@ -585,7 +647,7 @@ class Policy:
         since it last got its values from AA (added, or estimated again when
         its type changed).
         """
-        moves, topologies = [], [run.topology for run in self.runs]
+        moves, topologies = [], [run.topology for run in self.kept]
         for before, after in pairwise(topologies):
             old, term = before.find(beads), after.find(beads)
             if _comparable(old, term):
@@ -596,15 +658,80 @@ class Policy:
 
     def _removed_before(self, candidate):
         """A term that an earlier step removed isn't added again (S16)."""
-        topologies = [run.topology for run in self.runs]
-        for n, (before, after) in enumerate(pairwise(topologies), start=2):
+        for (_, before), (n, after) in pairwise(self._history()):
             if (
-                before.find(candidate.beads) is not None
-                and after.find(candidate.beads) is None
+                before.topology.find(candidate.beads) is not None
+                and after.topology.find(candidate.beads) is None
             ):
                 message = f"removed in iteration {n}; adding it again would oscillate"
                 return [("S16", message)]
         return []
+
+    def _undone(self, actions, new):
+        """
+        The model doesn't get every change of an itp that the orchestrator
+        went back past again (M48), counted from the itp it went back to: a
+        term added or removed, a reference or k moved the same way (by any
+        step), a term made type 10 or a constraint. When that itp had a single
+        change, the change isn't made again; when it had several, some of them
+        can come back, one at a time, but not all of them together.
+        """
+        found = []
+        for n, to, base, changes in self._attempts:
+            if not changes:
+                continue
+            beads = {id: self.candidates[id].beads for id, _ in changes}
+
+            def has_all(topology, base=base, changes=changes, beads=beads):
+                made = {id: _term_changes(base, topology, b) for id, b in beads.items()}
+                return all(change in made[id] for id, change in changes)
+
+            if has_all(self.topology) or not has_all(new):
+                continue  # a step isn't blamed for what was there before it
+            names = [
+                self.candidates[id].name
+                for id, b in beads.items()
+                if _term_changes(self.topology, new, b)
+            ] or [self.candidates[id].name for id in beads]
+            if len(changes) == 1:
+                [(_, change)] = changes
+                message = (
+                    f"iteration {n} {_said(change)}, and its run was unstable; the "
+                    f"run went back to iteration {to}'s itp, and the change isn't "
+                    "made again (M48)"
+                )
+            else:
+                listed = ", ".join(
+                    _said(change, self.candidates[id].name)
+                    for id, change in sorted(changes, key=str)
+                )
+                message = (
+                    f"with this step the model would have every change of iteration "
+                    f"{n}'s itp again ({listed}), whose run was unstable; the run "
+                    f"went back to iteration {to}'s itp. Some of these changes can "
+                    "come back, not all of them together (M48)"
+                )
+            found.append(Finding("S16", sorted(set(names)), message))
+        return found
+
+    @cached_property
+    def _attempts(self):
+        """
+        (iteration, iteration gone back to, its topology, changes) of each run
+        gone back past; the changes are those of its itp from the one gone back
+        to, as {(ID, change of `_term_changes`)}.
+        """
+        found = []
+        for n, run in enumerate(self.runs, 1):
+            if run.undone is not None:
+                base = self.runs[run.undone - 1].topology
+                changes = {
+                    (id, change)
+                    for id, made in _changes(self.candidates, base, run.topology)
+                    for change in made
+                }
+                found.append((n, run.undone, base, changes))
+        return found
 
     def _not_needed(self, actions):
         """Terms that the CG run already reproduces without help (S06)."""

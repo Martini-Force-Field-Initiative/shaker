@@ -345,11 +345,13 @@ class RulesDecider:
         """
         The D3 step the rules take with this policy, and its diagnosis; no
         action if nothing allowed is left. After a crash or LINCS warnings
-        only a repair can come (G), so nothing else is looked at. The
-        orchestrator's check that a change is left (F) is this method.
+        only a repair can come (G), so nothing else is looked at. When the
+        orchestrator has gone back past the unstable run (M48), the step is
+        planned from the last kept run like any other. The orchestrator's
+        check that a change is left (F) is this method.
         """
         allowed = _Allowed(policy)
-        if policy.runs and policy.runs[-1].stable is False:
+        if policy.repairing:
             return self._repairs(policy, allowed)
         records = {r["term"]: r for r in policy.comparison or ()}
         return self._fixes(policy, records, allowed)
@@ -539,13 +541,14 @@ class _Allowed:
 
 def _targets(policy, records):
     """
-    The terms that fail C3 and the S08 terms (stiff enough in AA, not
-    reproduced, not failing), each worst OC first, ties by ID.
+    The terms that fail C3 in the last kept run and the S08 terms (stiff
+    enough in AA, not reproduced, not failing), each worst OC first, ties by
+    ID.
     """
     found = policy.candidates
     names = []
-    if policy.runs:
-        c3 = next(c for c in criteria(found, policy.runs) if c.id == "C3")
+    if policy.kept:
+        c3 = next(c for c in criteria(found, policy.kept) if c.id == "C3")
         names = c3.terms if c3.status == "fail" else []
     failing = [found.find(name.split("-")) for name in names]
     s08 = [

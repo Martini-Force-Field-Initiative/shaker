@@ -9,6 +9,8 @@ One molecule's parameterization from its inputs to a label, unattended
 - the AA measurements and the constructions (`first_topology`);
 - the iterations: D1 for iteration 1, then each run, its analysis, the
   judgement (C1–C5 and `outcome`), D4, and D2 or D3 for the next topology;
+- after an unstable run that no repair fixes, the way back to the last
+  stable run, from which D3 plans again (M48);
 - the reruns of the final itp, once C1–C5 pass (M10).
 
 Code is authoritative. The label comes from `outcome`, never from the
@@ -24,7 +26,8 @@ with the label "failed". Anything else that goes wrong is journalled and
 raised, and the parameterization can be resumed once it is fixed.
 
 The labels and their reasons, the iterations and the itps are written to
-`summary.json` when the run ends.
+`summary.json` when the run ends. When the last run was unstable, the message
+names the last stable itp, the one to use (M48).
 
 Rule IDs (R.., S.., X..) are the rows of plans/rule-classification.md.
 """
@@ -32,7 +35,7 @@ Rule IDs (R.., S.., X..) are the rows of plans/rule-classification.md.
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from ..system_builders import iteration_history
@@ -58,7 +61,7 @@ STATE = {
     "start": None,  # the topology before any action
     "added_targets": [],  # added after the survey: {"id", "beads", "alternative"?}
     "boxes": [],  # run folders with a water box
-    "runs": [],  # one per iteration run: folder, status, passed, rerun_failed
+    "runs": [],  # one per iteration run: folder, status, passed, rerun_failed, undone
     "steps": [],  # one per topology: the decision that made it
     "rerun_sets": [],  # {"iteration", "runs"}: the reruns of a final itp
     "d4": None,  # the iteration whose D4 is answered
@@ -332,6 +335,7 @@ class Orchestrator:
             run = Run.from_history(self.p.topology(i + 1), entry)
             if recorded.get("rerun_failed"):
                 run.result = recorded["rerun_failed"]["result"]
+            run.undone = recorded.get("undone")
             self.runs.append(run)
             self._complete(i)
 
@@ -401,17 +405,23 @@ class Orchestrator:
         """
         The next decision, ("D2" or "D3", its policy), or None when no allowed
         change is left (F). After an unstable run only a repair can come (G).
-        When nothing is left at the iteration's stage, the next stage's
-        changes are allowed at once (M45): at iteration 2 the iteration-3
-        terms, at iteration 3 the borderline torsions. The alternatives of a
-        stuck term are measured before D3 is asked (S11, M43).
+        If none applies, or the unstable run was a repair already, the runs
+        since the last stable one are undone, and the step is planned from
+        that run (M48). When nothing is left at the iteration's stage, the
+        next stage's changes are allowed at once (M45): at iteration 2 the
+        iteration-3 terms, at iteration 3 the borderline torsions. The
+        alternatives of a stuck term are measured before D3 is asked (S11,
+        M43).
         """
         runs, k = self.runs, len(self.runs)
         if k >= MAX_ITERATIONS:
             return None
-        if runs[-1].stable is False:
+        if runs[-1].stable is False and runs[-1].undone is None:
             policy = Policy(self.candidates, self.start, runs, max(k + 1, 3))
-            return ("D3", policy) if self.rules.step(policy)[0] else None
+            if not self._repaired() and self.rules.step(policy)[0]:
+                return "D3", policy
+            if not self._go_back():
+                return None
         for stage in range(k + 1, max(k + 1, BORDERLINE_FROM) + 1):
             policy = Policy(self.candidates, self.start, runs, stage)
             if stage == 2:
@@ -423,6 +433,30 @@ class Orchestrator:
             if self.rules.step(policy)[0]:
                 return "D3", policy
         return None
+
+    def _repaired(self):
+        """Whether the last run's itp was a repair: it followed an unstable run (G)."""
+        runs = self.runs
+        return len(runs) > 1 and runs[-2].stable is False and runs[-2].undone is None
+
+    def _go_back(self):
+        """
+        Undo the runs since the last stable one, whose itp has run already, so
+        the next step starts from it (M48); the policy refuses the changes they
+        made. False if no kept run was stable.
+        """
+        st, runs = self.state, self.runs
+        stable = [i for i, run in enumerate(runs) if run.stable and run.undone is None]
+        if not stable:
+            return False
+        to = stable[-1] + 1
+        undone = [i + 1 for i in range(to, len(runs)) if runs[i].undone is None]
+        for n in undone:
+            runs[n - 1].undone = st["runs"][n - 1]["undone"] = to
+        itp = f"{st['runs'][to - 1]['folder']}/{ITP}"
+        self.p.log("went_back", iteration=len(runs), to=to, undone=undone, itp=itp)
+        self._save()
+        return True
 
     def _measure_alternatives(self, policy):
         """
@@ -482,7 +516,7 @@ class Orchestrator:
         c = policy.candidates[id]
         term = policy.topology.find(c.beads)
         record = next((r for r in policy.comparison or () if r["term"] == c.name), None)
-        c3 = next(x for x in criteria(policy.candidates, self.runs) if x.id == "C3")
+        c3 = next(x for x in criteria(policy.candidates, policy.kept) if x.id == "C3")
         if c.name in c3.terms and c3.status == "fail":
             standing = "C3 failing"
         elif record is not None and reproduced(record):
@@ -671,6 +705,15 @@ class Orchestrator:
     def _finish(self, result):
         """`summary.json`, then the outcome in `state.json`."""
         st = self.state
+        if self.runs and self.runs[-1].stable is False:
+            stable = self._last_stable()
+            note = (
+                "no run was stable, so there is no itp to use"
+                if stable is None
+                else f"the last stable itp is iteration {stable}'s, "
+                f"{st['runs'][stable - 1]['folder']}/{ITP}: use it (M48)"
+            )
+            result = replace(result, message=f"{result.message}; {note}")
         summary = self._summary(result)
         _write(self.p.path / "summary.json", _dumps(summary))
         st["outcome"] = {
@@ -687,12 +730,14 @@ class Orchestrator:
     def _summary(self, result):
         """What `summary.json` holds (plans/phase3-plan.md, "Not in Phase 3")."""
         st, runs = self.state, self.runs
-        itp = passing = None
+        itp = passing = stable = None
         if st["runs"]:
             itp = f"{st['runs'][-1]['folder']}/{ITP}"
             good = [r for r in st["runs"] if r.get("passed")]
             if good and good[-1] is not st["runs"][-1]:
                 passing = f"{good[-1]['folder']}/{ITP}"
+        if (n := self._last_stable()) is not None:
+            stable = f"{st['runs'][n - 1]['folder']}/{ITP}"
         history = []
         for i, run in enumerate(runs):
             c3 = criteria(self.candidates, runs[: i + 1])[2]
@@ -706,6 +751,7 @@ class Orchestrator:
                     "rerun_failed": (st["runs"][i].get("rerun_failed") or {}).get(
                         "folder"
                     ),
+                    "undone": run.undone,
                     "sasa_pct": run.sasa,
                     "overlap_mean_oc": run.overlap,
                     "c3": c3.status,
@@ -727,6 +773,7 @@ class Orchestrator:
             "iterations": len(st["runs"]),
             "itp": itp,
             "last_passing_itp": passing,
+            "last_stable_itp": stable,
             "history": history,
             "reruns": [
                 {
@@ -749,10 +796,19 @@ class Orchestrator:
             "wall_s": round(st["wall_s"] + time.monotonic() - self._mark, 1),
         }
 
+    def _last_stable(self):
+        """
+        The newest iteration whose itp ran without a crash or LINCS warnings,
+        in its own run and its reruns; None if there is none.
+        """
+        stable = [n for n, run in enumerate(self.runs, 1) if run.stable]
+        return stable[-1] if stable else None
+
     def _unfixable(self, result):
         """
-        For a run that ends not_acceptable: each term still failing C3, with
-        why the rules didn't act on it and on each of its alternatives (S11).
+        For a run that ends not_acceptable: each term still failing C3 in the
+        last kept run, with why the rules didn't act on it and on each of its
+        alternatives (S11).
         """
         if result.label != "not_acceptable" or not self.runs:
             return []
@@ -761,7 +817,7 @@ class Orchestrator:
         policy = Policy(self.candidates, self.start, self.runs, stage)
         # The rules' reasons, not the iteration limit (S10): the label says that.
         policy.iteration = min(policy.iteration, MAX_ITERATIONS)
-        c3 = criteria(self.candidates, self.runs)[2]
+        c3 = criteria(self.candidates, policy.kept)[2]
         if c3.status != "fail":
             return []
         found = []

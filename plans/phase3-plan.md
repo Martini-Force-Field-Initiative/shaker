@@ -315,6 +315,185 @@ NAPH (the hinge) and 2T (divide and conquer). The hold-outs (SPER, CIT, GSH, FMN
   These come from snapshots, not RulesDecider runs.
 - **Cost:** the six side by side in `dev`, at most 18 simulations at once (72 cores), about 3.5–4 h.
 
+**K. A crash that nothing repairs.**
+*Decided 2026-12-20 (user decision, M48): both parts, type 10 first, no smaller steps (see the end).* Found after
+the exit, on 1MNA with the ARO2 and ARO3 bead types swapped (`shaker_agent_work/phase3/swap_1mna`).
+- **What happened.** The run matched the exit's up to iteration 3. It then took the same steps in another order:
+  - by iteration 8 it had the exit's final terms (mean OC 0.800), stable over 200 ns;
+  - at iteration 9 it lowered k on two S08 ring angles (CO1-ARO2-ARO3 37.6 → 23.7, CO1-ARO3-ARO2 36.1 → 23.3);
+  - that run crashed at 76.6 ns (the ring constraints blew up).
+- **Why it couldn't recover.** After a crash the only repair is `set_type10` (G). No dihedral runs through these
+  angles, so nothing was left (M39).
+- **What the user got.** The run ended `not_acceptable`, and `summary.json` names the crashed itp as `itp`.
+  `last_passing_itp` is null, since no run passed C1–C5. Iteration 8's stable itp isn't named anywhere.
+- **Not specific to 1MNA.** Any step can make a run unstable: a refinement, as here, or an addition (1MNA test E
+  added a skip-bead angle and crashed at 68 ns). Type 10 repairs only an angle a dihedral runs through.
+- **One 200 ns run is noisy evidence.** 1MNA test D ran stable once and crashed at 132 ns once. Still, F already
+  treats any crash as a property of the itp (a rerun that crashes counts), and K keeps that.
+
+*The fix:* two parts. Part 1 is code only. Part 2 changes a rule.
+1. **The result is never an unstable itp.**
+   - `summary.json` gets `last_stable_itp`: the newest itp with no crash or LINCS warnings in its own run or its
+     reruns.
+   - When the run ends with its last run unstable (M39 or the iteration limit), the label and checks stay those
+     of the last run, as now. The message names the last stable itp as the model to use.
+   - Part 1 is needed even with part 2: a crash at iteration 10 leaves no iteration to go back in.
+2. **Go back when no repair applies.**
+   - After an unstable run, the repair comes first, as now (`set_type10`, G).
+   - When no repair applies, or when the unstable run was itself a repair, the orchestrator goes back to the last
+     stable run. D3 then plans from that run's topology and comparison.
+   - The unstable itp isn't built again. Each run gone back past is one attempt, with its changes counted from
+     the run gone back to: a term added or removed, a reference or k moved up or down, a term made type 10. From
+     then on, no step may give the model all the changes of one attempt again, compared with that same run
+     *(changed 2026-12-20, user decision: the combination, not each change; see the decisions below)*:
+     - an attempt with one change: that change isn't made again;
+     - an attempt with several: some can come back, one at a time, but not all together. The RulesDecider builds
+       its step one action at a time and drops what the whole step would refuse, so it tries them one by one, and
+       one that is unstable alone becomes an attempt of its own;
+     - a direction counts from the run gone back to: after a lower k is undone, the k can't go below that run's
+       value again.
+     It is computed from the stored topologies, as S16 is. *(Step 7: `state.json` needs one field after all. Each
+     run gone back past gets `undone`, the iteration the run went back to, so that a resume and the policy know
+     which runs are out of the history. A step's topology alone doesn't say which run it was planned from.)*
+   - The undo needs no run of its own, since the last stable itp has already run. The unstable run still counts
+     towards the 10 iterations.
+   - If nothing is left after the undo, the run ends `not_acceptable` (M39), with the last stable itp as the
+     result (part 1).
+   - If there is no stable run to go back to (the first run was unstable), it ends as now.
+   - A rerun that crashes (F) makes the itp that passed count as unstable, so the undo goes back to the run
+     before it.
+   - In the skill, step 5, item 4 gains: "if the run became unstable and no near-linear angle explains it, undo
+     the change that made it so, and don't make it again". Rule-classification R16 or S16 changes, and
+     `rule-changes.md` gets RC23.
+
+   On the swapped 1MNA run this goes back to iteration 8. Iteration 9 lowered k on A11 and A12 together, so they
+   can't come back together. Iteration 10 lowers A11's k alone, the last iteration, so the run ends there either
+   way. If it is stable, the label stays `not_acceptable`: C3 still fails on AMD1-ARO2, AMD1-ARO3 and
+   ARO2-CO1-ARO3, as in the exit's 1MNA. If it crashes, iteration 8's itp is the result. *(Before the change to
+   the combination, the run ended at iteration 9 with iteration 8's itp.)* None of the exit's six runs crashed,
+   so their results don't change.
+
+*Considered and not proposed:*
+- **A floor on k in R36:** it covers only this path and not a crashing addition, and any value would be arbitrary.
+- **Running the crashed itp again with another seed:** an itp that crashes about once in 200 ns would often pass the
+  second run, and its instability would go unseen.
+- **A `revert` action for the decider:** it would add a schema action and a prompt for Phase 4. The orchestrator
+  can go back by itself, the same for every decider.
+
+*Decided (user decision, 2026-12-20):*
+- **Both parts.** Part 1 alone would name iteration 8's itp here, but would lose the chance of another change
+  after the undo.
+- **Type 10 first,** as R16 and G say. The undo comes only when it doesn't apply.
+- **No smaller steps.** After an undo, a refinement doesn't move the same way again, not even by a smaller step.
+  The size of a step is set by the run (R35, R36), not by the decider.
+- **The combination, not each change** (added during step 7). A crash doesn't say which change caused it:
+  LINCS warnings and crash files show where the molecule blew up, not why (test G changed AMD1-ARO1-ARO2 and broke
+  AMD1-CO1 and ARO2-ARO3; 1MNA's A11 and A12 are on the same three beads), and `runSim` keeps only their number.
+  Refusing every change of a crashed step would also refuse the ones that help. So only the unstable itp itself
+  can't be built again, and the runs find the culprit, one iteration per change tried.
+
+**L. Dihedrals in C3: multimodal ones count, those with a near-linear angle don't.**
+*Decided 2026-12-20 (user decision, M49): both conditions, condition 2 for every dihedral, OC-only in
+`compare_bonded`, and 1MNA and TPP rerun after step 7 (see the end).* Found with the 1MNA tests outside the rules
+(`shaker_agent_work/phase3/skip_tests` and `swap_1mna/skip_tests`).
+- **What happened.** The torsion AMD1-CO1-ARO1-ARO2 (D01) ends the exit at OC 0.35 and `mean-off`: the CG run sits
+  at the wrong geometry. The agent never acted on it, for two reasons:
+  - C3 exempts every multimodal candidate, so D01 never counted as failing;
+  - S08 targets an exempt term only if its widest peak has sd ≤ 40°. D01's small peak (12 % of the frames) has
+    42.5°.
+
+  The policy allows its proper at the end of the exit: AMD1-CO1-ARO1 is there, and the CO1-ARO2 bond stands in for
+  the other angle (R22). Test C added it, and both runs (the exit's types and the swapped ones) were stable:
+
+  | | D01 | D02 | AMD1-ARO2 | AMD1-ARO3 | mean OC |
+  |---|---|---|---|---|---|
+  | exit, iteration 8 | 0.35 `mean-off` | 0.52 `mean-off` | 0.41 `mean-off` | 0.55 | 0.805 |
+  | test C | 0.93 | 0.81 | 0.68 | 0.68 | 0.841 |
+
+  The database's 1MNA itp restrains the same torsion, with an improper at 180°.
+- **Where the exemption came from.** The skill exempts multimodal terms "left with a mean/sd term" (step 6, R33):
+  one harmonic can't reproduce several peaks, so their overlap stays low by construction (`martini_rules.md`,
+  "Multimodal distributions", for angles and distances). M35 (RC13) then settled that a proper dihedral *can* fit
+  several sharp peaks, so R32 covers only angles and distances. C3 was never brought in line:
+  - `criteria._exempt`, Phase 2 step 5, exempts every multimodal candidate, dihedrals included;
+  - since M37, a multimodal dihedral with no term at all is measured but exempt.
+- **Two things still hold for dihedrals.** Both come from NAPH
+  (plot: `shaker_agent_work/phase3/plots/naph_mean_off.png`):
+  - **Its mean says nothing.** NAPH's four multimodal dihedrals have two peaks of equal weight at ±90°. Their
+    circular mean is undefined: the mean resultant length R is 0.003–0.065. CG reproduces all four (OC 0.87–0.90),
+    yet two are flagged `mean-off` and two aren't, by chance. This is the same reason RC9 judges flat torsions by
+    OC only.
+  - **Some aren't torsions at all.** NAPH's virtual site R3 sits where the diagonals cross, so R1-R3-R5 and
+    R2-R3-R4 are nearly straight (176° on average, never below 164°). Each of the four dihedrals contains one of
+    them, so its value is set by tiny deviations from a straight line. The ±90° peaks come from that geometry, and
+    no term can describe them.
+
+*The change:*
+1. **A multimodal dihedral counts in C3, by OC only.** It is ✓/⚠ at OC ≥ 0.65 and never `mean-off`.
+   - **Mean-off:** one condition in `compare_bonded`, as RC9 did for flat torsions: "the mean of a flat or
+     multimodal torsion means nothing". So the report and C3 agree.
+   - **Angles and distances keep R33's exemption.**
+   - **The other exemptions don't change:** rigid units (M32), constraint triangles (M40) and alternatives without
+     a term (M47).
+2. **A dihedral with a near-linear angle of its own doesn't count in C3, whatever its shape** (*decided 2026-12-20,
+   user decision*). That is S05's tag: mean > 150° or p99 > 170°, measured in AA. Such a dihedral is exempt (a
+   caveat if ✗), and it isn't an S08 target either.
+   - **Why every dihedral, not only the multimodal ones:**
+     - **It can't be fixed within the rules.** R25 forbids a proper across a near-straight angle, and its remedies
+       are type 10 or another quadruplet. Type 10 caps the reference at 150°, which bends the angle (1MNA test G).
+       So if such a dihedral failed, the only allowed answer would be another quadruplet. C3 judges that one
+       directly.
+     - **The same motion has another quadruplet.** 1MNA's D04 (CO1-ARO1-ARO3-ARO2) measures CO1's position out of
+       the ring plane, and so does D03 (CO1-ARO1-ARO2-ARO3, its improper in the itp, OC 0.93). D02 duplicates D01,
+       and LTRP's D03 duplicates D02 and D04.
+     - **It is one rule,** with no exception for the shape.
+   - **Through a 158–167° angle a dihedral isn't meaningless, only noisier.** The noise grows roughly as 1/sin θ:
+     about 2.7 times at 158°, 14 times at 176°. The reasons above are the two remedies, not the noise.
+   - **A motion can be left unjudged.** If its only quadruplet runs through a near-straight angle, C3 doesn't judge
+     it. That happens only when the middle bead has no other neighbour to define a plane, and then the rotation is
+     poorly defined anyway.
+   - **Not R16's 140° rule.** That rule is about the stability of a term, not about whether the coordinate means
+     anything. It would also drop 1MNA's D01: CO1-ARO1-ARO2 reaches 140° in 12 % of the frames, but its p99 is
+     164°.
+   - **Where the angles come from:** the two angles are measured with the dihedral when they aren't candidates.
+3. **Nothing else changes.** A failing multimodal dihedral follows the fix order like any term:
+   - the missing term: a proper, with R22, R24, R25 and R16 as they are;
+   - then S11's alternatives.
+
+   A failing type-9 proper with several Fourier terms has no single k to scale (R36), and OC-only means no
+   `shift_ref`. So it is stuck, and M39 counts it as nothing left to change.
+
+*On the exit's final runs* (`shaker_agent_work/phase3/dihedral_check/proposal_l.py` for the multimodal dihedrals,
+`all_dihedrals_near_linear.py` for every dihedral with a near-linear angle):
+
+| molecule | multimodal dihedrals with clear peaks | under L |
+|---|---|---|
+| 1MNA | D01 (no term), D02 (no term) | D01 fails (0.35). D02 exempt: CO1-ARO1-ARO3 is 158° |
+| TPP | D01, D02, D03, D06 (propers), D04 (no term) | D01 (0.59), D03 (0.41) and D06 (0.58) fail; D02 passes; D04 passes with a caveat (0.65, M33) |
+| LTRP | D01, D02, D04, D03 | D01, D02, D04 pass (0.70–0.74). D03 exempt: SC1-SC3-SC4 is 161° |
+| NAPH | D01, D04, D06, D07 | all four exempt: a 176° angle each (they are inside the rigid unit too) |
+| GPC, 2T | none | – |
+
+| molecule | unimodal dihedrals with a near-linear angle | today | under L |
+|---|---|---|---|
+| 1MNA | D04 CO1-ARO1-ARO3-ARO2 (sharp; 158°) | counts, passes (0.86) | exempt; its motion is judged through D03 (0.93) |
+| LTRP | D08, D09, D11, D14 (sharp, three planar; 161–167°) | exempt, inside the rigid unit | exempt by condition 2 too; D11 (0.64) stays a caveat |
+
+- **Labels on the same runs:** they don't change. 1MNA and TPP are `not_acceptable` already. LTRP and NAPH are
+  untouched: NAPH's four are exempt under condition 2, and with OC-only its two random `mean-off` flags leave the
+  report too.
+- **Paths:** these would change on 1MNA and TPP.
+  - On 1MNA, D01's proper is allowed from iteration 4 (R24, borderline), or at iteration 3 when nothing else is left
+    (M44). Test C suggests the run would end close to it: still `not_acceptable`, because ARO2-CO1-ARO3 fails in
+    every run, but with the torsion right.
+  - On TPP, the three failing propers bring S11 alternatives.
+
+*Decided (user decision, 2026-12-20):*
+- **Condition 2 covers every dihedral,** not only the multimodal ones.
+- **OC-only goes in Shaker's `compare_bonded`,** as RC9 did. It is one condition, and the report then shows no
+  meaningless flags to manual users either.
+- **Both 1MNA and TPP are rerun,** after step 7, so one rerun checks K and L.
+
 ## RulesDecider
 
 The skill's rules applied without judgement. Its answers use the Phase 0 output schemas, so Phase 4's language model
@@ -486,6 +665,79 @@ Each step ends with its tests passing, for you to review.
      - Each resumed from its state and analysed its last run without running it again.
      - The launchers now unset `DISPLAY` and set `MPLBACKEND=Agg`.
      - For Phase 6: the CLI should set a non-GUI backend too.
+7. **A crash that nothing repairs (K).** *Added 2026-12-20; K decided (M48); done 2026-12-20 (see the end of this
+   step).* This comes before Phase 4, because the
+   RulesDecider's runs are Phase 4's baseline.
+   - **Code.**
+     - Part 1: `last_stable_itp` in `Orchestrator._summary`, and the message when the last run is unstable.
+     - Part 2:
+       - `Orchestrator._plan` goes back to the last stable run when `RulesDecider.step` has no repair;
+       - `Policy` plans from that run;
+       - a new policy finding refuses the undone changes (S16's pattern, from the stored topologies).
+   - **Tests, with the fake runner:**
+     - a crash with no repair, then the next step planned from the stable run;
+     - nothing left after the undo, so `not_acceptable` with `last_stable_itp`;
+     - a crash in the first run;
+     - a type-10 repair that is unstable too;
+     - a rerun that crashes;
+     - the iteration limit reached on a crash;
+     - resume right after an undo.
+     The Phase 0 scorer must still accept every D1–D3 answer.
+   - **Check.** Replay the swapped 1MNA run's stored runs. It should end at iteration 9 with iteration 8's itp. The
+     six exit molecules aren't run again, since none of them crashed.
+   - **Documents.**
+     - SKILL.md step 5;
+     - the R16 or S16 row in rule-classification (with your approval);
+     - `rule-changes.md` RC23;
+     - the roadmap's decision (M48);
+     - the Phase 4 note below.
+   - **Done.**
+     - `Run.undone` holds the iteration the run went back to. `Policy` plans from the last kept run
+       (`Policy.kept`, `Policy.repairing`). The history checks (R19, R02, S16) read only the kept runs. The new
+       finding S16 (M48) refuses a step that would give the model all the changes of an itp gone back past again,
+       counted from the itp it went back to.
+     - `Orchestrator._plan` tries the repair first, unless the unstable run was itself a repair, then goes back
+       (`_go_back`, journal event `went_back`, `undone` in `state.json`).
+     - `summary.json` has `last_stable_itp` and an `undone` column in its history. A run that ends on an
+       unstable itp names the last stable one in its message, or says that none was stable.
+     - C2 and C5 compare with the run a step was planned from. `_unfixable` and D3's targets come from the last
+       kept run.
+     - Tests: 18 new. With the fake runner: going back, and two angles that crashed together coming back one at a
+       time (the one that crashes alone is refused, the other kept); nothing left after going back; a crash in
+       the first run; an unstable repair; a crashed rerun; the iteration limit on a crash; three resume points,
+       one right after going back. For the policy: each refusal, the combination, the direction counted from the
+       itp gone back to, and the history. Also C5 and the decider. 794 pass, ruff clean, Phase 0 scorer 19 of 19.
+     - Check: the swapped 1MNA run judged again from run 9 on a copy (`shaker_agent_work/phase3/step7`). It goes
+       back to iteration 8, and iteration 10 lowers A11's k alone (scale_k A11 and A12 together is refused). The
+       replay stops there, as it doesn't simulate. With the first version (each change refused), it ended
+       `not_acceptable` at iteration 9 with iteration 8's itp as `last_stable_itp`.
+     - Documents: SKILL.md steps 5 and 6, rule-classification S16 (approved 2026-12-20), RC23, the roadmap's
+       M48 and the Phase 4 note.
+8. **Dihedrals in C3 (L).** *Added 2026-12-20; L decided (M49); not started.* Before Phase 4, for the
+   same reason as step 7.
+   - **Code.**
+     - `criteria._exempt`: a multimodal dihedral is no longer exempt; any dihedral with a near-linear angle of its
+       own is;
+     - `deciders._targets` (S08): no S08 target from such a dihedral;
+     - the dihedral's two angles measured in AA, with the survey;
+     - `compare_bonded` (Shaker): no `mean-off` on a multimodal torsion.
+   - **Tests:**
+     - a multimodal dihedral judged by OC only;
+     - a multimodal and a unimodal dihedral with a near-linear angle, both exempt and not S08 targets;
+     - a multimodal angle or distance, still exempt (R33);
+     - `compare_bonded`'s flag on a two-peaked torsion.
+     The Phase 0 scorer must still accept every D1–D3 answer; its fixtures keep their old hints.
+   - **Check.**
+     - Judge the six exit runs again: only 1MNA and TPP change.
+     - Then, after step 7, rerun 1MNA and TPP in `dev`, side by side (about 2.5 h).
+   - **Documents.**
+     - SKILL.md step 6;
+     - `martini_rules.md` ("Multimodal distributions": dihedrals);
+     - rule-classification R33, S08 and S05 (with your approval). S05 says an angle in a dihedral uses R16's 140°
+       rule; that is for a term's stability, and L uses the 150°/170° tag to decide whether the dihedral counts;
+     - `rule-changes.md` RC24;
+     - the roadmap's C3 row and its decision (M49);
+     - `shaker_reference.md` (`compare_bonded`).
 
 ## Not in Phase 3
 
@@ -493,6 +745,19 @@ Each step ends with its tests passing, for you to review.
   schemas start from Phase 0's, which predate G, M43, M44 and S16: D3 has no limit of 6 actions any more and may add
   a bond (R41); code, not the model, writes why an alternative was rejected; and Phase 0's `D3_raw.md` still says a
   borderline torsion waits for iteration 4 without the exception of M44.
+  - **A crash that nothing repairs** (found 2026-12-20; K, step 7). On 1MNA with the ARO2 and ARO3 types swapped, a
+    `scale_k` step on two S08 ring angles crashed at iteration 9. Type 10 didn't apply, so the run ended
+    `not_acceptable`, and its summary named the crashed itp. Since step 7 the orchestrator goes back to the last
+    stable itp (M48). Phase 4 inherits this:
+    - D3's digest must say when the orchestrator went back to an earlier itp (`went_back` in the journal,
+      `undone` in the history), and which changes are refused (S16, M48);
+    - the model has remedies the RulesDecider doesn't use (`remove_term`, another quadruplet; R16, F), so it may
+      repair some of these crashes itself;
+    - one 200 ns run is a noisy stability verdict (1MNA test D: stable once, crashed at 132 ns once). A model
+      shouldn't read a stable run as proof that a borderline change is safe.
+  - **Dihedrals in C3** (L, M49, step 8). Phase 0's prompts and scenarios exempt every multimodal term. D3's digest
+    must show a failing multimodal dihedral as failing, judged by OC only, and say why a dihedral with a near-linear
+    angle of its own is left out.
 - **Phase 6:** the CLI, the markdown report and notebook, and packaging. Phase 3 ends with the outcome and a JSON
   summary.
 - **Phase 5:** the hold-out molecules.

@@ -230,6 +230,16 @@ class TestD3:
         assert step == [] and "no type-1 angle" in diagnosis
         assert chain.step() == []
 
+    def test_after_going_back(self):  # M48, G
+        # The unstable run was undone: the step is planned from the run
+        # before it, without its changes and without a repair.
+        chain = Chain().run().run("ABC", "BCD", off=["A-B-C-D"])
+        chain.run("ABC", "BCD", "ABCD", stable=False)
+        chain.runs[-1].undone = 2
+        assert not chain.policy.repairing
+        step, diagnosis = RulesDecider().step(chain.policy)
+        assert step == [] and "set_type10" not in diagnosis
+
     def test_an_action_the_whole_step_refuses_waits(self):  # G, R30
         # A-B-C and A-C-D, which skips B over it, both fail and both are
         # additions; the policy refuses the two together, so the second waits.

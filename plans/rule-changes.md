@@ -651,3 +651,41 @@ the 1MNA smoke run of Phase 3 step 5, D05 (AMD1-ARO1-ARO3-ARO2, OC 0.34) goes fr
 label stays `not_acceptable`, as three other terms fail.
 
 **Hold-out.** Not run.
+
+## RC23. An unstable run that nothing repairs is undone (2026-12-20, M48)
+
+**What changed** (`SKILL.md` steps 5 and 6; rule-classification S16; `orchestrator.py`,
+`policy.py` finding S16, `deciders.py`, `criteria.py`).
+
+| | before | after |
+|---|---|---|
+| an unstable run that type 10 can't repair (no type-1 angle a dihedral runs through) | the run ends `not_acceptable` (M39) | the run goes back to the last stable run, and D3 plans from that run's topology and comparison |
+| an unstable run whose itp was itself a type-10 repair | another repair if one applies, else the end | the run goes back |
+| the unstable itp differed from the one gone back to by one change (a term added or removed, a reference or k moved, a term made type 10) | – | that change isn't made again, whatever the step size |
+| … by several changes | – | some can come back, one at a time; a step that would give the model all of them again is refused |
+| a reference or k after an undone move | – | can't go past the value of the itp gone back to in the same direction again; the other way is allowed |
+| the first run unstable, or the 10th | the end | the end; the message names the last stable itp, if any |
+| `summary.json` | `itp` is the last run's, even if it crashed | also `last_stable_itp`; a run that ends on an unstable itp names it as the model to use |
+| the history the rules read (R19, R02, S16) and C2's and C5's comparisons | every run | the runs that weren't gone back past |
+| `state.json` | – | `undone` in each run gone back past: the iteration the run went back to |
+
+**Why** (the run itself). On 1MNA with the ARO2 and ARO3 types swapped, iteration 9 lowered k on two S08 ring
+angles and its run crashed at 76.6 ns. Type 10 repairs only an angle that a dihedral runs through, so nothing was
+left, and the run ended with the crashed itp as its result; iteration 8's stable itp was named nowhere. Any step can
+make a run unstable, an addition as well as a refinement (1MNA test E). Going back needs no run of its own, since
+the stable itp has run already, but the unstable run still counts towards the 10 iterations. A smaller step in the
+same direction stays refused: the size of a step is set by the run (R35, R36), not by the decider. A crash doesn't
+say which change caused it (LINCS warnings and crash files show where the molecule blew up, not why, and `runSim`
+keeps only their number), so only the unstable itp itself is refused, and the changes of a step come back one at a
+time until the runs show the culprit. Running the crashed itp again with another seed wasn't adopted: an itp that
+crashes about once in 200 ns would often pass the second time.
+
+**Test set.** The Phase 0 scorer's verdicts don't change (19 of 19 accepted); none of its scenarios follows an
+unstable run. The swapped 1MNA run, judged again from run 9 by the orchestrator on a copy: it goes back to
+iteration 8, refuses `scale_k` on A11 and A12 together, and plans iteration 10 with `scale_k` A11 alone, the last
+iteration (not simulated). If it is stable the label stays `not_acceptable`, with C3 failing on AMD1-ARO2,
+AMD1-ARO3 and ARO2-CO1-ARO3 as in the exit's 1MNA; if it crashes, iteration 8's itp is `last_stable_itp`. With
+each change refused (the first version), the run ended at iteration 9 with iteration 8's itp. None of the six exit
+molecules had an unstable run, so their results don't change.
+
+**Hold-out.** Not run.

@@ -327,6 +327,7 @@ SAME = (
     "iterations",
     "itp",
     "last_passing_itp",
+    "last_stable_itp",
     "history",
     "reruns",
     "unfixable",
@@ -462,16 +463,27 @@ class TestNotAcceptable:
         reasons = [unfixable["own"], *unfixable["alternatives"].values()]
         assert not any(r.startswith("S10") for r in reasons)
 
-    def test_crash_without_a_repair(self, tmp_path, inputs):  # M39, R16
-        def behaviour(topology, run_dir):
-            found = chain_cg()(topology, run_dir)
-            return found | {"crash": topology.find("ABC") is not None}
-
-        summary = parameterize(tmp_path / "p", inputs, FakeOperations(behaviour))
+    def test_crash_with_nothing_left_after_going_back(self, tmp_path, inputs):
+        # M39, M48: as on 1MNA, a lower k crashes, no dihedral runs through the
+        # angle to repair, and nothing else is left once the run goes back.
+        summary = parameterize(
+            tmp_path / "p", inputs, FakeOperations(TestGoingBack.scaled_crash)
+        )
         assert summary["label"] == "not_acceptable"
-        assert "C1 fail" in summary["message"]
-        assert [h["status"] for h in summary["history"]] == ["finished", "crashed"]
-        assert summary["itp"] == f"cg/failed_1_20261219_000001/{ITP}"
+        assert summary["message"].startswith(
+            "no allowed change is left to make (M39); C1 fail"
+        )
+        assert summary["message"].endswith(
+            f"the last stable itp is iteration 2's, cg/iter_1_20261219_000001/{ITP}: "
+            "use it (M48)"
+        )
+        assert steps(tmp_path / "p")[2] == ("D3", 3, ["scale_k A01"])
+        assert [h["undone"] for h in summary["history"]] == [None, None, 2]
+        assert summary["itp"] == f"cg/failed_2_20261219_000002/{ITP}"
+        assert summary["last_stable_itp"] == f"cg/iter_1_20261219_000001/{ITP}"
+        [unfixable] = summary["unfixable"]  # from iteration 2's run
+        assert unfixable["term"] == "A-B-C"
+        assert unfixable["own"].startswith("S16 A-B-C: iteration 3 lowered its k")
 
 
 class TestGates:
@@ -642,9 +654,9 @@ class TestCrashes:
             == st["runs"][2]["rerun_failed"]["folder"]
         )
 
-    def test_the_last_itp_that_passed(self, tmp_path, inputs):
-        # The rerun of iteration 3 crashes, and so does the repaired itp:
-        # nothing is left to repair.
+    def test_the_last_itp_that_passed(self, tmp_path, inputs):  # F, M48
+        # The rerun of iteration 3 crashes, and so does the repaired itp: the
+        # run goes back past iteration 3, whose itp passed in its own run.
         def where(run_dir, funct):
             return (run_dir.name == "r2" and funct == 1) or (
                 run_dir.name == "cg" and funct == 10
@@ -659,6 +671,101 @@ class TestCrashes:
         assert summary["label"] == "not_acceptable"
         assert summary["itp"] == f"cg/failed_3_20261219_000003/{ITP}"
         assert summary["last_passing_itp"] == f"cg/iter_2_20261219_000002/{ITP}"
+        assert summary["last_stable_itp"] == f"cg/iter_1_20261219_000001/{ITP}"
+        assert [h["undone"] for h in summary["history"]] == [None, None, 2, 2]
+
+
+class TestGoingBack:  # M48
+    @staticmethod
+    def angle_crash(topology, run_dir):
+        """Crash while the topology has the angle A-B-C; no dihedral needed."""
+        found = chain_cg()(topology, run_dir)
+        return found | {"crash": topology.find("ABC") is not None}
+
+    @staticmethod
+    def scaled_crash(topology, run_dir):
+        """A-B-C too narrow, and a crash once its k was scaled; no proper needed."""
+        needs = {"A-B-C": "angle", "B-C-D": "angle"}
+        found = chain_cg(needs=needs, always=["A-B-C:narrow"])(topology, run_dir)
+        angle = topology.find("ABC")
+        scaled = angle is not None and any(c.rule == "R36" for c in angle.changes)
+        return found | {"crash": scaled}
+
+    def test_a_crash_without_a_repair(self, tmp_path, inputs):
+        # Iteration 2's two angles crash together, and no dihedral runs through
+        # them: back to iteration 1. They come back one at a time: A-B-C alone
+        # crashes, back to iteration 1 again; B-C-D alone runs stable.
+        summary = parameterize(tmp_path / "p", inputs, FakeOperations(self.angle_crash))
+        statuses = [(h["status"], h["undone"]) for h in summary["history"]]
+        assert statuses == [
+            ("finished", None),
+            ("crashed", 1),
+            ("crashed", 1),
+            ("finished", None),
+        ]
+        backs = [e for e in journal(tmp_path / "p") if e["event"] == "went_back"]
+        assert [(e["iteration"], e["to"], e["undone"]) for e in backs] == [
+            (2, 1, [2]),
+            (3, 1, [3]),
+        ]
+        assert backs[0]["itp"] == f"cg/iter_0_20261219_000000/{ITP}"
+        found = steps(tmp_path / "p")
+        assert found[1] == ("D2", 2, ["add_angle A01", "add_angle A02"])
+        assert found[2] == ("D3", 3, ["add_angle A01"])
+        assert found[3] == ("D3", 4, ["add_angle A02"])
+        with Parameterization.open(tmp_path / "p") as p:
+            fourth = p.topology(4)
+        assert fourth.find("ABC") is None and fourth.find("BCD") is not None
+        # The last run was stable: the message names no other itp.
+        assert summary["last_stable_itp"] == summary["itp"]
+        assert "M48" not in summary["message"]
+
+    def test_a_crash_in_the_first_run(self, tmp_path, inputs):
+        def behaviour(topology, run_dir):
+            return chain_cg()(topology, run_dir) | {"crash": True}
+
+        summary = parameterize(tmp_path / "p", inputs, FakeOperations(behaviour))
+        assert summary["label"] == "not_acceptable" and summary["iterations"] == 1
+        assert summary["message"].endswith(
+            "no run was stable, so there is no itp to use"
+        )
+        assert summary["last_stable_itp"] is None
+        assert summary["history"][0]["undone"] is None
+
+    def test_a_repair_that_is_unstable_too(self, tmp_path, inputs):  # R16
+        def behaviour(topology, run_dir):
+            found = chain_cg()(topology, run_dir)
+            return found | {"crash": topology.find("ABCD") is not None}
+
+        summary = parameterize(tmp_path / "p", inputs, FakeOperations(behaviour))
+        found = steps(tmp_path / "p")
+        assert found[2] == ("D3", 3, ["add_proper D01"])
+        assert found[3] == ("D3", 4, ["set_type10 A01", "set_type10 A02"])
+        assert [h["undone"] for h in summary["history"]] == [None, None, 2, 2]
+        assert summary["label"] == "not_acceptable"
+        assert summary["last_stable_itp"] == f"cg/iter_1_20261219_000001/{ITP}"
+        assert "the last stable itp is iteration 2's" in summary["message"]
+
+    def test_the_iteration_limit_on_a_crash(self, tmp_path, inputs):  # S10
+        # A-B-C's k is scaled in every iteration, and the 10th run crashes: no
+        # iteration is left to go back in, but the message names the 9th itp.
+        runs = []
+
+        def behaviour(topology, run_dir):
+            runs.append(run_dir)
+            width = "A-B-C:narrow" if len(runs) % 2 else "A-B-C:narrower"
+            found = chain_cg(always=[width])(topology, run_dir)
+            return found | {"crash": len(runs) == 10}
+
+        summary = parameterize(tmp_path / "p", inputs, FakeOperations(behaviour))
+        assert summary["label"] == "not_acceptable" and summary["iterations"] == 10
+        assert "M39" not in summary["message"]
+        assert summary["message"].endswith(
+            f"the last stable itp is iteration 9's, cg/iter_8_20261219_000008/{ITP}: "
+            "use it (M48)"
+        )
+        assert summary["last_stable_itp"] == f"cg/iter_8_20261219_000008/{ITP}"
+        assert not any(e["event"] == "went_back" for e in journal(tmp_path / "p"))
 
 
 class TestNextStageEarly:  # M44
@@ -748,6 +855,7 @@ SCENARIOS = {
     "accepted": lambda: chain_cg(),
     "stuck": lambda: chain_cg(always=["A-B-C-D"]),
     "rerun_crash": lambda: TestCrashes.crash_with_type_1(lambda d: d.name == "r2"),
+    "went_back": lambda: TestGoingBack.angle_crash,
 }
 
 
@@ -764,6 +872,8 @@ class TestResume:
             ("stuck", ("compare_missing", 4)),  # while measuring the alternatives
             ("stuck", ("analyse", 3)),
             ("rerun_crash", ("run", 6)),  # the first run after the repair
+            ("went_back", ("run", 3)),  # the first run after going back
+            ("went_back", ("run", 4)),  # the first run after going back again
         ],
     )
     def test_same_outcome_as_without_interruption(
@@ -783,6 +893,31 @@ class TestResume:
         assert steps(tmp_path / "cut") == steps(tmp_path / "whole")
         events = [e["event"] for e in journal(tmp_path / "cut")]
         assert "error" in events and "resumed" in events
+
+    def test_right_after_going_back(self, tmp_path, inputs):  # M48
+        class Interrupting(RulesDecider):
+            """Killed at the D4 after run 2, once the run has gone back."""
+
+            d4 = 0
+
+            def decide(self, question):
+                self.d4 += question.point == "D4"
+                if self.d4 == 2:
+                    raise Interrupted("D4")
+                return super().decide(question)
+
+        behaviour = TestGoingBack.angle_crash
+        whole = parameterize(tmp_path / "whole", inputs, FakeOperations(behaviour))
+        with pytest.raises(Interrupted):
+            parameterize(
+                tmp_path / "cut", inputs, FakeOperations(behaviour), Interrupting()
+            )
+        assert state(tmp_path / "cut")["runs"][1]["undone"] == 1
+        again = resume(tmp_path / "cut", FakeOperations(behaviour))
+        assert {k: again[k] for k in SAME} == {k: whole[k] for k in SAME}
+        assert steps(tmp_path / "cut") == steps(tmp_path / "whole")
+        backs = [e for e in journal(tmp_path / "cut") if e["event"] == "went_back"]
+        assert [e["iteration"] for e in backs] == [2, 3]  # not again on the resume
 
     def test_a_run_started_but_not_recorded(self, tmp_path, inputs):
         with pytest.raises(Interrupted):

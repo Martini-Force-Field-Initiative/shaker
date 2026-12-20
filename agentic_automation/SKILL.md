@@ -283,6 +283,12 @@ Diagnose before changing anything. Typical fixes, in order of preference:
 3. **Width mismatch.** Scale k by (σ_CG/σ_AA)².
 4. **Near-linear instability.** When a run shows it (crash, LINCS warnings) or a dihedral is added
    through a near-linear angle, move that angle to restricted bending (type 10) or choose another one.
+   If the run became unstable and no such angle explains it, or type 10 didn't help, go back to the
+   last itp whose run was stable (it has run already, so plan from its results), and don't build the
+   unstable itp again. If it differed from that itp by one change, don't make that change again, not
+   even by a smaller step. If by several, a crash doesn't tell which one caused it: bring them back one
+   at a time, and leave out any that is unstable on its own. The unstable runs still count toward the
+   10 iterations.
 
 Don't let a term oscillate: its reference or k may change direction once (up, then down), never back
 a second time, and a term removed in an earlier iteration isn't added again (replacing a term within
@@ -323,7 +329,8 @@ tried):
 If you stop at the 10-iteration limit, or with nothing left to change, while a criterion still fails
 (SASA ✗, mean overlap below 0.50, a unimodal term ✗ or `mean-off`, an unstable run), report the model
 as not acceptable yet, with what's left; don't present it as finished. Running the same itp again
-won't fix it.
+won't fix it. If the last run was unstable, the model to use is the last itp whose run was stable: name
+it in the report and leave it at `CG_WAT/initial_CG.itp`.
 
 An overlap plateau never overrides an open unimodal ✗/`mean-off` term. Before calling such a term
 unfixable, measure up to 3 alternative coordinates for the same degree of freedom (all that exist,

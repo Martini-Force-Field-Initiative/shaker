@@ -388,6 +388,15 @@ class TestPlateau:  # C5, S12
         result_ = outcome(GATES, CANDIDATES, improving, [result()], changes_left=False)
         assert result_.label == "accepted"
 
+    def test_after_going_back(self):  # M48
+        # The run that crashed was undone: the new run is compared with the
+        # one it was planned from.
+        crashed = Run(topology(1), result={"ok": False, "stages": {}}, undone=1)
+        runs = [run(overlap=0.80), crashed, run(overlap=0.805, version=2)]
+        assert status(criteria(CANDIDATES, runs), "C5") == "pass"
+        crashed.undone = None
+        assert status(criteria(CANDIDATES, runs), "C5") == "unknown"
+
     def test_never_over_a_failing_term(self):  # S12
         runs = [run(), run(version=1, A_B_C=(0.5, False))]
         result_ = outcome(GATES, CANDIDATES, runs, [result()], changes_left=False)

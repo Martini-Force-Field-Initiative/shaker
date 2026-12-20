@@ -207,13 +207,15 @@ def criteria(candidates, runs, changes_left=True):
     candidates : Candidates
         Everything the comparisons cover.
     runs : list of Run
-        Every iteration so far, in order.
+        Every iteration so far, in order. C2 and C5 leave out the runs that
+        the orchestrator went back past (M48), unless it is the last run.
     changes_left : bool
         False when no allowed change is left to make after the last run: then
         C5 holds, as running the same itp again would only repeat it (M38),
         and SASA within 10 % counts as justified once C1, C3 and C4 have held
         (M41).
     """
+    runs = [run for run in runs[:-1] if run.undone is None] + list(runs[-1:])
     i = len(runs) - 1
     return [
         _stability(runs[i]),

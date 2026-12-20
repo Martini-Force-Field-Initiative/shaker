@@ -600,6 +600,111 @@ class TestOscillation:  # S16, M42, M46
         assert held.errors(shift) == set()
 
 
+class TestUndone:  # M48: the runs the orchestrator went back past
+    @staticmethod
+    def undone(chain, *terms, off=(), to=1):
+        """An unstable run with these terms (or this topology), undone back to `to`."""
+        chain.run(*terms, off=off, stable=False)
+        chain.runs[-1].undone = to
+        return chain
+
+    def test_the_step_starts_from_the_last_kept_run(self):
+        chain = self.undone(Chain().run("ABC"), "ABC", "BCD")
+        policy = Policy(chain.candidates, chain.start, chain.runs)
+        assert policy.iteration == 3 and policy.kept == chain.runs[:1]
+        assert policy.topology is chain.runs[0].topology
+        assert policy.comparison is chain.runs[0].comparison
+        assert not policy.repairing
+
+    def test_an_undone_addition_isnt_made_again(self):
+        chain = self.undone(Chain().run("ABC"), "ABC", "BCD")
+        [error] = chain.check(("add_angle", "BCD")).errors
+        assert error.rule == "S16" and error.message == (
+            "iteration 2 added it, and its run was unstable; the run went back to "
+            "iteration 1's itp, and the change isn't made again (M48)"
+        )
+        assert chain.errors(("add_angle", "DEF")) == set()
+        allowed = Policy(chain.candidates, chain.start, chain.runs).allowed
+        assert "add_angle" not in allowed(chain.candidates.find("BCD").id)
+
+    def test_an_undone_removal_isnt_made_again(self):
+        chain = self.undone(Chain().run("ABC", "BCD"), "ABC")
+        assert chain.errors(("remove_term", "BCD")) == {"S16"}
+        assert chain.errors(("remove_term", "ABC")) == set()
+
+    def test_an_undone_move_isnt_made_again_not_even_smaller(self):
+        chain = Chain().run("ABC")
+        lower = chain.topology("ABC")
+        lower.find("ABC").k = chain.runs[0].topology.find("ABC").k - 1.0
+        self.undone(chain, lower)
+        record = next(r for r in chain.runs[0].comparison if r["term"] == "A-B-C")
+        record["sd"] = 0.9 * record["ref_sd"]  # down, by less than the undone step
+        [error] = chain.check(("scale_k", "ABC")).errors
+        assert error.rule == "S16" and "iteration 2 lowered its k" in error.message
+        record["sd"] = 1.2 * record["ref_sd"]  # up
+        assert chain.errors(("scale_k", "ABC")) == set()
+
+    def test_an_undone_reference_shift_isnt_made_again(self):
+        chain = Chain().run("ABC", off=["A-B-C"])  # CG 70° for AA 100°: up
+        higher = chain.topology("ABC")
+        higher.find("ABC").ref += 10
+        self.undone(chain, higher)
+        [error] = chain.check(("shift_ref", "ABC")).errors
+        assert "iteration 2 raised its reference" in error.message
+
+    def test_an_undone_type10_isnt_made_again(self):  # R16
+        # Iteration 2 made A-B-C type 10 and was undone; iteration 3, from
+        # iteration 1, is unstable too: the same repair isn't made again.
+        chain = Chain().run("ABC", "BCD", "ABCD")
+        ten = chain.topology("ABC", "BCD", "ABCD")
+        ten.find("ABC").funct = 10
+        self.undone(chain, ten)
+        chain.run("ABC", "BCD", "ABCD", stable=False)
+        assert Policy(chain.candidates, chain.start, chain.runs).repairing
+        [error] = chain.check(("set_type10", "ABC")).errors
+        assert "iteration 2 made it type 10" in error.message
+        assert chain.errors(("set_type10", "BCD")) == set()
+
+    def test_several_changes_come_back_one_at_a_time(self):
+        chain = self.undone(Chain().run(), "ABC", "BCD")
+        assert chain.errors(("add_angle", "ABC")) == set()
+        assert chain.errors(("add_angle", "BCD")) == set()
+        [error] = chain.check(("add_angle", "ABC"), ("add_angle", "BCD")).errors
+        assert error.rule == "S16" and error.terms == ["A-B-C", "B-C-D"]
+        assert error.message.startswith(
+            "with this step the model would have every change of iteration 2's itp "
+            "again (added A-B-C, added B-C-D), whose run was unstable"
+        )
+        # A-B-C came back alone and its run was stable: B-C-D would rebuild the
+        # itp that crashed.
+        chain.run("ABC")
+        [error] = chain.check(("add_angle", "BCD")).errors
+        assert error.rule == "S16" and error.terms == ["B-C-D"]
+
+    def test_a_direction_counts_from_the_itp_gone_back_to(self):
+        # k was lowered and undone, then raised well above where it was: a
+        # step down that stays above it is allowed, one below it isn't.
+        chain = Chain().run("ABC")
+        k = chain.runs[0].topology.find("ABC").k
+        lower, higher = chain.topology("ABC"), chain.topology("ABC")
+        lower.find("ABC").k, higher.find("ABC").k = k - 1.0, 2 * k
+        self.undone(chain, lower)
+        chain.run(higher)
+        record = next(r for r in chain.runs[-1].comparison if r["term"] == "A-B-C")
+        record["sd"] = 0.9 * record["ref_sd"]  # 2k · 0.81, above k
+        assert chain.errors(("scale_k", "ABC")) == set()
+        record["sd"] = 0.5 * record["ref_sd"]  # 2k · 0.25, below k
+        assert chain.errors(("scale_k", "ABC")) == {"S16"}
+
+    def test_the_rules_read_only_the_kept_runs(self):  # R19
+        # A-C is off in both runs, but the only run in which the angle A-B-C
+        # was there to hold it was undone: no evidence for a 1-3 bond.
+        chain = self.undone(Chain().run(off=["A-C"]), "ABC", off=["A-C"])
+        assert chain.errors(("add_1_3_bond", "AC")) == {"R19"}
+        chain.runs[-1].undone = None
+        assert chain.errors(("add_1_3_bond", "AC")) == set()
+
+
 class TestRigidUnits:
     def setup_method(self):
         """B, C, D and E are a unit: B-C-D-E is the hinge's frame, A hangs from it."""
