@@ -22,6 +22,7 @@ from shaker.agent import (
     check_mapping,
     check_units,
     criteria,
+    itp_to_use,
     outcome,
 )
 from shaker.agent.criteria import PRODUCTION_NS
@@ -557,3 +558,82 @@ class TestOutcome:
 
     def test_no_run_yet(self):
         assert outcome(GATES, CANDIDATES, []).label is None
+
+
+class TestItpToUse:  # U, M33, M48
+    """The last stable itp, unless an earlier stable one is clearly better."""
+
+    def unstable(self):
+        return Run(topology(9), comparison(), result(lincs=3), 101.0, 0.80)
+
+    def test_no_stable_run(self):
+        assert itp_to_use(CANDIDATES, [self.unstable()]) is None
+
+    def test_the_last_stable_one(self):
+        runs = [run(overlap=0.80), run(overlap=0.81, version=1), self.unstable()]
+        assert itp_to_use(CANDIDATES, runs) == 2
+
+    def test_within_the_margins(self):  # same failing term, 0.009 more overlap
+        runs = [
+            run(overlap=0.809, A_B=(0.5, False)),
+            run(overlap=0.80, A_B=(0.5, False)),
+        ]
+        assert itp_to_use(CANDIDATES, runs) == 2
+
+    def test_a_higher_overlap(self):  # same failing term, 0.01 more overlap
+        runs = [
+            run(overlap=0.81, A_B=(0.5, False)),
+            run(overlap=0.80, A_B=(0.5, False)),
+        ]
+        assert itp_to_use(CANDIDATES, runs) == 1
+
+    def test_a_better_sasa_band(self):
+        runs = [run(sasa=103.0), run(sasa=107.0)]
+        assert itp_to_use(CANDIDATES, runs) == 1
+
+    def test_a_term_fixed(self):
+        runs = [run(B_C=(0.5, False)), run(A_B=(0.5, False), B_C=(0.5, False))]
+        assert itp_to_use(CANDIDATES, runs) == 1
+
+    def test_fixed_only_past_the_margin(self):  # OC 0.66 passes, but isn't 0.67
+        runs = [
+            run(A_B=(0.66, False), B_C=(0.5, False)),
+            run(A_B=(0.5, False), B_C=(0.5, False)),
+        ]
+        assert itp_to_use(CANDIDATES, runs) == 2
+
+    def test_fixed_and_broken(self):  # one term fixed, another broken
+        runs = [run(B_C=(0.5, False)), run(A_B=(0.5, False))]
+        assert itp_to_use(CANDIDATES, runs) == 2
+
+    def test_mean_off_isnt_fixed(self):  # OC 0.90, but its mean is off
+        runs = [run(A_B=(0.9, True)), run(A_B=(0.5, False))]
+        assert itp_to_use(CANDIDATES, runs) == 2
+
+    def test_a_worse_sasa_band(self):  # fewer failing terms, but SASA beyond 10 %
+        runs = [run(sasa=112.0), run(sasa=104.0, A_B=(0.5, False))]
+        assert itp_to_use(CANDIDATES, runs) == 2
+
+    def test_c4_lost(self):
+        runs = [run(overlap=0.49), run(overlap=0.60, A_B=(0.5, False))]
+        assert itp_to_use(CANDIDATES, runs) == 2
+
+    def test_unstable_and_undone_runs_are_left_out(self):
+        undone = run(overlap=0.90)
+        undone.undone = 1
+        runs = [run(overlap=0.80, A_B=(0.5, False)), undone, self.unstable()]
+        assert itp_to_use(CANDIDATES, runs) == 1
+
+    def test_of_several(self):  # fewest failing, then overlap, then the later
+        bad = {"A_B": (0.5, False), "B_C": (0.5, False), "C_D": (0.5, False)}
+        runs = [
+            run(overlap=0.85, C_D=(0.5, False)),
+            run(overlap=0.82),
+            run(overlap=0.82, version=1),
+            run(overlap=0.80, **bad),
+        ]
+        assert itp_to_use(CANDIDATES, runs) == 3
+
+    def test_missing_data(self):  # an earlier run without SASA can't be better
+        runs = [run(sasa=None), run(A_B=(0.5, False))]
+        assert itp_to_use(CANDIDATES, runs) == 2

@@ -15,6 +15,7 @@ from .criteria import (
     check_mapping,
     check_units,
     criteria,
+    itp_to_use,
     outcome,
 )
 from .deciders import Question, ReplayDecider, RulesDecider
@@ -52,6 +53,7 @@ __all__ = [
     "check_units",
     "criteria",
     "estimate",
+    "itp_to_use",
     "outcome",
     "reproduced",
     "start_topology",

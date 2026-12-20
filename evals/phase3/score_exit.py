@@ -95,8 +95,9 @@ def details(mol, s):
     if s["caveats"]:
         lines += ["", "Caveats:"] + [f"- {c}" for c in s["caveats"]]
     lines += ["", f"itp: `{s['itp']}`"]
-    if s.get("last_stable_itp") and s["last_stable_itp"] != s["itp"]:  # M48
-        lines.append(f"last stable itp: `{s['last_stable_itp']}`")
+    use = s.get("itp_to_use", s.get("last_stable_itp"))  # M51; M48 before it
+    if use and use != s["itp"]:
+        lines.append(f"itp to use: `{use}`")
     if s["last_passing_itp"]:
         lines.append(f"last passing itp: `{s['last_passing_itp']}`")
     return "\n".join(lines)

@@ -40,7 +40,15 @@ from pathlib import Path
 
 from ..system_builders import iteration_history
 from . import operations as default_operations
-from .criteria import Check, Outcome, check_mapping, check_units, criteria, outcome
+from .criteria import (
+    Check,
+    Outcome,
+    check_mapping,
+    check_units,
+    criteria,
+    itp_to_use,
+    outcome,
+)
 from .deciders import (
     Question,
     RulesDecider,
@@ -705,16 +713,19 @@ class Orchestrator:
     def _finish(self, result):
         """`summary.json`, then the outcome in `state.json`."""
         st = self.state
-        if self.runs and self.runs[-1].stable is False:
-            stable = self._last_stable()
+        n, stable, note = self._to_use(result), self._last_stable(), None
+        if self.runs and self.runs[-1].stable is False and n is None:
+            note = "no run was stable, so there is no itp to use"
+        elif n is not None and n != stable:
+            note = self._better(n, stable)
+        elif n is not None and n != len(self.runs):
             note = (
-                "no run was stable, so there is no itp to use"
-                if stable is None
-                else f"the last stable itp is iteration {stable}'s, "
-                f"{st['runs'][stable - 1]['folder']}/{ITP}: use it (M48)"
+                f"the last stable itp is iteration {n}'s, "
+                f"{st['runs'][n - 1]['folder']}/{ITP}: use it (M48)"
             )
+        if note:
             result = replace(result, message=f"{result.message}; {note}")
-        summary = self._summary(result)
+        summary = self._summary(result, n)
         _write(self.p.path / "summary.json", _dumps(summary))
         st["outcome"] = {
             "label": result.label,
@@ -727,17 +738,20 @@ class Orchestrator:
         st["stage"] = "done"
         self._save()
 
-    def _summary(self, result):
-        """What `summary.json` holds (plans/phase3-plan.md, "Not in Phase 3")."""
+    def _summary(self, result, to_use=None):
+        """
+        What `summary.json` holds (plans/phase3-plan.md, "Not in Phase 3"):
+        `itp` is the last run's, `itp_to_use` the one to use (U).
+        """
         st, runs = self.state, self.runs
-        itp = passing = stable = None
+        itp = passing = use = None
         if st["runs"]:
             itp = f"{st['runs'][-1]['folder']}/{ITP}"
             good = [r for r in st["runs"] if r.get("passed")]
             if good and good[-1] is not st["runs"][-1]:
                 passing = f"{good[-1]['folder']}/{ITP}"
-        if (n := self._last_stable()) is not None:
-            stable = f"{st['runs'][n - 1]['folder']}/{ITP}"
+        if to_use is not None:
+            use = f"{st['runs'][to_use - 1]['folder']}/{ITP}"
         history = []
         for i, run in enumerate(runs):
             c3 = criteria(self.candidates, runs[: i + 1])[2]
@@ -773,7 +787,7 @@ class Orchestrator:
             "iterations": len(st["runs"]),
             "itp": itp,
             "last_passing_itp": passing,
-            "last_stable_itp": stable,
+            "itp_to_use": use,
             "history": history,
             "reruns": [
                 {
@@ -795,6 +809,32 @@ class Orchestrator:
             "re_asks": sum(e["attempt"] > 1 for e in decisions),
             "wall_s": round(st["wall_s"] + time.monotonic() - self._mark, 1),
         }
+
+    def _to_use(self, result):
+        """
+        The iteration whose itp to use (U): the last one when the model is
+        accepted, else as `itp_to_use` says; None if there is none.
+        """
+        if not self.runs:
+            return None
+        if result.label in ("accepted", "accepted_with_caveats"):
+            return len(self.runs)
+        return itp_to_use(self.candidates, self.runs)
+
+    def _better(self, n, stable):
+        """Why an earlier itp is used than the last stable one (U)."""
+        found, last = self.runs[n - 1], self.runs[stable - 1]
+        failing = [
+            len(criteria(self.candidates, self.runs[:k])[2].terms) for k in (n, stable)
+        ]
+        terms = "failing term" if failing[0] == 1 else "failing terms"
+        return (
+            f"iteration {n}'s itp, {self.state['runs'][n - 1]['folder']}/{ITP}, is "
+            f"clearly better than the last stable one (iteration {stable}): "
+            f"{failing[0]} {terms} against {failing[1]}, mean overlap "
+            f"{found.overlap:.3f} against {last.overlap:.3f}, SASA {found.sasa:.1f} % "
+            f"against {last.sasa:.1f} % of AA; use it (U)"
+        )
 
     def _last_stable(self):
         """

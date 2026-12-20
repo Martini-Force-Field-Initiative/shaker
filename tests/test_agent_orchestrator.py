@@ -327,7 +327,7 @@ SAME = (
     "iterations",
     "itp",
     "last_passing_itp",
-    "last_stable_itp",
+    "itp_to_use",
     "history",
     "reruns",
     "unfixable",
@@ -480,7 +480,7 @@ class TestNotAcceptable:
         assert steps(tmp_path / "p")[2] == ("D3", 3, ["scale_k A01"])
         assert [h["undone"] for h in summary["history"]] == [None, None, 2]
         assert summary["itp"] == f"cg/failed_2_20261219_000002/{ITP}"
-        assert summary["last_stable_itp"] == f"cg/iter_1_20261219_000001/{ITP}"
+        assert summary["itp_to_use"] == f"cg/iter_1_20261219_000001/{ITP}"
         [unfixable] = summary["unfixable"]  # from iteration 2's run
         assert unfixable["term"] == "A-B-C"
         assert unfixable["own"].startswith("S16 A-B-C: iteration 3 lowered its k")
@@ -671,7 +671,7 @@ class TestCrashes:
         assert summary["label"] == "not_acceptable"
         assert summary["itp"] == f"cg/failed_3_20261219_000003/{ITP}"
         assert summary["last_passing_itp"] == f"cg/iter_2_20261219_000002/{ITP}"
-        assert summary["last_stable_itp"] == f"cg/iter_1_20261219_000001/{ITP}"
+        assert summary["itp_to_use"] == f"cg/iter_1_20261219_000001/{ITP}"
         assert [h["undone"] for h in summary["history"]] == [None, None, 2, 2]
 
 
@@ -717,7 +717,7 @@ class TestGoingBack:  # M48
             fourth = p.topology(4)
         assert fourth.find("ABC") is None and fourth.find("BCD") is not None
         # The last run was stable: the message names no other itp.
-        assert summary["last_stable_itp"] == summary["itp"]
+        assert summary["itp_to_use"] == summary["itp"]
         assert "M48" not in summary["message"]
 
     def test_a_crash_in_the_first_run(self, tmp_path, inputs):
@@ -729,7 +729,7 @@ class TestGoingBack:  # M48
         assert summary["message"].endswith(
             "no run was stable, so there is no itp to use"
         )
-        assert summary["last_stable_itp"] is None
+        assert summary["itp_to_use"] is None
         assert summary["history"][0]["undone"] is None
 
     def test_a_repair_that_is_unstable_too(self, tmp_path, inputs):  # R16
@@ -743,7 +743,7 @@ class TestGoingBack:  # M48
         assert found[3] == ("D3", 4, ["set_type10 A01", "set_type10 A02"])
         assert [h["undone"] for h in summary["history"]] == [None, None, 2, 2]
         assert summary["label"] == "not_acceptable"
-        assert summary["last_stable_itp"] == f"cg/iter_1_20261219_000001/{ITP}"
+        assert summary["itp_to_use"] == f"cg/iter_1_20261219_000001/{ITP}"
         assert "the last stable itp is iteration 2's" in summary["message"]
 
     def test_the_iteration_limit_on_a_crash(self, tmp_path, inputs):  # S10
@@ -767,8 +767,30 @@ class TestGoingBack:  # M48
             f"the last stable itp is iteration 9's, cg/iter_8_20261219_000008/{ITP}: "
             "use it (M48)"
         )
-        assert summary["last_stable_itp"] == f"cg/iter_8_20261219_000008/{ITP}"
+        assert summary["itp_to_use"] == f"cg/iter_8_20261219_000008/{ITP}"
         assert not any(e["event"] == "went_back" for e in journal(tmp_path / "p"))
+
+    def test_an_earlier_itp_clearly_better(self, tmp_path, inputs):  # U
+        # As above without the crash, and every overlap 0.70 but the 6th run's
+        # 0.80: with the same term failing, the 6th itp is the one to use.
+        runs = []
+
+        def behaviour(topology, run_dir):
+            runs.append(run_dir)
+            width = "A-B-C:narrow" if len(runs) % 2 else "A-B-C:narrower"
+            found = chain_cg(always=[width])(topology, run_dir)
+            return found | {"overlap": 0.80 if len(runs) == 6 else 0.70}
+
+        summary = parameterize(tmp_path / "p", inputs, FakeOperations(behaviour))
+        assert summary["label"] == "not_acceptable" and summary["iterations"] == 10
+        assert summary["itp"] == f"cg/iter_9_20261219_000009/{ITP}"
+        assert summary["itp_to_use"] == f"cg/iter_5_20261219_000005/{ITP}"
+        assert summary["message"].endswith("; use it (U)")
+        assert (
+            f"iteration 6's itp, cg/iter_5_20261219_000005/{ITP}, is clearly better "
+            "than the last stable one (iteration 10): 1 failing term against 1, mean "
+            "overlap 0.800 against 0.700"
+        ) in summary["message"]
 
 
 class TestNextStageEarly:  # M44

@@ -104,7 +104,8 @@ M14).
   goes into `state.json`, so a parameterization with an outcome always has it.
   - **Which itp** (*decided 2026-12-19, user decision*): the itp of the last run, and also the last itp that passed
     C1–C5 in its own run when that is a different one. They differ when the reruns of a passing itp crashed and
-    what followed didn't pass.
+    what followed didn't pass. *Changed 2026-12-20 (M51, `phase4-plan.md` U):* `itp_to_use` names the itp to
+    use, the last stable one unless an earlier stable one is clearly better; it replaces `last_stable_itp` (K).
 
 
 ## The run, stage by stage
@@ -336,7 +337,8 @@ the exit, on 1MNA with the ARO2 and ARO3 bead types swapped (`shaker_agent_work/
    - `summary.json` gets `last_stable_itp`: the newest itp with no crash or LINCS warnings in its own run or its
      reruns.
    - When the run ends with its last run unstable (M39 or the iteration limit), the label and checks stay those
-     of the last run, as now. The message names the last stable itp as the model to use.
+     of the last run, as now. The message names the last stable itp as the model to use. *Since 2026-12-20
+     (M51), the itp to use: the last stable one unless an earlier stable one is clearly better.*
    - Part 1 is needed even with part 2: a crash at iteration 10 leaves no iteration to go back in.
 2. **Go back when no repair applies.**
    - After an unstable run, the repair comes first, as now (`set_type10`, G).

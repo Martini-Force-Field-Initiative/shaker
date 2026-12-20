@@ -482,3 +482,77 @@ def outcome(
         message = f"no allowed change is left to make (M39); {message}"
         return Outcome("not_acceptable", message, checks, caveats, notes)
     return Outcome(None, message, checks, caveats, notes)
+
+
+# ------------------------------------------------------------- the itp to use
+
+
+def itp_to_use(candidates, runs):
+    """
+    The iteration (from 1) whose itp to use when a run ends without being
+    accepted (U): the last stable one, unless an earlier stable one is
+    clearly better; None if no run was stable. Stable: no crash or LINCS
+    warnings in its own run or its reruns, and not gone back past (M48).
+
+    Clearly better than the last stable run, by the margins the criteria use
+    (M33, C5), so that noise doesn't decide:
+
+    - its SASA is in the same band (within 5 %, within 10 %, beyond) or a
+      better one, and C4 doesn't go from pass to fail;
+    - and it fixes more of the last stable run's failing terms than it breaks
+      (fixed: OC ≥ 0.67 and not off; broken: failing in it, not in the last
+      stable run), or, with the same failing terms, its SASA is in a better
+      band or its mean overlap is at least 0.01 higher.
+
+    Of several, the fewest failing terms, then the highest mean overlap, then
+    the later one.
+    """
+    stable = [n for n, r in enumerate(runs, 1) if r.stable and r.undone is None]
+    if not stable:
+        return None
+    last = _standing(candidates, runs[stable[-1] - 1])
+    better = []
+    for n in stable[:-1]:
+        found = _standing(candidates, runs[n - 1])
+        if _clearly_better(found, last):
+            better.append((len(found["failing"]), -found["overlap"], -n))
+    return -min(better)[2] if better else stable[-1]
+
+
+def _band(sasa):
+    """0 within 5 % of AA, 1 within 10 %, 2 beyond (C2)."""
+    off = abs(sasa - 100)
+    return 0 if off <= SASA_OK else 1 if off <= SASA_LIMIT else 2
+
+
+def _standing(candidates, run):
+    """What `itp_to_use` compares, or None when a run lacks the data."""
+    c3 = _terms(candidates, run)
+    if c3.status == "unknown" or None in (run.sasa, run.overlap):
+        return None
+    return {
+        "failing": set(c3.terms) if c3.status == "fail" else set(),
+        "records": {r["term"]: r for r in run.comparison},
+        "band": _band(run.sasa),
+        "overlap": run.overlap,
+    }
+
+
+def _clearly_better(found, last):
+    """Whether one run is clearly better than the last stable one (U)."""
+    if found is None or last is None or found["band"] > last["band"]:
+        return False
+    if last["overlap"] >= OVERLAP_FLOOR > found["overlap"]:
+        return False
+    if found["failing"] == last["failing"]:
+        gain = round(found["overlap"] - last["overlap"], 3)
+        return found["band"] < last["band"] or gain >= PLATEAU
+    fixed = [
+        name
+        for name in last["failing"] - found["failing"]
+        if (r := found["records"].get(name)) is not None
+        and np.isfinite(r["oc"])
+        and round(r["oc"], 2) >= OC_MARGIN
+        and not is_off(r)
+    ]
+    return len(fixed) > len(found["failing"] - last["failing"])

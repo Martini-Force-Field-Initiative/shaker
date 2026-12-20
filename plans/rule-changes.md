@@ -728,3 +728,24 @@ step). Both were rerun in `dev`, and both ended `not_acceptable` at the 10-itera
   C3 failed on 16 terms instead of 13 (`phase3-plan.md`, step 8).
 
 **Hold-out.** Not run.
+
+## RC25. The itp to use (2026-12-20, M51)
+
+**What changed** (`SKILL.md` step 6; `criteria.py` `itp_to_use`, `orchestrator.py`).
+
+| | before | after |
+|---|---|---|
+| the model to use when a run ends without being accepted | the last run's itp, or the last stable one if the last run was unstable (M48) | the last stable itp, unless an earlier stable itp is clearly better |
+| clearly better | – | SASA band no worse, C4 not lost, and more of the last stable run's failing terms at OC ≥ 0.67 than terms failing only in it, or the same failing terms with a better SASA band or a mean overlap at least 0.01 higher |
+| `summary.json` | `itp`, `last_passing_itp`, `last_stable_itp` | `itp`, `last_passing_itp`, `itp_to_use` |
+| the message | names the last stable itp when the last run was unstable | also names an earlier itp that is clearly better, with its failing terms, mean overlap and SASA against the last stable one's |
+
+**Why.** Nothing compared the itp named with the earlier ones, so a late step that made the model worse, by the
+rules or by a model going on after them (M50), left the user pointed at the worse itp. The margins are the ones the
+labels use (M33, C5), so the choice is no noisier than the label.
+
+**Test set.** The labels can't change: any run that passed C1–C5 went to its reruns. On the existing runs (the six
+exit runs and step 8's 1MNA and TPP) `itp_to_use` names the same itp as their summaries (checked on copies,
+`shaker_agent_work/phase4/u_check/`).
+
+**Hold-out.** Not run.

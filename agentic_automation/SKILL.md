@@ -334,8 +334,11 @@ If you stop at the 10-iteration limit, or with nothing left to change, while a c
 (SASA ✗, mean overlap below 0.50, a unimodal term ✗ or `mean-off`, an unstable run), report the model
 as not acceptable yet, with why you stopped (the limit, or nothing left to change) and what's left;
 don't present it as finished. Running the same itp again
-won't fix it. If the last run was unstable, the model to use is the last itp whose run was stable: name
-it in the report and leave it at `CG_WAT/initial_CG.itp`.
+won't fix it. The model to use is the last itp whose run was stable, unless an earlier stable itp is
+clearly better: its SASA is in the same band (within 5 %, within 10 %) or a better one, its mean overlap isn't
+below 0.50 where the last one's is, and either more of the last one's failing terms reach OC ≥ 0.67 in it than
+terms fail only in it, or with the same failing terms its SASA band is better or its mean overlap is at least 0.01
+higher. Name it in the report and leave it at `CG_WAT/initial_CG.itp`.
 
 An overlap plateau never overrides an open unimodal ✗/`mean-off` term. Before calling such a term
 unfixable, measure up to 3 alternative coordinates for the same degree of freedom (all that exist,
