@@ -464,6 +464,28 @@ Each step ends with its tests passing, for you to review.
 
    The reference itps' metrics are given as context only. The results go in
    `evals/phase3/results/` with the input script.
+   *Run 2026-12-19* (`evals/phase3/results/2026-12-19_exit.md`, scripts in `evals/phase3/`; commit `0812d97`,
+   the six side by side, 18:55–21:16):
+
+   | molecule | label | iterations | mean OC | wall time |
+   |---|---|---|---|---|
+   | NAPH | `accepted` | 1 | 0.962 | 0:43 |
+   | GPC | `accepted` | 4 | 0.836 | 1:15 |
+   | LTRP | `accepted_with_caveats` | 5 | 0.871 | 2:01 |
+   | 2T | `not_acceptable` | 2 | 0.825 | 0:40 |
+   | TPP | `not_acceptable` | 9 | 0.676 | 2:15 |
+   | 1MNA | `not_acceptable` | 8 | 0.805 | 2:20 |
+
+   - **No run failed:** every run was stable (29 iterations, 9 reruns), with no re-ask.
+   - **The three `not_acceptable` labels come from M39.** None reached the iteration limit, because M46 ended 1MNA
+     and TPP early.
+     - 1MNA and TPP: R30 blocks the terms left failing. 1MNA's are the three of the step 5 replay.
+     - 2T: the link torsion's two angles are twice as wide as in AA, with k at the cap (R17) and no alternative.
+   - **A real interruption:** the launchers inherited the remote session's display, and matplotlib used Tk. When
+     the session closed, TPP, LTRP and 1MNA died at their next plot.
+     - Each resumed from its state and analysed its last run without running it again.
+     - The launchers now unset `DISPLAY` and set `MPLBACKEND=Agg`.
+     - For Phase 6: the CLI should set a non-GUI backend too.
 
 ## Not in Phase 3
 
