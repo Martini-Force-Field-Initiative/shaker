@@ -1,6 +1,8 @@
 # Phase 4 plan: the language-model decider
 
-Written 2026-12-20; decisions M–U taken the same day (roadmap M50–M58; U is done). Context: roadmap sections 3
+Written 2026-12-20; decisions M–V taken the same day (roadmap M50–M59; U is done). A check for gaps the same day
+added V (the hold-out guard), the keep-alive, the call lock and qwen4's context (Q), the constructions (O), the
+LiteLLM pin (R), the flag for M's last question and the cost of comparisons 1 and 2. Context: roadmap sections 3
 ("Lessons from `efa4910`"), 6, 7 (the Phase 4 row), 7b, 8 (P1–P8) and 9; the Phase 0 harness (`evals/phase0/`, its
 README and `results/2026-12-18_phase2_rerun.md`); `phase3-plan.md`, especially F, G, K, L and "Not in Phase 3". The
 decisions continue Phase 3's letters (E–L).
@@ -87,6 +89,8 @@ while one is left".
   - **Costs:** up to 10 − k more runs, about 15 min each.
   - **The itp named at the end:** a model's late moves could leave a worse last itp than the one M39 would have
     stopped on. U covers it, for every run and every decider.
+  - **The last question:** `Question` gains a flag for it (`nothing_left`), so the digest can say that the run
+    ends unless the model proposes a change (O).
 
 **N. What binds the model's step.** G (one kind of fix per step, repairs alone after an unstable run) is how the
 RulesDecider applies R06, which is judgement (J). The Phase 0 scorer also wanted one action on a failing term per
@@ -109,12 +113,17 @@ them (`shaker/agent/prompts/`).
   - after going back, the undone runs and the refused changes (M48);
   - multimodal dihedrals by OC only, and the near-linear exemption (M49);
   - when the rules have nothing left (M50), that the run ends unless the model proposes a change.
+- **Constructions,** which Phase 0 never showed (it had no virtual-site molecule): rigid units, virtual sites,
+  dummies, the hinge's improper, and why terms inside a built unit (M32) or a constraint triangle (M40) don't count.
+  LTRP, NAPH and 2T need them, and FMN in the hold-out check (V). The smoke run includes 2T (step 6).
 - **History, kept short:** one line per iteration (its step and the C1–C5 results), and the OC of each failing
   term per run. Phase 0's D3 showed one run; a live D3 has up to nine.
 - **Size:** about 2–6k tokens a digest (roadmap 6), measured on the six molecules in step 3 and kept well inside
   `num_ctx`. The truncation check stays (P3).
 - *Decided 2026-12-20 (user decision, roadmap M53): as above.* The Phase 0 scenarios run again on the package
-  digests, with no verdict change expected on recorded answers beyond the documented updates.
+  digests, with no verdict change expected on recorded answers beyond the documented updates. For that,
+  `scenarios.py` builds a `Question` from each fixture (the policy, the runs, the objections), D4's made-up
+  histories included; that is most of step 3's work.
 
 **P. Re-asks, and when a model can't answer.** The orchestrator re-asks once, and a second refusal ends the run
 `failed`. Phase 0 allowed 2 schema re-asks and 1 policy re-ask. In its run of 2026-12-18 every answer was valid on
@@ -139,9 +148,28 @@ rare but possible, and it costs the whole run.
   the Anthropic API (R). The roadmap's exit named gpt-oss only. M12 says Phases 3–5 run all three, and the default
   is chosen after a full parameterization.
 - **Settings as in Phase 0:** json mode; model defaults for sampling and reasoning; `num_ctx` 16384 for gpt-oss and
-  32768 for qwen4, raised if O's digests need it. The seed is recorded, per decision.
+  32768 for qwen4. The seed is recorded, per decision.
+- **qwen4's context:** the window holds the prompt and the reply. qwen4's longest tagged call in Phase 0 used 25.9k
+  (a 4.2k TPP D3 prompt, then 21.7k of reasoning and answer), and live digests add about 2–4k (O). A reply cut off
+  by the window comes back empty or invalid (M12 saw it at 16k), which costs re-asks and can end the run `failed`
+  (P); the truncation check (P3) only watches the prompt. Step 3 and the smoke run measure prompt plus output, and
+  qwen4's `num_ctx` goes up (e.g. to 49152) if the largest comes within about 20 % of it. gpt-oss used at most 8k
+  of its 16k.
 - **The machine:** simulations stay on CPU cores (I), models on the GPU. The two local models together (about
   65 GB and 74 GB) don't fit the H200 with a margin, so their runs don't overlap; Opus can run alongside either.
+- **Keep-alive:** the system Ollama sets none, so it unloads a model after 5 idle minutes, and a molecule's
+  decisions come about 15 min apart (one run between them). Every call would then reload 65–74 GB inside its
+  timeout; Phase 0 never paid that, its calls came back to back. Each request sends `keep_alive` (30 min, an option
+  of the client), longer than a run. The batch script unloads its model when the batch ends (`keep_alive` 0), so
+  the next local model has the GPU. The smoke run measures a cold load.
+- **One call at a time per local model:** a batch's six molecules start together and their decisions bunch up. The
+  system Ollama doesn't set how many requests it serves in parallel, so calls to a model this large likely queue,
+  and the wait counts against the timeout: six qwen4 D3 calls of about a minute leave the last one near its 420 s
+  before it starts. The client takes a file lock per local model across processes (an option) and counts the
+  timeout from when the call is sent; the wait is recorded beside the call. Opus calls don't take it.
+- **A shared server:** the system Ollama listens on the network, so other users' calls or models can slow ours or
+  push ours out of memory. Nothing to fix beyond the keep-alive; the recorded latencies and load times would show
+  it.
 - *Decided 2026-12-20 (user decision, roadmap M55): as above.* Higher reasoning effort for gpt-oss at D3 (P7) can
   come after the exit, as a variant, so the exit compares the models as Phase 0 measured them.
 
@@ -151,6 +179,10 @@ rare but possible, and it costs the whole run.
   API with the user's own key. Whatever the backend, the client takes the JSON out of the reply, validates it
   against the decision's schema and re-asks with the expected fields (P). A provider's own JSON-schema mode
   (Ollama's `format`, a cloud API's structured output) only makes a valid first answer likelier.
+- **LiteLLM pinned:** the `agent` extra allows any version below 2. It is pinned to the tested 1.110.x
+  (`litellm-core>=1.110.2,<1.111`), as the roadmap asks (section 3), because LiteLLM's translation of Ollama
+  options (`response_format`, `num_ctx`, `reasoning_effort`) changes between minor versions. Phase 6 sets the range
+  users get.
 - **Opus:** users reach it through the Anthropic API with their own key, through the package's client. Our Phase 4
   runs (the exit and the Phase 0 rerun of step 3) reach it through headless Claude Code on the subscription (user
   decision, 2026-12-20). That backend moves from `evals/phase0/llm.py` to `evals/phase4/` and is handed to the
@@ -229,10 +261,35 @@ the rule below names the same itp as their summaries (checked 2026-12-20, `shake
   - It changes code that Phase 3 shares (`criteria.py`, the summary), so it came first, with tests. On the eight
     runs above it names the same itp as before, so the baseline stays as it is.
 
+**V. The hold-out guard (7b, guard 3).** Guard 3: before Phase 5, and after any rule change that affects stage
+choices, run the hold-out set once; a change that helps the test set but hurts the hold-out is reverted. RC1's
+hold-out note reasons from chemistry only, and RC2–RC25 say "Not run", although several change stage choices
+(RC11, RC13, RC18, RC20, RC23); Phase 3 left the hold-outs to Phase 5. Comparisons 1–3 exist to decide rule
+changes, each on one molecule, which is the case the guard is for: comparison 2's check would move R27 from T + J
+to I. Each look at the hold-outs leaks something, so the looks are batched.
+- *Decided 2026-12-20 (user decision, roadmap M59):*
+  - **Candidates:** a rule change a comparison suggests is a candidate. It is logged in `rule-changes.md` and run
+    from `evals/phase4/` (the comparison script passes its variant in), not applied in `shaker/`. Prompt variants
+    fall under guard 2 (all six test molecules), not guard 3.
+  - **One check, at the end of Phase 4:** the four hold-outs (SPER, CIT, GSH, FMN) with the model T proposes as the
+    default, dev profile, under the current rules and under the current rules plus the candidates. That is 8 runs,
+    side by side on 12 cores each (96 of 256 cores), about 3–4 h.
+  - **Hurts:** a lower label in T's order, or a run that ends `failed`, on any hold-out. Where a label differs, both
+    arms run once more (P11). Candidates that don't hurt are kept: they move into `shaker/` with their RC entries.
+    If the candidates together hurt, they are dropped, or the user picks which to check alone.
+  - **The backlog:** the first arm (the current rules) is also the hold-out check of RC2–RC25. It is an absolute
+    check: it can show that the rules do badly on molecules they weren't developed on, not which change did it, and
+    those RC entries say so. If no comparison leaves a candidate, the check is the first arm alone, which guard 3
+    asks for before Phase 5 anyway.
+  - **Who looks:** the hold-outs aren't inspected before the check. The user starts it and sees its results first.
+  - **Before it can run:** the hold-outs' AA references (500 ns, 200 ps a frame, as the others), if they don't exist
+    yet (not checked, as above); and the constructions in the digests (O), for FMN.
+
 ## Comparisons
 
 Each one is TPP or 1MNA, except where it says otherwise. A prompt or rule variant that helps a molecule is run on
-all six before it is kept (7b, guard 2), and goes into `rule-changes.md` (guard 4).
+all six before it is kept (7b, guard 2), and goes into `rule-changes.md` (guard 4). A rule variant is also a
+candidate for the hold-out check (V, guard 3), and stays out of `shaker/` until then.
 1. **An exempt pair that causes failing terms** (TPP PYR3–THA2): TPP with the D3 prompt as it is, and with a
    prompt that says an exempt pair can cause failing terms. It also says that a close 1-3 pair held apart by LJ
    gets a 1-3 bond (R02's path). Compare the path, the label and the failing terms. With M's option 1 a model
@@ -250,19 +307,30 @@ all six before it is kept (7b, guard 2), and goes into `rule-changes.md` (guard 
 4. **A crash that nothing repairs:** no extra run. From the exit journals: after the orchestrator went back, did a
    model use another quadruplet or `remove_term`, and did it help?
 
+**Cost of comparisons 1 and 2:** about 16 full TPP runs and 2 single-iteration ones.
+- Comparison 1: its prompt with each model (3); the exit's runs are the other arm.
+- Comparison 2: the two itp runs without a model (2); its prompt with and without comparison 1's, per model (6);
+  its policy check with and without comparison 1's prompt, per model (6), and once for the RulesDecider (1).
+- A TPP run took 2:15–2:17 in Phase 3 with the RulesDecider; model calls add to that. One local model's five runs
+  side by side at 12 cores, with the RulesDecider's and the no-model runs alongside: three batches of about 3 h, so
+  about 10 h.
+- Not counted: repeats where a label differs (P11), and guard 2's runs on the other five molecules for a variant
+  that helps (up to an exit's worth, about 10 h, per variant).
+
 ## Files
 
 | file | content |
 |---|---|
-| `shaker/agent/llm.py` | the client: LiteLLM json-schema calls, JSON parsing and validation, consent, retries, truncation check, usage |
-| `shaker/agent/digests.py` | D1–D4 digests from a `Question`, from `evals/phase0/scenarios.py` |
+| `shaker/agent/llm.py` | the client: LiteLLM json-schema calls, JSON parsing and validation, consent, retries, timeouts, keep-alive, the per-model call lock, truncation check, usage |
+| `shaker/agent/digests.py` | D1–D4 digests from a `Question`, from `evals/phase0/scenarios.py`, with the constructions (O) |
 | `shaker/agent/prompts/` | the system prompt and D1–D4, from `evals/phase0/prompts/` (tagged), updated per O |
-| `shaker/agent/deciders.py` | `LLMDecider`: digest and prompt, the client, the answer |
+| `shaker/agent/deciders.py` | `LLMDecider`: digest and prompt, the client, the answer; `Question`'s flag for M's last question |
 | `shaker/agent/criteria.py`, `orchestrator.py` | U: the itp to use, in `summary.json` and the message |
 | `shaker/agent/orchestrator.py` | M (ask when the rules have nothing left), P (Phase 0's re-asks for a model); the model block in each decision event |
-| `evals/phase0/` | uses the package digests and prompts |
+| `pyproject.toml` | the `agent` extra pins LiteLLM to 1.110.x (R) |
+| `evals/phase0/` | uses the package digests and prompts; `scenarios.py` builds `Question`s from its fixtures |
 | `evals/phase4/claude_code.py` | the headless Claude Code client for our Opus runs (R), from `evals/phase0/llm.py` |
-| `evals/phase4/` | run and score scripts, from `evals/phase3/`; results |
+| `evals/phase4/` | run and score scripts, from `evals/phase3/`; the comparisons' candidate variants and the hold-out check (V); results |
 | `tests/` | the client with a fake LiteLLM (no network), digests, `LLMDecider` with scripted replies, the orchestrator with a fake runner |
 
 The parameterization folder gains `llm/`: one JSON per call (prompt, raw reply, tokens, latency, seed, endpoint).
@@ -274,24 +342,28 @@ endpoint, the consent, the Ollama and LiteLLM versions, and the hash of the prom
 1. **U** (the itp to use), in `criteria.py` and the summary, with tests; the existing runs judged again on copies
    to confirm the itp named doesn't change. *Done 2026-12-20.*
 2. **The client** (`llm.py`), moved from Phase 0, with tests on a fake LiteLLM: invalid JSON, a missing field, a 5xx,
-   a timeout, a rate limit, a truncated prompt. The Claude Code client goes to `evals/phase4/` (R), with its
-   usage-limit pause. Phase 0's harness calls both.
-3. **Digests and prompts** (O), moved and updated. Check: the Phase 0 scenarios on the package digests, 3 models ×
-   25 scenarios × 10 (about 3.5 h, mostly qwen4); digest sizes measured on the six molecules' exit states.
+   a timeout, a rate limit, a truncated prompt, `keep_alive` sent, and the call lock held across two processes (Q).
+   The `agent` extra pinned (R). The Claude Code client goes to `evals/phase4/` (R), with its usage-limit pause.
+   Phase 0's harness calls both.
+3. **Digests and prompts** (O), moved and updated, with the constructions; `scenarios.py` builds `Question`s from
+   its fixtures. Check: the Phase 0 scenarios on the package digests, 3 models × 25 scenarios × 10 (about 3.5 h,
+   mostly qwen4), with qwen4's prompt plus output measured (Q); digest sizes measured on the six molecules' exit
+   states.
 4. **`LLMDecider`**, and the orchestrator for M and P, with tests: scripted replies (refused, re-asked, refused again),
-   a resume in the middle of a decision, M's extra D3.
+   a resume in the middle of a decision, M's extra D3 with its flag.
 5. **Comparison 2's first part** (two TPP runs, no model). It can run any time; before step 7, so its result can
    shape the prompt.
-6. **Smoke run:** GPC in the smoke profile with each model. Check the journal, `llm/`, the digest sizes and the
-   latency.
+6. **Smoke run:** GPC and 2T (constructions) in the smoke profile with each model. Check the journal, `llm/`, the
+   digest sizes, the latency, a cold load, the waits for the call lock and qwen4's prompt plus output (Q).
 7. **The exit** (T): six molecules × three models, dev profile, scored per 7b against the baseline.
-8. **Comparisons 1–4.**
-9. **Results** in `evals/phase4/results/`. The deferred questions (comparisons 2 and 3) go to the user. A default
-   model is proposed.
+8. **Comparisons 1–4** (about 10 h for 1 and 2, more for repeats and guard 2).
+9. **The hold-out check** (V), when the user starts it.
+10. **Results** in `evals/phase4/results/`. The deferred questions (comparisons 2 and 3) go to the user. A default
+    model is proposed.
 
 ## Not in Phase 4
 
-- **Phase 5:** the hold-outs (SPER, CIT, GSH, FMN), replicate runs for metric noise (P11).
+- **Phase 5:** the hold-outs (SPER, CIT, GSH, FMN) beyond V's one check, replicate runs for metric noise (P11).
 - **Phase 6:** the CLI (consent flag, model options), the report, packaging.
 - **Few-shot examples:** Phase 0 reached 92–100 % without them, and they would need molecules outside both sets
   (7b).
@@ -306,5 +378,6 @@ endpoint, the consent, the Ollama and LiteLLM versions, and the hash of the prom
   they are scored per 7b against the RulesDecider.
 - T's criterion holds for at least one model.
 - The comparisons are recorded, and the deferred questions are answered or put to the user.
+- V's hold-out check has run, and each candidate rule change is kept or dropped by it.
 - The tests pass with and without the `agent` extra, ruff is clean, and the Phase 0 scorer runs on the package
   digests.
