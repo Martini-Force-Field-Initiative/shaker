@@ -1,9 +1,9 @@
 # Phase 4 plan: the language-model decider
 
-Draft written 2026-12-20. M (roadmap M50) and U (M51, done) are decided; N–T are open, each with a proposal for
-review. Context: roadmap sections 3 ("Lessons from `efa4910`"), 6, 7 (the Phase 4 row), 7b, 8 (P1–P8) and 9; the
-Phase 0 harness (`evals/phase0/`, its README and `results/2026-12-18_phase2_rerun.md`); `phase3-plan.md`,
-especially F, G, K, L and "Not in Phase 3". The decisions continue Phase 3's letters (E–L).
+Written 2026-12-20; decisions M–U taken the same day (roadmap M50–M58; U is done). Context: roadmap sections 3
+("Lessons from `efa4910`"), 6, 7 (the Phase 4 row), 7b, 8 (P1–P8) and 9; the Phase 0 harness (`evals/phase0/`, its
+README and `results/2026-12-18_phase2_rerun.md`); `phase3-plan.md`, especially F, G, K, L and "Not in Phase 3". The
+decisions continue Phase 3's letters (E–L).
 
 ## What Phase 4 delivers
 
@@ -91,9 +91,10 @@ while one is left".
 **N. What binds the model's step.** G (one kind of fix per step, repairs alone after an unstable run) is how the
 RulesDecider applies R06, which is judgement (J). The Phase 0 scorer also wanted one action on a failing term per
 step; the orchestrator doesn't check that.
-- *Proposed:* neither binds the model. The D3 prompt states G as the default, with its reason (a refinement
-  computed from a run without the term it spans can't be judged). The journal marks a step that mixes kinds, and
-  one with no action on a failing term, and the score counts both (P13). No new policy code.
+- *Decided 2026-12-20 (user decision, roadmap M52):* neither binds the model. The D3 prompt states G as the
+  default, with its reason (a refinement computed from a run without the term it spans can't be judged). The
+  journal marks a step that mixes kinds, and one with no action on a failing term, and the score counts both
+  (P13). No new policy code.
 
 **O. What the model sees.** The Phase 0 digests (tagged variant) move into the package and take a `Question`. The
 Phase 0 harness then uses them, so there's one copy, as there's one copy of the rules. The prompts move with
@@ -106,64 +107,103 @@ them (`shaker/agent/prompts/`).
   - the stage (M44, M45);
   - S16's refusals, with the no-effect count (M46);
   - after going back, the undone runs and the refused changes (M48);
-  - multimodal dihedrals by OC only, and the near-linear exemption (M49).
+  - multimodal dihedrals by OC only, and the near-linear exemption (M49);
+  - when the rules have nothing left (M50), that the run ends unless the model proposes a change.
 - **History, kept short:** one line per iteration (its step and the C1–C5 results), and the OC of each failing
   term per run. Phase 0's D3 showed one run; a live D3 has up to nine.
-- **Size:** about 2–6k tokens a digest (roadmap 6), measured on the six molecules in step 2 and kept well inside
+- **Size:** about 2–6k tokens a digest (roadmap 6), measured on the six molecules in step 3 and kept well inside
   `num_ctx`. The truncation check stays (P3).
-- *Proposed: as above.* The Phase 0 scenarios run again on the package digests, with no verdict change expected on
-  recorded answers beyond the documented updates.
+- *Decided 2026-12-20 (user decision, roadmap M53): as above.* The Phase 0 scenarios run again on the package
+  digests, with no verdict change expected on recorded answers beyond the documented updates.
 
 **P. Re-asks, and when a model can't answer.** The orchestrator re-asks once, and a second refusal ends the run
-`failed`. Phase 0 allowed 2 schema re-asks and 1 policy re-ask. Its D3 numbers (gpt-oss: 15 policy re-asks in 100 D3
-calls, 2 not accepted after them) make a `failed` likely somewhere in a 10-iteration run.
+`failed`. Phase 0 allowed 2 schema re-asks and 1 policy re-ask. In its run of 2026-12-18 every answer was valid on
+the first try. The policy refused 15 of gpt-oss's 100 D3 answers and 3 of qwen4's (Opus: none). After one re-ask,
+every refused answer on a tagged digest passed; the 2 still refused were on raw digests, which O drops. A live run
+asks 10–20 decisions on states Phase 0 never had (longer histories, M50's last question), so a second refusal is
+rare but possible, and it costs the whole run.
 - Option 1: Phase 0's re-asks, then `failed`.
-- Option 2: Phase 0's re-asks, then the RulesDecider answers that one decision. It is journalled as `fallback`
-  and counted in the score.
-- *Proposed: option 2.* A three-hour run isn't lost to one bad answer, and the count shows how often the model
-  needed help. A run with a fallback isn't purely the model's, and the score says so.
-- Endpoint errors and timeouts: bounded retries, then `failed` (technical failure, roadmap 6b). A subscription
-  usage limit (Opus) pauses the run, and it is resumed later from `state.json`.
+- Option 2: Phase 0's re-asks, then the RulesDecider answers that one decision, journalled as `fallback`.
+- *Decided 2026-12-20 (user decision, roadmap M54): option 1.* A model gets up to 2 re-asks for an answer that
+  breaks the schema or the coverage checks, and 1 for a step the policy refuses, each with the reasons. If it is
+  still refused, the run ends `failed`, with the reasons in the journal. Every decision in a run is the model's
+  own, and a `failed` run counts against the model in T.
+- Endpoint errors and timeouts: bounded retries, then `failed` (technical failure, roadmap 6b). An API rate limit
+  or an overloaded service gets longer waits between retries before it counts as a failure. In our runs, the
+  subscription's usage limit (Opus through Claude Code, R) pauses the run, and it is resumed later from
+  `state.json`.
 
 **Q. Models, settings and the machine.**
 - **Models:** the three of M12: qwen4:35b-a3b-bf16 and gpt-oss:120b on the system Ollama (`:11434`), and
-  claude-opus-5-5 through headless Claude Code. The roadmap's exit named gpt-oss only. M12 says Phases 3–5 run
-  all three, and the default is chosen after a full parameterization.
+  claude-opus-5-5, which our Phase 4 runs reach through headless Claude Code on the subscription and users through
+  the Anthropic API (R). The roadmap's exit named gpt-oss only. M12 says Phases 3–5 run all three, and the default
+  is chosen after a full parameterization.
 - **Settings as in Phase 0:** json mode; model defaults for sampling and reasoning; `num_ctx` 16384 for gpt-oss and
   32768 for qwen4, raised if O's digests need it. The seed is recorded, per decision.
 - **The machine:** simulations stay on CPU cores (I), models on the GPU. The two local models together (about
   65 GB and 74 GB) don't fit the H200 with a margin, so their runs don't overlap; Opus can run alongside either.
-- *Proposed: as above.*
+- *Decided 2026-12-20 (user decision, roadmap M55): as above.* Higher reasoning effort for gpt-oss at D3 (P7) can
+  come after the exit, as a variant, so the exit compares the models as Phase 0 measured them.
 
 **R. Consent and what leaves the machine.** The gate of `llm.py` moves with the client: a cloud provider, a
-`:cloud` Ollama tag, a non-loopback `api_base` or `claude-code/` needs explicit consent (`allow_cloud`).
-- What a cloud model receives: the digests (residue and bead names, bead types, statistics) and the prompts. It
-  never receives trajectories, structures or files.
-- The consent and the endpoint go into `parameterization.json`.
-- The CLI flag is Phase 6's job.
-- *Proposed: as above.* The test molecules are public tutorial data or our own runs. Opus runs with consent given in
-  the run script.
+`:cloud` Ollama tag or a non-loopback `api_base` needs explicit consent (`allow_cloud`).
+- **What users run:** the package's client calls models through LiteLLM only: a local model on Ollama, or a cloud
+  API with the user's own key. Whatever the backend, the client takes the JSON out of the reply, validates it
+  against the decision's schema and re-asks with the expected fields (P). A provider's own JSON-schema mode
+  (Ollama's `format`, a cloud API's structured output) only makes a valid first answer likelier.
+- **Opus:** users reach it through the Anthropic API with their own key, through the package's client. Our Phase 4
+  runs (the exit and the Phase 0 rerun of step 3) reach it through headless Claude Code on the subscription (user
+  decision, 2026-12-20). That backend moves from `evals/phase0/llm.py` to `evals/phase4/` and is handed to the
+  `LLMDecider` as its client; the package doesn't ship it. Its call stays isolated as in Phase 0 (no tools,
+  settings, MCP servers or saved session, a neutral folder), and the path to `claude` comes from an option, not
+  from the VS Code extension folder. So the exit's Opus runs don't take the path users take; after Phase 4 our
+  Opus runs move to the API ("Not in Phase 4").
+- What a cloud model receives: the digests (residue and bead names, bead types, statistics, tags, the history
+  lines) and the prompts. Never trajectories, structures, itp or input files, or file paths; the digest tests check
+  for paths.
+- The consent and the endpoint of each call go into `parameterization.json` and the call records (`llm/`).
+- The CLI flag is Phase 6's job. In Phase 4 the exit's run scripts give consent for Opus only.
+- *Decided 2026-12-20 (user decision, roadmap M56): as above.* The test molecules are public tutorial data or
+  our own runs.
 
-**S. Budgets.** The roadmap listed calls, tokens and wall time; cost was dropped.
-- *Proposed:* no new limit. Calls are bounded by construction: 10 iterations, two points each, with the re-asks
-  of P. Each call has a timeout (600 s; qwen4's p90 in Phase 0 was 117 s). Calls, tokens and model time are recorded and
-  reported beside the simulation time. A limit can come in Phase 6 if users need one.
+**S. Budgets.** The roadmap listed calls, tokens and wall time; cost was dropped because it is unknowable for local
+models. Our Phase 4 runs reach Opus on the subscription (R), so they cost no tokens either; users on the API pay
+per token.
+- *Decided 2026-12-20 (user decision, roadmap M57):* no new limit. Calls are bounded by construction: 10
+  iterations, two decisions each, at most 4 attempts a decision (P), so about 80 calls at worst and about 20 in a
+  normal run.
+- **A timeout per call, set per model** (an option of the client), with bounded retries, then `failed`. From the
+  slowest single calls in Phase 0 (gpt-oss 22 s and Opus 18 s in the run of 2026-12-18; qwen4 279 s over all its
+  888 single calls): 120 s for gpt-oss and Opus, 420 s for qwen4, about 1.5 times its slowest. The smoke run
+  (step 6) checks the latencies on live digests, which are longer (O's history), and a timeout goes up if they
+  come close.
+- Calls, tokens and model time are recorded per call and reported beside the simulation time.
+- For users on the API, from Opus's Phase 0 run of 2026-12-18 (250 calls: 1.04M input and 158k output tokens; a D3
+  prompt about 5.3k, the median of all about 3.6k, about 600 output) plus O's history (about 1.5k more a D3): about
+  100k input and 12k output tokens in a 10-iteration run.
+- A limit (calls, tokens or cost) can come in Phase 6 for users who pay per token.
 
 **T. The exit.**
 - **Baseline:** the RulesDecider's labels on the current code. That is the Phase 3 exit for GPC, NAPH, LTRP and 2T
-  (judged again at step 8, unchanged), and the step 8 reruns for 1MNA and TPP. If Phase 4 changes code that the
-  RulesDecider uses (for example comparison 2's check), the baseline runs again first.
-- **Order of labels:** `accepted` > `accepted_with_caveats` > `not_acceptable` > `needs_*` and `failed`.
-- **Criterion:** for at least one model:
-  - no molecule's label is below the baseline;
-  - no run ends `failed`;
+  (judged again at step 8, unchanged), and the step 8 reruns for 1MNA and TPP. M50 and U leave them as they are.
+  If Phase 4 changes code that the RulesDecider uses (for example comparison 2's check), the baseline runs again
+  first.
+- **Order of labels:** `accepted` > `accepted_with_caveats` > `not_acceptable` > `needs_*` and `failed`. A tie is
+  no worse; the score still shows what lies behind it (failing terms, mean overlap, SASA, the itp to use).
+- **Criterion:** for at least one model, on all six molecules:
+  - no label is below the baseline;
+  - no run ends `failed` (P);
   - every number in the summary and report comes from code (P5; model text only in fields marked as the model's).
-  All three models are reported.
-- **Repeats:** one run per model and molecule. Where a label differs from the baseline, one more run of both, to
-  tell a decision from noise (P11).
-- **Cost:** a model's six molecules side by side take 72 cores and about 3 h (the Phase 3 exit took 2:21), so about
-  10 h for the three.
-- *Proposed: as above.*
+  All three models are reported; the default is chosen from these results (M12, Q).
+- **Repeats:** one run per model and molecule. Where a label differs from the baseline, that model's run and the
+  RulesDecider's run once more each, to tell a decision from noise (P11).
+- **The score,** beyond Phase 3's columns: model calls, tokens and model time; re-asks; steps that mix kinds and
+  steps with no action on a failing term (N); iterations after the rules ran out (M50); the itp to use (U).
+- **Scheduling:** one model's six molecules side by side, 12 cores each (72 cores), as in the Phase 3 exit; the
+  three batches one after another, about 3 h each, so about 10 h. Running Opus alongside a local model would need
+  8 cores a molecule (slower reruns) and 12 or more simulations at once, a load Phase 3 never measured; it would
+  save about 3 h.
+- *Decided 2026-12-20 (user decision, roadmap M58): as above.*
 
 **U. The itp the summary names.** The summary names the itp of the last run, and when that run is unstable, the last
 stable itp (the "Which itp" decision of 2026-12-19, and K part 1). Neither checks that the itp named is the best one
@@ -214,13 +254,14 @@ all six before it is kept (7b, guard 2), and goes into `rule-changes.md` (guard 
 
 | file | content |
 |---|---|
-| `shaker/agent/llm.py` | the client: LiteLLM json-schema calls, the `claude-code/` backend, consent, retries, truncation check, usage |
+| `shaker/agent/llm.py` | the client: LiteLLM json-schema calls, JSON parsing and validation, consent, retries, truncation check, usage |
 | `shaker/agent/digests.py` | D1–D4 digests from a `Question`, from `evals/phase0/scenarios.py` |
 | `shaker/agent/prompts/` | the system prompt and D1–D4, from `evals/phase0/prompts/` (tagged), updated per O |
-| `shaker/agent/deciders.py` | `LLMDecider`: digest and prompt, the client, the answer; fallback per P |
+| `shaker/agent/deciders.py` | `LLMDecider`: digest and prompt, the client, the answer |
 | `shaker/agent/criteria.py`, `orchestrator.py` | U: the itp to use, in `summary.json` and the message |
-| `shaker/agent/orchestrator.py` | M (ask when the rules have nothing left), P (re-asks, fallback); the model block in each decision event |
+| `shaker/agent/orchestrator.py` | M (ask when the rules have nothing left), P (Phase 0's re-asks for a model); the model block in each decision event |
 | `evals/phase0/` | uses the package digests and prompts |
+| `evals/phase4/claude_code.py` | the headless Claude Code client for our Opus runs (R), from `evals/phase0/llm.py` |
 | `evals/phase4/` | run and score scripts, from `evals/phase3/`; results |
 | `tests/` | the client with a fake LiteLLM (no network), digests, `LLMDecider` with scripted replies, the orchestrator with a fake runner |
 
@@ -233,10 +274,11 @@ endpoint, the consent, the Ollama and LiteLLM versions, and the hash of the prom
 1. **U** (the itp to use), in `criteria.py` and the summary, with tests; the existing runs judged again on copies
    to confirm the itp named doesn't change. *Done 2026-12-20.*
 2. **The client** (`llm.py`), moved from Phase 0, with tests on a fake LiteLLM: invalid JSON, a missing field, a 5xx,
-   a timeout, a usage limit, a truncated prompt. Phase 0's harness calls it.
+   a timeout, a rate limit, a truncated prompt. The Claude Code client goes to `evals/phase4/` (R), with its
+   usage-limit pause. Phase 0's harness calls both.
 3. **Digests and prompts** (O), moved and updated. Check: the Phase 0 scenarios on the package digests, 3 models ×
    25 scenarios × 10 (about 3.5 h, mostly qwen4); digest sizes measured on the six molecules' exit states.
-4. **`LLMDecider`**, and the orchestrator for M and P, with tests: scripted replies (refused, re-asked, fallback),
+4. **`LLMDecider`**, and the orchestrator for M and P, with tests: scripted replies (refused, re-asked, refused again),
    a resume in the middle of a decision, M's extra D3.
 5. **Comparison 2's first part** (two TPP runs, no model). It can run any time; before step 7, so its result can
    shape the prompt.
@@ -254,6 +296,9 @@ endpoint, the consent, the Ollama and LiteLLM versions, and the hash of the prom
 - **Few-shot examples:** Phase 0 reached 92–100 % without them, and they would need molecules outside both sets
   (7b).
 - **Free-agent mode, approval callback, cost budgets:** roadmap 7 and 3.
+- **Opus through the API for our own runs** (after Phase 4, user decision 2026-12-20): Phase 4's Opus runs use
+  the subscription through Claude Code (R). Users reach Opus through the API, so our later runs (Phase 5's
+  hold-outs and any rerun of the exit) move to the API with a key, and the Claude Code client is retired.
 
 ## Done when
 
