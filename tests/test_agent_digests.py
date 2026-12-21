@@ -171,6 +171,15 @@ class TestD3:
         text = digest(Question.at("D3", policy))
         assert "iteration 2 (S07); changed at iteration 3 (R35)" in text
 
+    def test_a_type_10_angle_names_its_dihedrals(self):  # R16, R40
+        chain = Chain().run().run("ABC", "BCD", "ABCD")
+        policy, found = chain.policy, chain.candidates
+        policy.topology.find(("B", "C", "D")).funct = 10
+        text = digest(Question.at("D3", policy))
+        abcd = found.find("ABCD").id
+        assert f"| angle type 10, through {abcd} |" in row(text, found.find("BCD").id)
+        assert "| angle type 1 |" in row(text, found.find("ABC").id)
+
     def test_objections(self):  # M13
         chain = Chain().run().run("ABC", "BCD")
         policy, id = chain.policy, chain.candidates.find("ABC").id

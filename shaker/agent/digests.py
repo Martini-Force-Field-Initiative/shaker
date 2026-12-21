@@ -184,7 +184,7 @@ def _d3(q):
                 c.id,
                 c.kind,
                 c.name,
-                _term(term, policy.topology, c.beads),
+                _term(term, policy, c.beads),
                 _pm(c.aa, _digits(c)),
                 *_cg(record, _digits(c)),
                 status,
@@ -569,10 +569,25 @@ def _number(policy, run):
     return next(n for n, r in enumerate(policy.runs, 1) if r is run)
 
 
-def _term(term, topology, beads):
-    if term is not None:
-        return f"{term.kind} type {term.funct}"
-    return "(unit)" if topology.is_inside_unit(beads) else "-"
+def _term(term, policy, beads):
+    """The term's kind and type; a type-10 angle names the dihedrals through it."""
+    topology = policy.topology
+    if term is None:
+        return "(unit)" if topology.is_inside_unit(beads) else "-"
+    text = f"{term.kind} type {term.funct}"
+    if term.kind == "angle" and term.funct == 10:
+        through = [
+            _id(policy.candidates, t.beads)
+            for t in topology.dihedrals_through(term.beads)
+        ]
+        text += f", through {', '.join(through)}" if through else ""
+    return text
+
+
+def _id(found, beads):
+    """A term's candidate ID, or its beads when it has none."""
+    c = found.find(beads)
+    return c.id if c is not None else "-".join(beads)
 
 
 def _values(t):

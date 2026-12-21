@@ -125,3 +125,39 @@ class TestOneProperPerStep:  # comparison 2, R27
         variants.use([])
         branch = Branch().run().run(*ANGLES, off=BOTH_OFF)
         assert len(branch.step()) == 2
+
+
+class TestOneProperPerBond:  # comparison 2, R27 (user, 2026-12-21)
+    def test_none_beside_one_the_bond_holds(self):
+        variants.use(["one_proper_per_bond"])
+        branch = Branch().run().run(*ANGLES, "ABCD", off=["A-B-C-E"])
+        second = Action("add_proper", branch.id("ABCE"), "-")
+        [finding] = branch.policy.check([second]).errors
+        assert str(finding) == (
+            "R27 A-B-C-E: the central bond B-C holds a proper already (A-B-C-D): "
+            "one proper per central bond"
+        )
+        swap = Action("remove_term", branch.id("ABCD"), "-")
+        assert branch.policy.check([swap, second]).ok
+
+    def test_two_at_once_are_refused(self):
+        variants.use(["one_proper_per_bond"])
+        branch = Branch().run().run(*ANGLES, off=BOTH_OFF)
+        both = [Action("add_proper", branch.id(b), "-") for b in ("ABCD", "ABCE")]
+        [finding] = branch.policy.check(both).errors
+        assert (
+            finding.message
+            == "2 propers on the central bond B-C: one proper per central bond"
+        )
+        assert branch.policy.check(both[:1]).ok
+
+    def test_the_rules_add_one_and_never_the_other(self):
+        variants.use(["one_proper_per_bond"])
+        assert Branch().run().run(*ANGLES, off=BOTH_OFF).step() == [
+            "add_proper A-B-C-D"
+        ]
+        still = Branch().run().run(*ANGLES, "ABCD", off=["A-B-C-E"])
+        assert "add_proper" not in still.policy.allowed(still.id("ABCE"))
+        assert "add_proper A-B-C-E" not in still.step()
+        variants.use(["one_proper_per_step"])
+        assert still.step() == ["add_proper A-B-C-E"]

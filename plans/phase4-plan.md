@@ -334,7 +334,13 @@ candidate for the hold-out check (V, guard 3), and stays out of `shaker/` until 
      *2026-12-21 (user):* the check is per step: a step adds at most one proper per central bond, and a later
      step may add another on the same bond if its torsion still fails then. It is `one_proper_per_step` in
      `evals/phase4/variants.py` (V). Rebuilt from step 8's runs, the RulesDecider's iteration 4 step on TPP
-     loses D04 and keeps D02;
+     loses D04 and keeps D02. *Ran 2026-12-21* (RulesDecider,
+     `evals/phase4/results/2026-12-21_comparison2_one_proper.md`): with D02 alone both torsions passed, but D04
+     came back at iteration 6 and D02 failed again. The run ended 16 failing terms against the rules' 13, so the
+     check is no candidate as it is. *Then (user, 2026-12-21):* the stricter `one_proper_per_bond`, one proper per
+     central bond at any time (a step may swap it). It also judges single actions, so the RulesDecider turns to
+     refinements or S11's alternatives where the per-step check let the second proper in. TPP with the
+     RulesDecider, launched 09:01;
    - each with and without the 1-3 bond of comparison 1.
 3. **A narrow `mean-off` angle** (1MNA ARO2-CO1-ARO3): no extra run. If the models also end on it, the question
    deferred in Phase 3 goes to the user with the exit's results.
@@ -407,6 +413,18 @@ string, which can hold credentials.
    fails on the same 13 terms as with both propers; without D02, on 15. The second proper adds nothing on TPP.
 6. **Smoke run:** GPC and 2T (constructions) in the smoke profile with each model. Check the journal, `llm/`, the
    digest sizes, the latency, a cold load, the waits for the call lock and qwen4's prompt plus output (Q).
+   *2026-12-21 (user):* TPP too, nine runs. Its D3 digests are the largest (11.0k tokens at exit states) and its
+   histories the longest, so qwen4's window and timeouts are checked where they are tightest, and the policy's
+   re-asks on states like those where Phase 0 saw most refusals. 2T, which ended under M39 in the exit, checks
+   M50's question. Scripts: `evals/phase4/run_model.py` (one molecule with a model; the warm-up and unload of a
+   local model) and `run_batch.sh` (one model's batch).
+   *Done 2026-12-21* (`evals/phase4/results/2026-12-21_step6_smoke.md`): no timeout or truncation. The slowest
+   calls took 24, 121 and 19 s, and qwen4's largest used 52 % of its window. A cold load takes about 100 s. There
+   were three hangs (10 min each) and four crashes. gpt-oss ended `failed` on TPP and 2T. Both times its second answer removed the last dihedral
+   through a type-10 angle and refined that angle (R35/R36), after its one policy re-ask (P) had gone on another
+   error. The rule was in the prompt; the link between the two terms wasn't shown. Fix (user, 2026-12-21): a
+   type-10 angle's "term" cell names the dihedrals through it, the refusal names the dihedral that switches the
+   angle, and D3's prompt says both.
 7. **The exit** (T): six molecules × three models, dev profile, scored per 7b against the baseline.
 8. **Comparisons 1–4** (about 10 h for 1 and 2, more for repeats and guard 2).
 9. **The hold-out check** (V), when the user starts it.

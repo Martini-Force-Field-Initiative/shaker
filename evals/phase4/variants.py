@@ -7,13 +7,17 @@ hold-out check keeps it; then it moves there with its entry in `rule-changes.md`
     import variants
     variants.use(["one_proper_per_step"])  # before the orchestrator runs; use([]) restores the rules
 
-Each variant adds findings to `Policy.check`, the check of a whole step. The RulesDecider builds its step through
-that check, so it leaves out what a variant refuses. A model's step is refused like any other, and the re-ask
-gives the model the finding.
+Each variant adds findings to `Policy.check`, the check of a whole step, and those in `EACH_ACTION` also to the
+check of one action that `Policy.allowed` makes. The RulesDecider builds its step through these checks, so it
+leaves out what a variant refuses. A model's step is refused like any other, and the re-ask gives the model the
+finding.
 
 - **one_proper_per_step** (comparison 2, R27): a step adds at most one proper per central bond. A later step may
   add another on the same bond, if its torsion still fails then. TPP's step 8 run added D02 and D04 on PYR3-THA1
-  in one step, and the second added nothing (results/2026-12-21_comparison2_part1.md).
+  in one step, and the second added nothing (results/2026-12-21_comparison2_part1.md). With the check, D04 came
+  back two steps later and D02 failed again (results/2026-12-21_comparison2_one_proper.md).
+- **one_proper_per_bond** (comparison 2, R27; user, 2026-12-21): a central bond holds at most one proper. A step
+  adds none on a bond that holds one, unless the same step removes it, and at most one per bond.
 """
 
 from collections import defaultdict
@@ -21,45 +25,98 @@ from collections import defaultdict
 from shaker.agent.policy import Finding, Policy
 
 
-def one_proper_per_step(policy, actions):
-    """A finding for each central bond that gets more than one proper in this step."""
-    bonds = defaultdict(list)
+def _targets(policy, actions, name):
+    """The candidates of this step's actions called `name`; the policy reports unknown IDs."""
+    found = []
     for a in actions:
-        if a.action != "add_proper":
-            continue
-        try:
-            candidate = policy.candidates[a.target]
-        except KeyError:  # the policy reports the unknown ID
-            continue
+        if a.action == name:
+            try:
+                found.append(policy.candidates[a.target])
+            except KeyError:
+                continue
+    return found
+
+
+def _added_propers(policy, actions):
+    """This step's new propers, by central bond."""
+    bonds = defaultdict(list)
+    for candidate in _targets(policy, actions, "add_proper"):
         if candidate.kind == "dihedral":
             bonds[frozenset(candidate.beads[1:3])].append(candidate)
+    return bonds
+
+
+def _bond(candidate):
+    return "-".join(candidate.beads[1:3])
+
+
+def one_proper_per_step(policy, actions):
+    """A finding for each central bond that gets more than one proper in this step."""
     return [
         Finding(
             "R27",
             [c.name for c in found],
-            f"{len(found)} propers on the central bond {'-'.join(found[0].beads[1:3])} in one step: "
+            f"{len(found)} propers on the central bond {_bond(found[0])} in one step: "
             "add one, and another only in a later step, if its torsion still fails then",
         )
-        for found in bonds.values()
+        for found in _added_propers(policy, actions).values()
         if len(found) > 1
     ]
 
 
-VARIANTS = {"one_proper_per_step": one_proper_per_step}
+def one_proper_per_bond(policy, actions):
+    """
+    A finding for each central bond that this step gives a second proper: one beside a proper the topology
+    keeps, or two at once.
+    """
+    removed = {c.name for c in _targets(policy, actions, "remove_term")}
+    held = defaultdict(list)
+    for term in policy.topology.terms:
+        if term.kind == "proper":
+            c = policy.candidates.find(term.beads)
+            name = c.name if c is not None else "-".join(term.beads)
+            if name not in removed:
+                held[frozenset(term.beads[1:3])].append(name)
+    found = []
+    for bond, added in _added_propers(policy, actions).items():
+        names = [c.name for c in added]
+        if held[bond]:
+            message = (
+                f"the central bond {_bond(added[0])} holds a proper already ({', '.join(held[bond])}): "
+                "one proper per central bond"
+            )
+            found.append(Finding("R27", names, message))
+        elif len(added) > 1:
+            message = f"{len(added)} propers on the central bond {_bond(added[0])}: one proper per central bond"
+            found.append(Finding("R27", names, message))
+    return found
+
+
+VARIANTS = {
+    "one_proper_per_step": one_proper_per_step,
+    "one_proper_per_bond": one_proper_per_bond,
+}
+# Variants that also judge an action on its own, so that `Policy.allowed` (the RulesDecider's choice of a step's
+# kind and the digest's column) leaves out what they refuse. The others judge only a whole step.
+EACH_ACTION = {"one_proper_per_bond"}
 _RULES = Policy._check
 
 
 def use(names):
     """Apply these variants to every `Policy` in this process; an empty list restores the rules."""
-    checks = [VARIANTS[name] for name in names]
+    checks = [(VARIANTS[name], name in EACH_ACTION) for name in names]
 
     def _check(self, actions, whole_step):
         verdict = _RULES(self, actions, whole_step)
-        if whole_step:
-            found = [f for check in checks for f in check(self, actions)]
-            if found:
-                verdict.errors += found
-                verdict.topology = None
+        found = [
+            f
+            for check, each in checks
+            if whole_step or each
+            for f in check(self, actions)
+        ]
+        if found:
+            verdict.errors += found
+            verdict.topology = None
         return verdict
 
     Policy._check = _check if checks else _RULES

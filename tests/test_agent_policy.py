@@ -526,6 +526,26 @@ class TestCorrections:
         assert chain.errors(shift) == chain.errors(dihedral) == set()
         assert chain.errors(shift, dihedral) == {"R35"}
 
+    def test_the_refusal_names_the_dihedral_that_switches_it(self):  # R16, R40
+        more = {"angles": {"B-C-D": [(130, 10, 1)]}}
+        abcd = Chain(**more).candidates.find("ABCD").id
+        shift = ("shift_ref", "BCD")
+        added = later("ABC", "BCD", off=["B-C-D"], **more)
+        [error] = added.check(shift, ("add_proper", "ABCD")).errors
+        assert error.message.startswith(
+            f"adding {abcd} runs a dihedral through it, so the same step makes it type 10"
+        )
+        removed = later("ABC", "BCD", "ABCD", off=["B-C-D"], **more)
+        assert removed.runs[-1].topology.find("BCD").funct == 10
+        remove = ("remove_term", "ABCD")
+        assert removed.errors(shift) == removed.errors(remove) == set()
+        [error] = removed.check(shift, remove).errors
+        assert error.rule == "R35"
+        assert error.message == (
+            f"removing {abcd} leaves no dihedral through it, so the same step makes it "
+            "type 1 and estimates it again from AA; correct it after the next run"
+        )
+
     def test_type_10_as_a_repair(self):  # R16, M34
         ten = ("set_type10", "ABC")
         chain = later("ABC", "BCD", "ABCD")

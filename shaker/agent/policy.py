@@ -605,8 +605,9 @@ class Policy:
             rule = "R35" if a.action == "shift_ref" else "R36"
             if term.funct != old.funct:
                 message = (
-                    f"the same step makes it type {term.funct} and estimates it again "
-                    "from AA; correct it after the next run"
+                    f"{self._switched_by(c, new)}the same step makes it type "
+                    f"{term.funct} and estimates it again from AA; correct it after the "
+                    "next run"
                 )
                 found.append(Finding(rule, [c.name], message))
             elif a.action == "shift_ref" and term.ref == old.ref:
@@ -618,6 +619,20 @@ class Policy:
                     rule, why = "R17", "its k is at the cap"
                 found.append(Finding(rule, [c.name], f"changes nothing: {why}"))
         return found
+
+    def _switched_by(self, angle, new):
+        """The dihedrals this step adds or removes that switch the angle's type."""
+
+        def through(topology):
+            found = topology.dihedrals_through(angle.beads)
+            return sorted(self.candidates.find(t.beads).id for t in found)
+
+        before, after = through(self.topology), through(new)
+        if before and not after:
+            return f"removing {', '.join(before)} leaves no dihedral through it, so "
+        if after and not before:
+            return f"adding {', '.join(after)} runs a dihedral through it, so "
+        return ""
 
     def _back_and_forth(self, actions, new):
         """
