@@ -15,7 +15,7 @@ Rule IDs (R.., S.., X..) are the rows of plans/rule-classification.md.
 
 import hashlib
 import math
-from itertools import combinations
+from itertools import combinations, pairwise
 from pathlib import Path
 
 from .criteria import criteria, judge
@@ -121,7 +121,7 @@ def _d2(q):
         if "near-linear" in c.tags:
             tags.append("near_linear")
         if "skip_bead" in c.tags:
-            tags.append("skip_bead")
+            tags.append(_skips(found, c))
         spans = [w.removeprefix("spans ") for w in chosen.get(id, ()) if "spans" in w]
         if spans:
             tags.append("spans_distorted_close_pair " + ",".join(spans))
@@ -176,8 +176,7 @@ def _d3(q):
                 "exempt": f"exempt: {why}",
                 "margin": "near the limit",
             }.get(judged, "-")
-        # spelled as in D2
-        tags = [t.replace("near-linear", "near_linear") for t in c.tags]
+        tags = [_tag(policy, c, t) for t in c.tags]
         tags += ["S08"] if c.id in s08 else []
         rows.append(
             (
@@ -582,6 +581,42 @@ def _term(term, policy, beads):
         ]
         text += f", through {', '.join(through)}" if through else ""
     return text
+
+
+def _tag(policy, c, tag):
+    """
+    A D3 tag, spelled as in D2; a skip-bead angle also names the chain angles
+    it spans (R30), leaving out those a rigid unit or a constraint triangle
+    fixes.
+    """
+    if tag != "skip_bead":
+        return tag.replace("near-linear", "near_linear")
+    text, topology = _skips(policy.candidates, c), policy.topology
+    if c.kind == "angle":
+        spans = [
+            x.id
+            for x in policy.candidates.spanned(c)
+            if not topology.is_inside_unit(x.beads)
+            and not topology.is_constraint_triangle(x.beads)
+        ]
+        text += f" (spans {','.join(spans)})" if spans else ""
+    return text
+
+
+def _skips(found, c):
+    """
+    A skip-bead term's tag (R28): the beads it skips, "skips B" for A-C-D. Not
+    "skip_bead", which a model could read as an instruction.
+    """
+    near = found.survey["neighbours"]
+    skipped = [
+        m
+        for x, y in pairwise(c.beads)
+        if y not in near[x]
+        for m in near[x]
+        if m in near[y] and m not in c.beads
+    ]
+    return f"skips {','.join(dict.fromkeys(skipped))}" if skipped else "skips a bead"
 
 
 def _id(found, beads):

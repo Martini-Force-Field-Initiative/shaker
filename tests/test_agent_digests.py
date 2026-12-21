@@ -180,6 +180,18 @@ class TestD3:
         assert f"| angle type 10, through {abcd} |" in row(text, found.find("BCD").id)
         assert "| angle type 1 |" in row(text, found.find("ABC").id)
 
+    def test_a_skip_bead_angle_names_the_chain_angles_it_spans(self):  # R30
+        chain = Chain().run().run("ABC")
+        found = chain.candidates
+        text = digest(Question.at("D3", chain.policy))
+        abc, bcd = found.find("ABC").id, found.find("BCD").id
+        assert f"skips B (spans {abc},{bcd})" in row(text, found.find("ACD").id)
+        assert "skips" not in row(text, abc)
+        assert "skip_bead" not in text
+        text = digest(Question.at("D2", Chain().run().policy))
+        assert "skips B" in row(text, found.find("ACD").id)
+        assert "skip_bead" not in text
+
     def test_objections(self):  # M13
         chain = Chain().run().run("ABC", "BCD")
         policy, id = chain.policy, chain.candidates.find("ABC").id

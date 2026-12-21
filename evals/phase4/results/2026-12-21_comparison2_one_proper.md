@@ -1,4 +1,4 @@
-# Phase 4 comparison 2, the per-step check, 2026-12-21
+# Phase 4 comparison 2, the one-proper checks, 2026-12-21
 
 TPP with the RulesDecider and the user's per-step check: a step adds at most one proper per central bond, and a
 later step may add another on the same bond if its torsion still fails then (`one_proper_per_step`). It is set
@@ -55,12 +55,45 @@ The two torsions on the central bond PYR3–THA1, OC and status:
   0.002 and D04's OC by 0.01, so the changes above (0.14–0.24 on one torsion) aren't noise. Each run is still
   one sample (P11).
 
+## The stricter check (user, 2026-12-21)
+
+The results above pointed to a stricter check, `one_proper_per_bond`: a central bond holds at most one proper at
+any time, and a step may only swap it. Unlike the per-step check, it also applies to single actions, so the
+RulesDecider never counts the second proper as allowed. TPP ran with it under the same setup, 09:01–10:32
+(`/local/pcardona/shaker_agent_work/phase4/comparison2/one_proper_per_bond/TPP`).
+
+| | rules (step 8) | per-step check | stricter check |
+|---|---|---|---|
+| end | iteration 10 crashed; the last stable itp is 9's | S10 at iteration 10 (9 crashed) | M39 at iteration 8: no allowed change left |
+| unstable runs | 1 | 1 | 0 |
+| C3 failing, last stable itp | 13 | 16 | 15: the rules' 13, D01 and D04 |
+| mean OC | 0.660 | 0.656 | 0.680 |
+| SASA % | 102.3 | 102.4 | 101.6 |
+| D02 / D04, last stable itp | 0.80 ✓ / 0.69 ⚠ | 0.59 ✗ / 0.56 ✗ | 0.83 ✓ / 0.54 ✗ |
+
+- **The steps were step 8's without D04:** the same steps at every iteration, D04 aside, up to iteration 8.
+  After that third `scale_k` round the rules had no change left (M39), where step 8 made a fourth round and then
+  crashed on a fifth.
+- **D02 held.** It passed from iteration 4 to the end (0.82–0.83).
+- **D04's torsion never passed without its proper** (0.53–0.55), and no alternative for it was allowed.
+- **Iteration 8 is a matched pair:** the same steps but for D04's proper. The scaled k's follow each run's own
+  widths, so they differ a little.
+
+  | iteration 8 | C3 failing | mean OC | SASA % | D02 | D04 |
+  |---|---|---|---|---|---|
+  | step 8, with D04 | 13 | 0.654 | 102.4 | 0.75 ⚠ | 0.65 ⚠ |
+  | stricter check, without | 15 (and D01, D04) | 0.680 | 101.6 | 0.83 ✓ | 0.54 ✗ |
+
+  D04's proper costs 0.026 of mean OC and D02's margin, and keeps D01 and D04's torsion passing.
+- **Same label.** All three runs end `not_acceptable`. The stricter run had no unstable run and two fewer
+  iterations.
+
 ## For comparison 2's next parts
 
-- **As specified, the per-step check doesn't help on TPP.** It delays the second proper, but doesn't keep it out.
-  It isn't a candidate for `rule-changes.md`.
-- **Twice now, a second proper on PYR3–THA1 made D02 fail without helping D04:** at iteration 4 of step 8, and at
-  iteration 6 here. Together with the first part (removing D04 from step 8's iteration 9 itp loses nothing), this
-  points to a stricter check: no second proper on a central bond that already holds one. The data don't test that
-  check, and P03's effect on D04 is mixed in, so it would need its own run before it could be a candidate.
+- **Neither check is a candidate for `rule-changes.md` on this evidence.** The per-step check delays the second
+  proper but doesn't keep it out, and ends worse. The stricter one keeps D02 passing but leaves D04's torsion
+  failing, and ends with two more failing terms than the rules. Neither changes TPP's label.
+- **The trade on TPP:** with D04's proper, D02 fits worse (0.64 ✗ at iteration 4 against 0.83 ✓ without it, and
+  0.75 ⚠ against 0.83 ✓ at iteration 8) and the mean overlap is lower. Without it, D04's torsion and D01 fail.
+  C3 counts the second, not the first, so the rules' path gives the fewer failing terms.
 - **The prompt arm (R27)** still has support in direction: on TPP the second proper counts against the first.

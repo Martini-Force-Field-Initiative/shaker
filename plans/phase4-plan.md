@@ -340,7 +340,9 @@ candidate for the hold-out check (V, guard 3), and stays out of `shaker/` until 
      check is no candidate as it is. *Then (user, 2026-12-21):* the stricter `one_proper_per_bond`, one proper per
      central bond at any time (a step may swap it). It also judges single actions, so the RulesDecider turns to
      refinements or S11's alternatives where the per-step check let the second proper in. TPP with the
-     RulesDecider, launched 09:01;
+     RulesDecider, *ran 2026-12-21* (same results file): D02 passed throughout, D04's torsion and D01 failed; 15
+     failing terms against the rules' 13 at the same iteration with the same steps, and a higher mean OC (0.680
+     against 0.654). Not a candidate either; TPP's label is the same in all three runs;
    - each with and without the 1-3 bond of comparison 1.
 3. **A narrow `mean-off` angle** (1MNA ARO2-CO1-ARO3): no extra run. If the models also end on it, the question
    deferred in Phase 3 goes to the user with the exit's results.
@@ -426,6 +428,26 @@ string, which can hold credentials.
    type-10 angle's "term" cell names the dihedrals through it, the refusal names the dihedral that switches the
    angle, and D3's prompt says both.
 7. **The exit** (T): six molecules × three models, dev profile, scored per 7b against the baseline.
+   *Ran 2026-12-21* (`evals/phase4/results/2026-12-21_exit.md`):
+   - T holds for qwen4 (the baseline's label on all six) and for Opus (five the same, 2T better). gpt-oss fails
+     it: R30 refused its D3 answer twice on 1MNA, TPP and LTRP, so those three runs ended `failed`.
+   - P5 held in all 18 runs.
+   - Comparison 3's question goes to the user: qwen4 and the rules both end 1MNA on the narrow angle alone.
+   - *Then (user, 2026-12-21):* the R30 fix, as the type-10 one.
+     - The D3 digest gives a skip-bead angle's chain angles in its tag ("skips B (spans A…)"), leaving out
+       those a rigid unit or a constraint triangle fixes.
+     - The tag `skip_bead`, which a model could read as an instruction, becomes "skips B" in D2 and D3: the
+       beads the term skips (user). In Phase 4's answers no model had read it that way.
+     - R30's refusal names the skip-bead angle and its chain angles by ID: keep one side, not both.
+     - D3's prompt says both, and that a swap removes one side in the same step.
+     - In the smoke run and the exit, R30 refused 9 first answers whose actions each passed on their own,
+       with all three models. It ended gpt-oss's TPP and LTRP runs.
+     - No other refusal depends on a link between terms that the digest doesn't show: from the policy's
+       checks, and from every refused answer of steps 6 and 7.
+   - *Repeats (user, 2026-12-21):* the models' P11 repeats aren't run: the prompts change, so they would
+     repeat a decider that is being replaced. The fix runs the six molecules again with the models (guard 2),
+     and that is the exit the default is chosen from; P11 applies to its labels. The RulesDecider's 2T repeat
+     runs now, since the rules don't read the prompts and Opus's 2T label came from M50, not R30.
 8. **Comparisons 1–4** (about 10 h for 1 and 2, more for repeats and guard 2).
 9. **The hold-out check** (V), when the user starts it.
 10. **Results** in `evals/phase4/results/`. The deferred questions (comparisons 2 and 3) go to the user. A default

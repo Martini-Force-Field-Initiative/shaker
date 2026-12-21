@@ -785,15 +785,19 @@ class Policy:
             if candidate is None or "skip_bead" not in candidate.tags:
                 continue
             chain = [
-                c.name
+                c
                 for c in self.candidates.spanned(candidate)
                 if topology.find(c.beads) is not None
             ]
             if chain:
+                angles = "angle" if len(chain) == 1 else "angles"
                 message = (
-                    "a skip-bead angle and chain angles on the same geometry: pick one"
+                    f"the skip-bead angle {candidate.id} spans the chain {angles} "
+                    f"{', '.join(c.id for c in chain)} (the same geometry): keep the "
+                    f"skip-bead angle or the chain {angles}, not both"
                 )
-                found.append(Finding("R30", [name, *chain], message))
+                terms = [name, *(c.name for c in chain)]
+                found.append(Finding("R30", terms, message))
         return found
 
     def _dihedral_findings(self, topology):

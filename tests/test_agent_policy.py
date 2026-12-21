@@ -474,6 +474,22 @@ class TestDihedrals:
         assert later("BCD").errors(skip) == {"R30"}
         assert later("BCD").errors(skip, ("remove_term", "BCD")) == set()
 
+    def test_the_refusal_names_both_sides(self):  # R30
+        found = Chain().candidates
+        acd, abc, bcd = (found.find(beads).id for beads in ("ACD", "ABC", "BCD"))
+        [error] = later("BCD").check(("add_angle", "ACD")).errors
+        assert error.terms == ["A-C-D", "B-C-D"]
+        assert error.message == (
+            f"the skip-bead angle {acd} spans the chain angle {bcd} (the same "
+            "geometry): keep the skip-bead angle or the chain angle, not both"
+        )
+        [error] = (
+            later().check(*(("add_angle", b) for b in ("ACD", "ABC", "BCD"))).errors
+        )
+        assert error.terms == ["A-C-D", "A-B-C", "B-C-D"]
+        assert f"spans the chain angles {abc}, {bcd} (" in error.message
+        assert error.message.endswith("or the chain angles, not both")
+
 
 class TestCorrections:
     def test_shift_only_what_is_off(self):  # R35
