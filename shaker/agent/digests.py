@@ -13,6 +13,7 @@ and terms, never a file or a path.
 Rule IDs (R.., S.., X..) are the rows of plans/rule-classification.md.
 """
 
+import hashlib
 import math
 from itertools import combinations
 from pathlib import Path
@@ -39,6 +40,14 @@ def prompt(question):
     system = (PROMPTS / "system.md").read_text()
     instructions = (PROMPTS / f"{question.point}.md").read_text().strip()
     return system.strip(), f"{instructions}\n\n---\n\n{digest(question)}"
+
+
+def prompts_sha256():
+    """One hash of the system prompt and D1–D4's instructions, as run records keep it."""
+    sha = hashlib.sha256()
+    for name in ("system", "D1", "D2", "D3", "D4"):
+        sha.update((PROMPTS / f"{name}.md").read_bytes())
+    return sha.hexdigest()
 
 
 def digest(question):

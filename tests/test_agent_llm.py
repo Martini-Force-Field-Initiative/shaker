@@ -1,5 +1,6 @@
 """The language-model client (shaker/agent/llm.py), on a fake LiteLLM: no network."""
 
+import json
 import subprocess
 import sys
 import textwrap
@@ -205,6 +206,43 @@ class TestEndpoint:
         )
         with pytest.raises(UsageLimit):
             ask(c)
+
+
+class TestRecordedEndpoint:
+    @pytest.mark.parametrize(
+        "base, recorded",
+        [
+            ("http://localhost:11434", "http://localhost:11434"),
+            ("https://pablo:s3cret@gpu-box.example.org", "https://gpu-box.example.org"),
+            (
+                "https://llm.example.org:8443/v1?api_key=sk-x#top",
+                "https://llm.example.org:8443/v1",
+            ),
+            ("http://user:pw@[::1]:11434", "http://[::1]:11434"),
+        ],
+    )
+    def test_without_credentials(self, base, recorded):
+        c = client(api_base=base, allow_cloud=True)
+        assert c.public_endpoint == recorded and c.endpoint == base
+
+    def test_a_provider_name_is_kept(self):
+        c = ModelClient("anthropic/claude-opus-5-5", allow_cloud=True)
+        assert c.public_endpoint == "anthropic"
+
+    def test_credentials_stay_out_of_the_records(self, fake, tmp_path, monkeypatch):
+        base = "https://pablo:s3cret@gpu-box.example.org:8443/v1?api_key=sk-x"
+        asked = []
+        monkeypatch.setattr(llm, "_ollama_version", lambda e: asked.append(e) or "1")
+        fake.queue = [FakeError(f"cannot reach {base}", status_code=500), GOOD]
+        c = client(api_base=base, allow_cloud=True, lock_dir=tmp_path)
+        rec, described = ask(c), c.describe()
+        assert fake.calls[0]["api_base"] == asked[0] == base  # requests use it whole
+        public = "https://gpu-box.example.org:8443/v1"
+        assert rec["endpoint"] == described["endpoint"] == public
+        assert rec["errors"] == [f"endpoint: FakeError: cannot reach {public}"]
+        assert c.lock_path.is_file()
+        kept = json.dumps([rec, described, [f.name for f in tmp_path.iterdir()]])
+        assert not any(secret in kept for secret in ("pablo", "s3cret", "sk-x"))
 
 
 class TestTruncation:

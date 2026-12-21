@@ -1,0 +1,127 @@
+"""Phase 4's candidate rule changes (evals/phase4/variants.py), on a made-up branched molecule.
+
+A-B-C branches at C into D and E, so the torsions A-B-C-D and A-B-C-E share the central bond B-C.
+"""
+
+import importlib.util
+from itertools import combinations
+from pathlib import Path
+
+import pytest
+from agent_test_data import measured, survey_of
+
+from shaker import compare_bonded
+from shaker.agent import Candidates, Policy, Run, Topology
+from shaker.agent.build import Action, estimate, set_angle_types
+from shaker.agent.deciders import Question, RulesDecider
+
+SPEC = importlib.util.spec_from_file_location(
+    "phase4_variants", Path(__file__).parents[1] / "evals" / "phase4" / "variants.py"
+)
+variants = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(variants)
+
+BEADS = "ABCDE"
+BONDS = ("AB", "BC", "CD", "CE")
+ANGLES = ("ABC", "BCD", "BCE")
+AA = {
+    "distances": {
+        **{f"{a}-{b}": [(9.0, 0.5, 1)] for a, b in combinations(BEADS, 2)},
+        **{"-".join(pair): [(3.5, 0.3, 1)] for pair in BONDS},
+    },
+    "angles": {
+        "A-B-C": [(100, 8, 1)],
+        "B-C-D": [(105, 8, 1)],
+        "B-C-E": [(110, 8, 1)],
+        "D-C-E": [(120, 30, 1)],  # not stiff
+    },
+    "dihedrals": {"A-B-C-D": [(60, 20, 1)], "A-B-C-E": [(-120, 20, 1)]},
+}
+OFF = {"A-B-C-D": [(-60, 20, 1)], "A-B-C-E": [(120, 20, 1)]}
+CLEAN = {"ok": True, "stages": {}}
+
+
+@pytest.fixture(autouse=True)
+def rules_after():
+    yield
+    variants.use([])
+
+
+class Branch:
+    """The branched molecule, its candidates and its runs so far."""
+
+    def __init__(self):
+        self.candidates = Candidates(survey_of(*BONDS, beads=BEADS), measured(**AA))
+        self.start = Topology("MOL", {b: {} for b in BEADS})
+        self.runs = []
+
+    def id(self, beads):
+        return self.candidates.find(beads).id
+
+    def run(self, *terms, off=()):
+        """A run with the bonds, these terms, and the torsions in `off` not matching AA."""
+        top = Topology("MOL", self.start.beads)
+        kinds = {2: "bond", 3: "angle", 4: "proper"}
+        for beads in (*BONDS, *terms):
+            top.add(
+                estimate(
+                    self.candidates, self.candidates.find(beads), kinds[len(beads)]
+                )
+            )
+        set_angle_types(top, self.candidates, 1)
+        cg = {kind: dict(found) for kind, found in AA.items()}
+        cg["dihedrals"] |= {name: OFF[name] for name in off}
+        comparison = compare_bonded(measured(**AA), measured(**cg))
+        self.runs.append(Run(top, comparison, CLEAN))
+        return self
+
+    @property
+    def policy(self):
+        return Policy(self.candidates, self.start, self.runs)
+
+    def step(self):
+        """The RulesDecider's D3 step, as "action A-B-C-D"."""
+        answer = RulesDecider().decide(Question.at("D3", self.policy))
+        return [
+            f"{a['action']} {self.candidates[a['target']].name}"
+            for a in answer["actions"]
+            if a["action"] != "no_change"
+        ]
+
+
+BOTH_OFF = ["A-B-C-D", "A-B-C-E"]
+
+
+class TestOneProperPerStep:  # comparison 2, R27
+    def test_the_rules_add_both_without_it(self):
+        branch = Branch().run().run(*ANGLES, off=BOTH_OFF)
+        assert branch.step() == ["add_proper A-B-C-D", "add_proper A-B-C-E"]
+
+    def test_two_on_one_central_bond_are_refused(self):
+        variants.use(["one_proper_per_step"])
+        branch = Branch().run().run(*ANGLES, off=BOTH_OFF)
+        both = [Action("add_proper", branch.id(b), "-") for b in ("ABCD", "ABCE")]
+        verdict = branch.policy.check(both)
+        [finding] = verdict.errors
+        assert str(finding) == (
+            "R27 A-B-C-D, A-B-C-E: 2 propers on the central bond B-C in one step: add one, "
+            "and another only in a later step, if its torsion still fails then"
+        )
+        assert verdict.topology is None
+        assert branch.policy.check(both[:1]).ok and branch.policy.check(both[1:]).ok
+        assert set(branch.policy.allowed(both[1].target)) >= {"add_proper"}
+
+    def test_the_rules_add_one_then_the_other_if_it_still_fails(self):
+        variants.use(["one_proper_per_step"])
+        branch = Branch().run().run(*ANGLES, off=BOTH_OFF)
+        assert branch.step() == ["add_proper A-B-C-D"]
+        assert Branch().run().run(*ANGLES, "ABCD", off=["A-B-C-E"]).step() == [
+            "add_proper A-B-C-E"
+        ]
+        assert Branch().run().run(*ANGLES, "ABCD").step() == []  # fixed by the first
+
+    def test_use_nothing_restores_the_rules(self):
+        variants.use(["one_proper_per_step"])
+        variants.use([])
+        branch = Branch().run().run(*ANGLES, off=BOTH_OFF)
+        assert len(branch.step()) == 2

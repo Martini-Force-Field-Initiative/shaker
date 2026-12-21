@@ -24,6 +24,7 @@ Rule IDs (R.., S.., X..) are the rows of plans/rule-classification.md.
 """
 
 import copy
+import json
 from dataclasses import dataclass, field
 
 from .build import ACTIONS, ADDED, CHANGED, Action
@@ -250,6 +251,81 @@ def actions(question, answer):
     raise ValueError(f"A {question.point} answer has no actions")
 
 
+def answer_problems(question, answer):
+    """
+    What makes an answer unusable before the policy sees it: the schema, then
+    the coverage checks (`coverage_problems`).
+    """
+    try:
+        import jsonschema
+    except ImportError:  # the checks below still hold
+        jsonschema = None
+    if jsonschema is not None:
+        try:
+            jsonschema.validate(answer, question.schema)
+        except jsonschema.ValidationError as error:
+            return [f"the answer doesn't follow the schema: {error.message}"]
+    try:
+        return coverage_problems(question, answer)
+    except (KeyError, TypeError, AttributeError):  # without jsonschema
+        return ["the answer doesn't follow the schema"]
+
+
+def coverage_problems(question, answer):
+    """
+    What the schema can't say: each ID once, `no_change` alone and only when
+    the rules have nothing left to do (F, M43).
+    """
+    point, problems = question.point, []
+    if point == "D4" and answer["decision"] not in ("continue", "stop"):
+        problems.append("the decision is either continue or stop")
+    if point in ("D1", "D2"):
+        seen = [d["id"] for d in answer["decisions"]]
+        problems += _once(seen, question.ids, "decided")
+        objected = [o["id"] for o in answer.get("objections", [])]
+        problems += _once(objected, (), "objected to")
+    if point == "D3":
+        proposed = answer["actions"]
+        nothing = [a for a in proposed if a["action"] == "no_change"]
+        if nothing and len(proposed) > 1:
+            problems.append("no_change can't be combined with other actions")
+        problems += [
+            f"{a['action']} needs a target ID"
+            for a in proposed
+            if a["action"] != "no_change" and a["target"] == "none"
+        ]
+        resolved = [r["id"] for r in answer.get("objection_resolutions", [])]
+        problems += _once(resolved, [o["id"] for o in question.objections], "resolved")
+        if nothing and not problems:
+            left, _ = RulesDecider().step(question.policy)
+            if left:
+                problems.append(
+                    "no change proposed, but these are allowed: "
+                    + ", ".join(f"{a.action} {a.target}" for a in left)
+                )
+    return problems
+
+
+def acted_without_action(question, answer):
+    """An objection marked acted needs an action on its own term (M13)."""
+    targets = {a["target"] for a in answer.get("actions", [])}
+    return [
+        f"objection on {r['id']} marked acted, but no action targets it"
+        for r in answer.get("objection_resolutions", [])
+        if r["resolution"] == "acted" and r["id"] not in targets
+    ]
+
+
+def _once(seen, expected, what):
+    """IDs given more than once, and the expected ones not given."""
+    problems = []
+    if twice := sorted({i for i in seen if seen.count(i) > 1}):
+        problems.append(f"{what} more than once: {', '.join(twice)}")
+    if missing := [i for i in expected if i not in seen]:
+        problems.append(f"not {what}: {', '.join(missing)}")
+    return problems
+
+
 # -------------------------------------------------------------- RulesDecider
 
 
@@ -273,6 +349,11 @@ class RulesDecider:
     """
 
     name = "rules"
+    asks_when_nothing_left = False  # it would answer no_change (M50)
+
+    def describe(self):
+        """What a parameterization records for its decider."""
+        return {"decider": self.name}
 
     def decide(self, question):
         """The answer to a `Question`, in its schema."""
@@ -828,18 +909,31 @@ class ReplayDecider:
 
     name = "replay"
 
-    def __init__(self, answers):
+    def __init__(self, answers, asks_when_nothing_left=False):
         self.answers = list(answers)
         self.given = 0
+        self.asks_when_nothing_left = asks_when_nothing_left
+
+    def describe(self):
+        """What a parameterization records for its decider."""
+        return {"decider": self.name}
 
     @classmethod
     def from_journal(cls, events):
         """
         From the `decision` events of a journal, one per answer, re-asks
-        included: each has the "point" and the "answer".
+        included: each has the "point" and the "answer" (None if the model
+        gave none, which is skipped). A journal with M50's last question is
+        replayed with it.
         """
+        decisions = [e for e in events if e.get("event") == "decision"]
         return cls(
-            (e["point"], e["answer"]) for e in events if e.get("event") == "decision"
+            (
+                (e["point"], e["answer"])
+                for e in decisions
+                if e.get("answer") is not None
+            ),
+            asks_when_nothing_left=any(e.get("nothing_left") for e in decisions),
         )
 
     def decide(self, question):
@@ -852,3 +946,105 @@ class ReplayDecider:
             )
         self.given += 1
         return copy.deepcopy(answer)
+
+
+# --------------------------------------------------------------- LLMDecider
+
+
+class NoAnswer(Exception):
+    """
+    A model gave no usable answer to a decision: still refused after its
+    re-asks, cut off, or no reply from the endpoint (P). The run ends
+    "failed". `failure` is the client's ("invalid", "truncated", "endpoint").
+    """
+
+    def __init__(self, message, failure):
+        super().__init__(message)
+        self.failure = failure
+
+
+class LLMDecider:
+    """
+    Answers D1–D4 from a language model (plans/phase4-plan.md): the package's
+    prompt and digest of the `Question` (`digests.prompt`), sent through a
+    `ModelClient`.
+
+    Re-asks per decision (P, roadmap M54): up to `client.max_reasks` (2) for
+    an answer that breaks the schema or the coverage checks, made by the
+    client with the reasons; one for a step the policy refuses, made by the
+    orchestrator, which sets `question.rejected` and asks again: the model
+    then sees its earlier answer and the reasons. The two re-asks share the
+    budget of the first.
+
+    `last_call` holds the last call (the prompts, the turns after them and
+    the client's record) until the orchestrator writes it to ``llm/``.
+
+    Parameters
+    ----------
+    client : ModelClient
+    """
+
+    name = "llm"
+    asks_when_nothing_left = True  # M50
+
+    def __init__(self, client):
+        self.client = client
+        self.question = self.last_call = None  # the one being answered, the last call
+        self._asked = None  # the last question, its answer and the re-asks used
+
+    def describe(self):
+        """What a parameterization records for its decider: no secrets."""
+        from .digests import prompts_sha256
+
+        return {
+            "decider": self.name,
+            **self.client.describe(),
+            "prompts_sha256": prompts_sha256(),
+        }
+
+    def decide(self, question):
+        """The model's answer, in the question's schema; `NoAnswer` if none."""
+        from .digests import prompt
+
+        self.question = question
+        system, user = prompt(question)
+        prior, used = [], 0
+        if question.rejected and self._asked and self._asked[0] is question:
+            _, earlier, used = self._asked
+            reasons = "\n".join(f"- {r}" for r in question.rejected)
+            prior = [
+                {"role": "assistant", "content": json.dumps(earlier)},
+                {
+                    "role": "user",
+                    "content": f"Code rejected part of your answer:\n{reasons}\nGive "
+                    "your whole answer again, following the rules above. Reply with "
+                    "the corrected JSON only.",
+                },
+            ]
+        record = self.client.ask(
+            system,
+            user,
+            question.schema,
+            check=lambda answer: coverage_problems(question, answer),
+            prior=prior,
+            reasks=max(self.client.max_reasks - used, 0),
+        )
+        self.last_call = {
+            "point": question.point,
+            "iteration": question.policy.iteration,
+            "nothing_left": question.nothing_left,
+            "system": system,
+            "user": user,
+            "prior": prior,
+            "schema": question.schema,
+            "record": record,
+        }
+        if record["failure"] is not None:
+            errors = "; ".join(record["errors"][-2:]) or "no reason given"
+            raise NoAnswer(
+                f"{question.point} at iteration {question.policy.iteration}: no "
+                f"answer from {self.client.model} ({record['failure']}): {errors}",
+                record["failure"],
+            )
+        self._asked = (question, record["output"], used + record["attempts"] - 1)
+        return copy.deepcopy(record["output"])

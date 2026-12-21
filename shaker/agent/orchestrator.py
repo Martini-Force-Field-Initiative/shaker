@@ -17,7 +17,12 @@ Code is authoritative. The label comes from `outcome`, never from the
 decider's D4. Whether a change is left (F) is the RulesDecider's own D3 code,
 whatever decider answers. Every step a decider proposes is checked by the
 policy before it is applied, and re-asked once with the reasons if it is
-refused.
+refused. When the rules have nothing left and a criterion fails, a model's
+D3 is asked once more, with every stage open, before the run ends (M50).
+
+A model's calls are written to ``llm/``, one file per call, which the
+`decision` event names with its SHA-256 (plans/phase4-plan.md, "Files"). The
+decider of each run or resume is in `state.json` ("deciders").
 
 Every completed step is in `state.json`, so `run` on a reopened
 parameterization goes on from where it stopped (Resume). A technical failure
@@ -50,16 +55,20 @@ from .criteria import (
     outcome,
 )
 from .deciders import (
+    NoAnswer,
     Question,
     RulesDecider,
+    acted_without_action,
     actions,
+    alternatives,
+    answer_problems,
     evidence,
     missing_alternatives,
     rejection,
     rejections,
 )
 from .operations import ITP, RERUNS, RunRecord, mdrun_options
-from .parameterization import ParameterizationError, _dumps, _write
+from .parameterization import ParameterizationError, _dumps, _sha256, _write
 from .policy import BORDERLINE_FROM, MAX_ITERATIONS, Policy, Run
 from .topology import Topology
 
@@ -73,8 +82,23 @@ STATE = {
     "steps": [],  # one per topology: the decision that made it
     "rerun_sets": [],  # {"iteration", "runs"}: the reruns of a final itp
     "d4": None,  # the iteration whose D4 is answered
+    "deciders": [],  # the decider of each run or resume, when it changed
     "wall_s": 0.0,
 }
+# What a model call's record in the `decision` event keeps (the rest is in llm/)
+CALL = (
+    "model",
+    "endpoint",
+    "attempts",
+    "failure",
+    "http_retries",
+    "latency_s",
+    "wait_s",
+    "prompt_tokens",
+    "completion_tokens",
+    "max_context",
+    "context_full",
+)
 
 
 class Failed(Exception):
@@ -127,6 +151,7 @@ class Orchestrator:
             return json.loads((self.p.path / "summary.json").read_text())
         for key, value in STATE.items():
             self.state.setdefault(key, json.loads(json.dumps(value)))
+        self._record_decider()
         try:
             self._setup()
             while self.state["outcome"] is None:
@@ -144,6 +169,17 @@ class Orchestrator:
         self.state["wall_s"] = round(self.state["wall_s"] + now - self._mark, 1)
         self._mark = now
         self.p.save_state()
+
+    def _record_decider(self):
+        """The decider of this run or resume, in state.json and the journal, if it changed."""
+        described = self.decider.describe()
+        known = self.state["deciders"]
+        if known and {k: v for k, v in known[-1].items() if k != "from"} == described:
+            return
+        iteration = len(self.state["topologies"]) + 1
+        known.append({**described, "from": iteration})
+        self.p.log("decider", iteration=iteration, **described)
+        self._save()
 
     def _stage(self, name):
         self.state["stage"] = name
@@ -251,6 +287,7 @@ class Orchestrator:
             if c.iteration == iteration
         ]
         self.p.set_topology(iteration, topology)
+        done = actions(question, answer) if question.ids else []
         step = {
             "iteration": iteration,
             "point": question.point,
@@ -259,9 +296,14 @@ class Orchestrator:
             "diagnosis": answer.get("diagnosis", ""),
             "actions": [
                 {"action": a.action, "target": a.target, "reason": a.reason}
-                for a in (actions(question, answer) if question.ids else [])
+                for a in done
             ],
         }
+        if question.nothing_left:
+            step["nothing_left"] = True  # M50
+        if question.point == "D3" and done:  # marks for the score (N, P13)
+            step["kinds"] = sorted({_step_kind(a.action) for a in done})
+            step["on_failing"] = _on_failing(question.policy, done)
         st["steps"][iteration - 1 :] = [step]
         self.p.log("step", **step, changes=changes)
         self._save()
@@ -388,12 +430,27 @@ class Orchestrator:
             st["d4"] = k
             self._save()
         if result.label is not None:
+            if plan is None and self._last_question(result):
+                stage = max(k + 1, BORDERLINE_FROM)
+                policy = Policy(self.candidates, self.start, self.runs, stage)
+                return self._next("D3", policy, result)
             return self._finish(result)
         if passed:
             return self._reruns(k)
         if plan is None:  # outcome would have a label
             raise RuntimeError(f"iteration {k}: nothing to do and no label")
         return self._next(*plan)
+
+    def _last_question(self, result):
+        """
+        Whether a model is asked before the run ends (M50): the rules have
+        nothing left, a criterion fails, and an iteration is left.
+        """
+        return (
+            getattr(self.decider, "asks_when_nothing_left", False)
+            and result.label == "not_acceptable"
+            and len(self.runs) < MAX_ITERATIONS
+        )
 
     def _outcome(self, changes_left):
         k, sets = len(self.runs), self.state["rerun_sets"]
@@ -494,11 +551,17 @@ class Orchestrator:
         if answer["decision"] != code:
             self.p.log("d4_disagreement", iteration=k, decider=answer, code=code)
 
-    def _next(self, point, policy):
-        """D2 or D3, and the topology of the next iteration."""
+    def _next(self, point, policy, ending=None):
+        """
+        D2 or D3, and the topology of the next iteration. `ending`: the
+        outcome the run ends with unless the model's D3 proposes a step
+        (M50); `no_change` ends it.
+        """
         iteration = policy.iteration
         objections = self._open_objections(policy) if point == "D3" else []
-        question = Question.at(point, policy, objections=objections)
+        question = Question.at(
+            point, policy, objections=objections, nothing_left=ending is not None
+        )
         answer, verdict = self._ask(question)
         if point == "D2":
             for o in answer.get("objections", []):
@@ -507,6 +570,9 @@ class Orchestrator:
                 self.p.log("objection_raised", **found)
         else:
             self._resolve(answer, iteration)
+        if ending is not None and not actions(question, answer):
+            self.p.log("no_change", iteration=iteration, reason=answer["diagnosis"])
+            return self._finish(ending)
         self._apply(iteration, question, answer, verdict.topology)
 
     # ----------------------------------------------------------- objections
@@ -542,20 +608,35 @@ class Orchestrator:
         a second refusal ends the run (`Failed`).
         """
         for attempt in (1, 2):
-            answer = self.decider.decide(question)
-            problems, verdict = self._problems(question, answer), None
+            event = {
+                "point": question.point,
+                "decider": self.decider.name,
+                "attempt": attempt,
+                "iteration": question.policy.iteration,
+                "stage": question.policy.stage,
+                "ids": len(question.ids),
+            }
+            if question.nothing_left:
+                event["nothing_left"] = True
+            try:
+                answer = self.decider.decide(question)
+            except NoAnswer as error:
+                call = self._record_call(question, attempt)
+                self.p.log(
+                    "decision", **event, answer=None, problems=[str(error)], model=call
+                )
+                raise Failed(str(error)) from error
+            call = self._record_call(question, attempt)
+            if call is not None:
+                event["model"] = call
+            problems, verdict = answer_problems(question, answer), None
             if not problems and question.point != "D4":
                 verdict = question.policy.check(actions(question, answer))
                 problems = [str(e) for e in verdict.errors]
-                problems += _acted_without_action(question, answer)
+                problems += acted_without_action(question, answer)
             self.p.log(
                 "decision",
-                point=question.point,
-                decider=self.decider.name,
-                attempt=attempt,
-                iteration=question.policy.iteration,
-                stage=question.policy.stage,
-                ids=len(question.ids),
+                **event,
                 answer=answer,
                 problems=problems,
                 warnings=[str(w) for w in verdict.warnings] if verdict else [],
@@ -569,54 +650,27 @@ class Orchestrator:
             + "; ".join(problems)
         )
 
-    def _problems(self, question, answer):
-        """What makes an answer unusable before the policy sees it."""
-        try:
-            import jsonschema
-        except ImportError:  # the checks below still hold
-            jsonschema = None
-        if jsonschema is not None:
-            try:
-                jsonschema.validate(answer, question.schema)
-            except jsonschema.ValidationError as error:
-                return [f"the answer doesn't follow the schema: {error.message}"]
-        try:
-            return self._content_problems(question, answer)
-        except (KeyError, TypeError, AttributeError):  # without jsonschema
-            return ["the answer doesn't follow the schema"]
-
-    def _content_problems(self, question, answer):
-        """What the schema can't say: each ID once, no_change alone, ..."""
-        point, problems = question.point, []
-        if point == "D4" and answer["decision"] not in ("continue", "stop"):
-            problems.append("the decision is either continue or stop")
-        if point in ("D1", "D2"):
-            seen = [d["id"] for d in answer["decisions"]]
-            problems += _once(seen, question.ids, "decided")
-            objected = [o["id"] for o in answer.get("objections", [])]
-            problems += _once(objected, (), "objected to")
-        if point == "D3":
-            proposed = answer["actions"]
-            nothing = [a for a in proposed if a["action"] == "no_change"]
-            if nothing and len(proposed) > 1:
-                problems.append("no_change can't be combined with other actions")
-            problems += [
-                f"{a['action']} needs a target ID"
-                for a in proposed
-                if a["action"] != "no_change" and a["target"] == "none"
-            ]
-            resolved = [r["id"] for r in answer.get("objection_resolutions", [])]
-            problems += _once(
-                resolved, [o["id"] for o in question.objections], "resolved"
-            )
-            if nothing and not problems:
-                left, _ = self.rules.step(question.policy)
-                if left:
-                    problems.append(
-                        "no change proposed, but these are allowed: "
-                        + ", ".join(f"{a.action} {a.target}" for a in left)
-                    )
-        return problems
+    def _record_call(self, question, attempt):
+        """
+        The decider's last model call, written to ``llm/``; for the
+        `decision` event, its file, SHA-256 and what it cost. None without one.
+        """
+        call = getattr(self.decider, "last_call", None)
+        if call is None:
+            return None
+        self.decider.last_call = None
+        folder = self.p.path / "llm"
+        folder.mkdir(exist_ok=True)
+        n = len(list(folder.glob("*.json"))) + 1  # a resume goes on numbering
+        name = f"{n:03d}_{question.point}_i{question.policy.iteration}_a{attempt}.json"
+        text = _dumps(call)
+        _write(folder / name, text)
+        record = call["record"]
+        return {
+            "file": f"llm/{name}",
+            "sha256": _sha256(text.encode()),
+            **{key: record.get(key) for key in CALL},
+        }
 
     # -------------------------------------------------------------- reruns
 
@@ -772,6 +826,7 @@ class Orchestrator:
             "objections": st["objections"],
             "decisions": len(decisions),
             "re_asks": sum(e["attempt"] > 1 for e in decisions),
+            "model": _model_totals(decisions, st["deciders"]),
             "wall_s": round(st["wall_s"] + time.monotonic() - self._mark, 1),
         }
 
@@ -867,21 +922,43 @@ def _technical(record):
     return record is None or record.status == "technical"
 
 
-def _once(seen, expected, what):
-    """IDs given more than once, and the expected ones not given."""
-    problems = []
-    if twice := sorted({i for i in seen if seen.count(i) > 1}):
-        problems.append(f"{what} more than once: {', '.join(twice)}")
-    if missing := [i for i in expected if i not in seen]:
-        problems.append(f"not {what}: {', '.join(missing)}")
-    return problems
+def _step_kind(action):
+    """The kind of fix an action is, for the step's marks (N)."""
+    if action in ("shift_ref", "scale_k"):
+        return "refinement"
+    if action == "set_type10":
+        return "repair"
+    if action == "remove_term":
+        return "removal"
+    return "addition"
 
 
-def _acted_without_action(question, answer):
-    """An objection marked acted needs an action on its own term (M13)."""
-    targets = {a["target"] for a in answer.get("actions", [])}
-    return [
-        f"objection on {r['id']} marked acted, but no action targets it"
-        for r in answer.get("objection_resolutions", [])
-        if r["resolution"] == "acted" and r["id"] not in targets
-    ]
+def _on_failing(policy, done):
+    """
+    Whether a D3 step acts on a term failing C3 in the last kept run, or on
+    one of its S11 alternatives; None if nothing fails (N, P13).
+    """
+    found = policy.candidates
+    c3 = criteria(found, policy.kept)[2] if policy.kept else None
+    if c3 is None or c3.status != "fail":
+        return None
+    failing = [found.find(name.split("-")) for name in c3.terms]
+    ids = {c.id for c in failing if c is not None}
+    ids |= {a.id for c in failing if c is not None for a in alternatives(found, c)}
+    return any(a.target in ids for a in done)
+
+
+def _model_totals(decisions, deciders):
+    """A model's calls, tokens and time over the run (S); None without a model."""
+    calls = [e["model"] for e in decisions if e.get("model")]
+    if not calls:
+        return None
+    models = sorted({d["model"] for d in deciders if d.get("model")})
+    return {
+        "models": models,
+        "requests": sum(c["attempts"] for c in calls),
+        "prompt_tokens": sum(c["prompt_tokens"] for c in calls),
+        "completion_tokens": sum(c["completion_tokens"] for c in calls),
+        "latency_s": round(sum(c["latency_s"] for c in calls), 1),
+        "wait_s": round(sum(c["wait_s"] for c in calls), 1),
+    }

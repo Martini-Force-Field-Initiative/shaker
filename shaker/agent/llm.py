@@ -21,6 +21,9 @@ API's structured output) only makes a valid first answer likelier (R).
   a local model send one call at a time, and the timeout counts from the send
   (Q).
 - **Consent:** a model `is_local` refuses needs `allow_cloud` (R).
+- **Records:** the endpoint is recorded without a user, password or query
+  string, which can hold credentials (`public_endpoint`); requests use it
+  whole.
 
 LiteLLM and jsonschema come with the ``agent`` extra and are imported on the
 first call.
@@ -34,8 +37,10 @@ import os
 import re
 import time
 from dataclasses import dataclass
+from importlib import metadata
 from pathlib import Path
 from urllib.parse import urlparse
+from urllib.request import urlopen
 
 OLLAMA = ("ollama/", "ollama_chat/")
 OLLAMA_DEFAULT = "http://localhost:11434"  # LiteLLM's, after OLLAMA_API_BASE
@@ -174,14 +179,26 @@ class ModelClient:
         return self.model.split("/", 1)[0]
 
     @property
+    def public_endpoint(self):
+        """The endpoint as records keep it: no user, password, query or fragment."""
+        parts = urlparse(self.endpoint)
+        if not parts.netloc:  # a provider's name, e.g. "anthropic"
+            return self.endpoint
+        host = parts.hostname or ""
+        host = f"[{host}]" if ":" in host else host  # IPv6
+        host += f":{parts.port}" if parts.port else ""
+        return parts._replace(netloc=host, query="", fragment="").geturl()
+
+    @property
     def lock_path(self):
         """The file the processes sharing this local model lock, or None."""
         if self.lock_dir is None or not self.ollama:
             return None
-        name = re.sub(r"[^A-Za-z0-9._-]+", "_", f"{self.endpoint}_{self.model}")
+        name = f"{self.public_endpoint}_{self.model}"
+        name = re.sub(r"[^A-Za-z0-9._-]+", "_", name)
         return self.lock_dir / f"{name}.lock"
 
-    def ask(self, system, user, schema, check=None, prior=()):
+    def ask(self, system, user, schema, check=None, prior=(), reasks=None):
         """
         One decision: the answer, or why there is none.
 
@@ -197,6 +214,9 @@ class ModelClient:
         prior : sequence of dict
             Turns after the user prompt, e.g. an earlier answer and the
             policy's reasons for refusing it.
+        reasks : int, optional
+            The re-asks this call may use, if fewer than `max_reasks` are
+            left for the decision (P).
 
         Returns
         -------
@@ -220,7 +240,7 @@ class ModelClient:
         ]
         rec = {
             "model": self.model,
-            "endpoint": self.endpoint,
+            "endpoint": self.public_endpoint,
             "seed": self.seed,
             "num_ctx": self.num_ctx if self.ollama else None,
             "output": None,
@@ -238,7 +258,7 @@ class ModelClient:
             "truncation_suspected": False,
             "raw": [],
         }
-        for _ in range(self.max_reasks + 1):
+        for _ in range((self.max_reasks if reasks is None else reasks) + 1):
             rec["attempts"] += 1
             expected = sum(len(m["content"]) for m in messages) / 4
             reply = self._send(messages, schema, rec)
@@ -299,6 +319,32 @@ class ModelClient:
         rec["failure"] = "invalid"
         return rec
 
+    def describe(self):
+        """
+        The settings and versions a parameterization records for its decider
+        (plans/phase4-plan.md, "Files"): plain data, no secrets.
+        """
+        found = {
+            "model": self.model,
+            "endpoint": self.public_endpoint,
+            "local": is_local(self.model, self.api_base),
+            "allow_cloud": self.allow_cloud,
+            "num_ctx": self.num_ctx if self.ollama else None,
+            "timeout": self.timeout,
+            "keep_alive": self.keep_alive if self.ollama else None,
+            "seed": self.seed,
+            "reasoning_effort": self.reasoning_effort,
+            "max_reasks": self.max_reasks,
+            "backend": "litellm"
+            if self.complete is None
+            else getattr(self.complete, "__name__", type(self.complete).__name__),
+            "litellm": _version("litellm-core") or _version("litellm"),
+            "ollama": None,
+        }
+        if self.ollama and self.complete is None:
+            found["ollama"] = _ollama_version(self.endpoint)
+        return found
+
     def _send(self, messages, schema, rec):
         """One request, retried after endpoint errors; None if none got through."""
         busy, tries = iter(self.busy_waits), 0
@@ -315,9 +361,8 @@ class ModelClient:
             # stops the run instead.
             except Exception as error:  # noqa: BLE001
                 status = getattr(error, "status_code", None)
-                rec["errors"].append(
-                    f"endpoint: {type(error).__name__}: {str(error)[:200]}"
-                )
+                text = str(error).replace(self.endpoint, self.public_endpoint)
+                rec["errors"].append(f"endpoint: {type(error).__name__}: {text[:200]}")
                 if status in NO_RETRY:
                     return None
                 if (
@@ -384,6 +429,22 @@ class ModelClient:
             getattr(usage, "prompt_tokens", 0) or 0,
             getattr(usage, "completion_tokens", 0) or 0,
         )
+
+
+def _version(distribution):
+    try:
+        return metadata.version(distribution)
+    except metadata.PackageNotFoundError:
+        return None
+
+
+def _ollama_version(endpoint):
+    """The Ollama server's version, or None if it doesn't answer at once."""
+    try:
+        with urlopen(f"{endpoint.rstrip('/')}/api/version", timeout=5) as response:
+            return json.loads(response.read()).get("version")
+    except (OSError, ValueError):
+        return None
 
 
 def _import(name):

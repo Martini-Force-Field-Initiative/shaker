@@ -222,6 +222,8 @@ rare but possible, and it costs the whole run.
   lines) and the prompts. Never trajectories, structures, itp or input files, or file paths; the digest tests check
   for paths.
 - The consent and the endpoint of each call go into `parameterization.json` and the call records (`llm/`).
+  *Step 4:* `state.json` ("deciders") and the journal hold them instead of `parameterization.json`, which is
+  written before any decider is known ("Files").
 - The CLI flag is Phase 6's job. In Phase 4 the exit's run scripts give consent for Opus only.
 - *Decided 2026-12-20 (user decision, roadmap M56): as above.* The test molecules are public tutorial data or
   our own runs.
@@ -328,7 +330,11 @@ candidate for the hold-out check (V, guard 3), and stays out of `shaker/` until 
    - then TPP with the D3 prompt as it is, and with one that says a second proper on a central bond already
      holding one can count its preference twice (R27);
    - then TPP with a policy check that allows one proper per central bond, for the RulesDecider and the models.
-     If it is kept, R27 moves from T + J to I in `rule-classification.md`, which needs approval;
+     If it is kept, R27 moves from T + J to I in `rule-classification.md`, which needs approval.
+     *2026-12-21 (user):* the check is per step: a step adds at most one proper per central bond, and a later
+     step may add another on the same bond if its torsion still fails then. It is `one_proper_per_step` in
+     `evals/phase4/variants.py` (V). Rebuilt from step 8's runs, the RulesDecider's iteration 4 step on TPP
+     loses D04 and keeps D02;
    - each with and without the 1-3 bond of comparison 1.
 3. **A narrow `mean-off` angle** (1MNA ARO2-CO1-ARO3): no extra run. If the models also end on it, the question
    deferred in Phase 3 goes to the user with the exit's results.
@@ -362,8 +368,11 @@ candidate for the hold-out check (V, guard 3), and stays out of `shaker/` until 
 | `tests/` | the client with a fake LiteLLM (no network), digests, `LLMDecider` with scripted replies, the orchestrator with a fake runner |
 
 The parameterization folder gains `llm/`: one JSON per call (prompt, raw reply, tokens, latency, seed, endpoint).
-Each decision event in the journal names its file and hash. `parameterization.json` records the model, the
-endpoint, the consent, the Ollama and LiteLLM versions, and the hash of the prompts.
+Each decision event in the journal names its file and hash. `state.json` ("deciders") and a `decider` event in the
+journal record the model, the endpoint, the consent, the Ollama and LiteLLM versions, and the hash of the prompts,
+for each run or resume whose decider differs from the last. `parameterization.json` is written once, before
+any decider is known, so it doesn't hold them. Every record keeps the endpoint without a user, password or query
+string, which can hold credentials.
 
 ## Order of work
 
@@ -385,9 +394,17 @@ endpoint, the consent, the Ollama and LiteLLM versions, and the hash of the prom
    - Re-scoring the 570 tagged answers of 2026-12-18 changed no verdict.
    - Digest sizes are under O; qwen4's window under Q.
 4. **`LLMDecider`**, and the orchestrator for M and P, with tests: scripted replies (refused, re-asked, refused again),
-   a resume in the middle of a decision, M's extra D3 with its flag.
+   a resume in the middle of a decision, M's extra D3 with its flag. *Done 2026-12-21:*
+   - `LLMDecider` and `NoAnswer` are in `deciders.py`, with the answer checks moved there from the orchestrator.
+     A policy re-ask shows the model its earlier answer and code's reasons. It shares the decision's re-ask budget.
+   - The orchestrator asks M's last D3 (`nothing_left`), writes each call to `llm/`, and puts the model block in
+     the decision event. It records the decider in `state.json` and marks D3 steps for N (`kinds`, `on_failing`).
+     The summary totals the model's requests, tokens and time.
+   - 19 tests on a scripted backend (`tests/test_agent_llmdecider.py`).
+   - Per-model settings (qwen4's 49152 and 420 s) come with the run scripts in step 6.
 5. **Comparison 2's first part** (two TPP runs, no model). It can run any time; before step 7, so its result can
-   shape the prompt.
+   shape the prompt. *Done 2026-12-21* (`evals/phase4/results/2026-12-21_comparison2_part1.md`): without D04, C3
+   fails on the same 13 terms as with both propers; without D02, on 15. The second proper adds nothing on TPP.
 6. **Smoke run:** GPC and 2T (constructions) in the smoke profile with each model. Check the journal, `llm/`, the
    digest sizes, the latency, a cold load, the waits for the call lock and qwen4's prompt plus output (Q).
 7. **The exit** (T): six molecules × three models, dev profile, scored per 7b against the baseline.
