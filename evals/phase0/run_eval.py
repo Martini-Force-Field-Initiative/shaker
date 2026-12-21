@@ -236,7 +236,7 @@ if __name__ == "__main__":
     p.add_argument("--n", type=int, default=10)
     p.add_argument("--only", nargs="*")
     p.add_argument("--out")
-    p.add_argument("--num-ctx", type=int, default=16384)
+    p.add_argument("--num-ctx", type=int, default=32768)
     p.add_argument("--reasoning-effort")
     p.add_argument(
         "--api-base", help="Ollama URL (local only), e.g. http://127.0.0.1:11435"

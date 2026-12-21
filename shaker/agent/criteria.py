@@ -335,6 +335,31 @@ def _exempt(candidates, candidate, topology):
     return None
 
 
+def judge(candidates, candidate, record, topology):
+    """
+    How C3 judges one term in a run, as (status, why):
+
+    - "failing": ✗ or `mean-off`; a multimodal term by its OC only, as the
+      mean of a multimodal term isn't a target (R32, M49);
+    - "exempt": it would fail, but doesn't count; `why` says what exempts it;
+    - "margin": it passes below OC 0.67, a caveat;
+    - "pass"; `why` names an exemption if one applies all the same.
+
+    record : its `compare_bonded` record in the run, with a finite OC.
+    topology : the run's.
+    """
+    why = _exempt(candidates, candidate, topology)
+    oc_only = "multimodal" in candidate.tags or candidates.near_linear_angle(candidate)
+    off = record["status"] == "✗" if oc_only else is_off(record)
+    if why is not None:
+        return ("exempt" if off else "pass"), why
+    if off:
+        return "failing", None
+    if round(record["oc"], 2) < OC_MARGIN:
+        return "margin", "within 0.02 of the limit"
+    return "pass", None
+
+
 def _terms(candidates, run):
     """
     C3: every term ✓ or ⚠ (OC ≥ 0.65) and not `mean-off`; a multimodal
@@ -354,19 +379,15 @@ def _terms(candidates, run):
         if record is None or not np.isfinite(record["oc"]):
             missing.append(c.name)
             continue
-        oc, why = record["oc"], _exempt(candidates, c, run.topology)
-        label = f"{c.name} OC {oc:.2f}{' mean-off' if record['mean_off'] else ''}"
-        # The mean of a multimodal term isn't a target (R32), nor that of a
-        # dihedral through a near-straight angle (M49): only their OC.
-        oc_only = "multimodal" in c.tags or candidates.near_linear_angle(c)
-        off = record["status"] == "✗" if oc_only else is_off(record)
-        if why is not None:
-            if off:
-                caveats.append(f"{label}: exempt, {why}")
-        elif off:
+        status, why = judge(candidates, c, record, run.topology)
+        label = f"{c.name} OC {record['oc']:.2f}"
+        label += " mean-off" if record["mean_off"] else ""
+        if status == "failing":
             failing.append(c.name)
-        elif round(oc, 2) < OC_MARGIN:
-            caveats.append(f"{label}: within 0.02 of the limit")
+        elif status == "exempt":
+            caveats.append(f"{label}: exempt, {why}")
+        elif status == "margin":
+            caveats.append(f"{label}: {why}")
     if failing:
         terms = "term" if len(failing) == 1 else "terms"
         message = f"{len(failing)} {terms} ✗ or mean-off: {', '.join(failing)}"

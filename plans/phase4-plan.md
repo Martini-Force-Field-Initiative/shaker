@@ -120,6 +120,21 @@ them (`shaker/agent/prompts/`).
   term per run. Phase 0's D3 showed one run; a live D3 has up to nine.
 - **Size:** about 2–6k tokens a digest (roadmap 6), measured on the six molecules in step 3 and kept well inside
   `num_ctx`. The truncation check stays (P3).
+  - *Measured 2026-12-20 (step 3):* the prompt (system, instructions and digest) the orchestrator would ask at each
+    run of the six exit runs (1MNA and TPP from step 8), counted with tiktoken's cl100k as a proxy:
+
+    | molecule | runs | D1 | D2 | D3 | D4 |
+    |---|---|---|---|---|---|
+    | 1MNA | 10 | 855 | 1837 | 2893–4761 | 1359–2035 |
+    | GPC | 4 | 735 | 1395 | 2782–2967 | 810–1062 |
+    | TPP | 10 | 1005 | 2584 | 8782–10967 | 1610–2652 |
+    | NAPH | 1 | 996 | - | - | 1077 |
+    | LTRP | 5 | 1288 | 2415 | 7138–9126 | 1658–1961 |
+    | 2T | 2 | 1199 | - | 4595 | 1554–1625 |
+
+    TPP's and LTRP's D3 go past the estimate. In TPP's largest (after run 9), the comparison table has 70 rows
+    (4.3k tokens) and the S11 section lists 13 stuck terms with their alternatives (2.6k), most of them refused by
+    the same R30 reason.
 - *Decided 2026-12-20 (user decision, roadmap M53): as above.* The Phase 0 scenarios run again on the package
   digests, with no verdict change expected on recorded answers beyond the documented updates. For that,
   `scenarios.py` builds a `Question` from each fixture (the policy, the runs, the objections), D4's made-up
@@ -148,13 +163,22 @@ rare but possible, and it costs the whole run.
   the Anthropic API (R). The roadmap's exit named gpt-oss only. M12 says Phases 3–5 run all three, and the default
   is chosen after a full parameterization.
 - **Settings as in Phase 0:** json mode; model defaults for sampling and reasoning; `num_ctx` 16384 for gpt-oss and
-  32768 for qwen4. The seed is recorded, per decision.
+  32768 for qwen4, raised after step 3 to 32768 and 49152 (below). The seed is recorded, per decision.
 - **qwen4's context:** the window holds the prompt and the reply. qwen4's longest tagged call in Phase 0 used 25.9k
   (a 4.2k TPP D3 prompt, then 21.7k of reasoning and answer), and live digests add about 2–4k (O). A reply cut off
   by the window comes back empty or invalid (M12 saw it at 16k), which costs re-asks and can end the run `failed`
   (P); the truncation check (P3) only watches the prompt. Step 3 and the smoke run measure prompt plus output, and
   qwen4's `num_ctx` goes up (e.g. to 49152) if the largest comes within about 20 % of it. gpt-oss used at most 8k
   of its 16k.
+  - *Measured 2026-12-21 (step 3):* in the Phase 0 rerun, qwen4's largest call was 21.7k (17.8k of output) and
+    gpt-oss's 8.2k (2.6k of output). Ollama counts 1.04 (gpt-oss) and 1.10 (qwen4) times tiktoken's cl100k, on
+    average. The exit states' largest prompt (TPP's D3, 11.0k cl100k) gives:
+    - **qwen4:** 12.3k plus 18–22k of output is 30–34k, past 80 % of 32768. By the rule above, qwen4's `num_ctx`
+      is **49152**.
+    - **gpt-oss:** 12.1k plus 2.6–3.4k is 90–95 % of 16384. The rule doesn't cover it.
+  - *Decided 2026-12-21 (user decision, roadmap M55):* gpt-oss's `num_ctx` goes to **32768**, where 15.5k is 47 %.
+    gpt-oss never shares the GPU with qwen4, and the larger window costs little memory. The client's default is
+    32768, and qwen4's 49152 is set per model, like its timeout.
 - **The machine:** simulations stay on CPU cores (I), models on the GPU. The two local models together (about
   65 GB and 74 GB) don't fit the H200 with a margin, so their runs don't overlap; Opus can run alongside either.
 - **Keep-alive:** the system Ollama sets none, so it unloads a model after 5 idle minutes, and a molecule's
@@ -352,9 +376,14 @@ endpoint, the consent, the Ollama and LiteLLM versions, and the hash of the prom
    as its backend in `evals/phase4/claude_code.py` (checked on a fake `claude`), Phase 0's `llm.py` on the package
    client (JSON mode only); a live D4 call to gpt-oss and qwen4 through it was valid and accepted, cold and warm.
 3. **Digests and prompts** (O), moved and updated, with the constructions; `scenarios.py` builds `Question`s from
-   its fixtures. Check: the Phase 0 scenarios on the package digests, 3 models × 25 scenarios × 10 (about 3.5 h,
+   its fixtures. Check: the Phase 0 scenarios on the package digests, 3 models × 19 scenarios × 10 (about 3.5 h,
    mostly qwen4), with qwen4's prompt plus output measured (Q); digest sizes measured on the six molecules' exit
-   states.
+   states. *Done 2026-12-21* (`evals/phase0/results/2026-12-20_phase4_step3.md`):
+   - Opus 190/190, gpt-oss 190/190 and qwen4 189/190 (an R21 slip in D2), in 89 min.
+   - The run found a G wording that gpt-oss misread, and reading the prompts against the code found eight more
+     errors. All were fixed, and every scenario ran again.
+   - Re-scoring the 570 tagged answers of 2026-12-18 changed no verdict.
+   - Digest sizes are under O; qwen4's window under Q.
 4. **`LLMDecider`**, and the orchestrator for M and P, with tests: scripted replies (refused, re-asked, refused again),
    a resume in the middle of a decision, M's extra D3 with its flag.
 5. **Comparison 2's first part** (two TPP runs, no model). It can run any time; before step 7, so its result can

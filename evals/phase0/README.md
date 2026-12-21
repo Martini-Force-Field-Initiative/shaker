@@ -12,8 +12,7 @@ Reference topologies are never used as answers (M4/M5).
 | `build_fixtures.py` | Freezes one JSON per test molecule from the AA reference and existing CG runs. Uses Shaker for neighbours, rings, measurements, hints, comparisons, overlap, SASA and the estimator, and the agent's candidates (`shaker/agent`) for the tags. |
 | `fixtures/*.json` | 1MNA, GPC, TPP: candidates (pairs, chain angles, chain dihedrals) with AA statistics and tags, plus two snapshots: `iteration1` (bonds only) and `later` (since 2026-12-18: the reference's term list built by `shaker/agent` on top of the iteration-1 bonds, and its own 200 ns run). |
 | `fixtures/*.npz` | The survey and the AA and iteration-1 CG histograms of the same runs, from which `scenarios.py` builds the agent's candidates. The tests of `shaker/agent` use them too. |
-| `scenarios.py` | 25 scenarios: digest shown to the model, output schema, semantic validation and acceptance check. The rules come from `shaker/agent` (since 2026-12-18, Phase 2 step 6): candidates and tags, the iteration-2 set, same-geometry pairs and R21, the policy that judges D1–D3 answers and lists the actions it allows, C3 and G1. The digests show the fixture's own records. |
-| `prompts/` | System prompt and one instruction file per decision point; `*_raw.md` variants state the thresholds instead of showing code tags. |
+| `scenarios.py` | 19 scenarios, each a `Question` of `shaker/agent` with its output schema, semantic validation and acceptance check. Since 2026-12-20 (Phase 4 step 3) the prompt is the package's own: `shaker/agent/digests.py` writes the digest from the `Question`, and `shaker/agent/prompts/` holds the system prompt and one instruction file per decision point. The rules come from `shaker/agent` (since 2026-12-18, Phase 2 step 6): candidates and tags, the iteration-2 set, same-geometry pairs and R21, the policy that judges D1–D3 answers and lists the actions it allows, C3, G1 and the D4 outcome. The digests show the fixture's own records. |
 | `llm.py` | One decision call through the package's client (`shaker/agent/llm.py`, since Phase 4 step 2): JSON mode (the `tool` mode was dropped, M55); schema + semantic validation with up to 2 re-asks; endpoint retries; token counts and a truncation check. `claude-code/<model>` goes through `evals/phase4/claude_code.py` (needs `--allow-cloud` and `--claude-cli`). Results recorded before 2026-12-20 came from its own copy of the client, with a `tool` mode. |
 | `run_eval.py` | Runner: model × mode × scenario × seed → `results.jsonl` and `summary.md` (default output under `/local/pcardona/shaker_agent_work/evals_logs/phase0/`). "Seed" is the repeat index (`--n` repeats) and is passed to Ollama as the sampling seed, so Ollama runs are reproducible per repeat. Claude Code has no seed, so Opus repeats are independent. D3 answers get one policy re-ask (below). |
 
@@ -22,10 +21,10 @@ Reference topologies are never used as answers (M4/M5).
 | id | decision | what is checked |
 |---|---|---|
 | D1-{1MNA,GPC,TPP} | bonds for iteration 1, among neighbour pairs and close non-neighbour pairs | every chemically bonded pair included; no non-neighbour pair (R05) |
-| D2-{mol}-{tagged,raw} | angles for iteration 2, from the bonds-only run | only angles in the iteration-2 set (unimodal, and either stiff and not reproduced or spanning a distorted close pair; never in a constraint triangle), all of them included, except that of two angles on the same geometry only the one R21 prefers goes in (R20: the other waits for iteration 3). The set is binding (M13); optional objections are validated (candidate ids, fixed codes, one per id, no `redundant` objection on an angle the answer excludes) but not scored |
-| D3-{mol}-{tagged,raw} | diagnose and fix at iteration 3, from the `later` run | the step passes the policy of `shaker/agent` as a whole (one rejected action rejects the step, as in the pipeline) and at least one action addresses a failing unimodal term or a policy-violating term |
+| D2-{mol}-tagged | angles for iteration 2, from the bonds-only run | only angles in the iteration-2 set (unimodal, and either stiff and not reproduced or spanning a distorted close pair; never in a constraint triangle), all of them included, except that of two angles on the same geometry only the one R21 prefers goes in (R20: the other waits for iteration 3). The set is binding (M13); optional objections are validated (candidate ids, fixed codes, one per id, no `redundant` objection on an angle the answer excludes) but not scored |
+| D3-{mol}-tagged | diagnose and fix at iteration 3, from the `later` run | the step passes the policy of `shaker/agent` as a whole (one rejected action rejects the step, as in the pipeline) and at least one action addresses a failing unimodal term or a policy-violating term |
 | D3-{mol}-objection-{angle} (1MNA A02, A03; TPP A03, A05) | as D3-tagged, plus one open objection with code-computed evidence | as D3, plus exactly one resolution per open objection, and `acted` only with a policy-passing action on that term itself |
-| D4-gpc_sasa_unjustified / _justified | continue or stop with SASA ⚠ | follows the C2 justification test (synthetic history on the real GPC snapshot) |
+| D4-gpc_sasa_unjustified / _justified | continue or stop with SASA ⚠ | follows the C2 justification test (made-up history ending on the real GPC snapshot) |
 | D4-gpc_sasa_justified_open_objection | as _justified, plus one open objection on a reproduced angle | stop: open objections never block stopping (M13) |
 | D4-1mna_open_terms | continue or stop with failing terms | continue, focusing on a failing term (C3) |
 | D4-tpp_mapping_bad / _ok | mapping gate | stop at 87.6 % (synthetic), continue at the real 101.1 % (G1) |
@@ -36,8 +35,20 @@ that term. If anything is found, the model gets one re-ask listing the reasons. 
 fixed is not part of it: that stays the judgement being scored. Results keep `accepted_first` (comparable
 with earlier runs) and `accepted` (final), plus `policy_reasks`, `policy_errors` and `output_first`.
 
-"tagged" is the planned design (code computes tags and, for D3, the actions policy allows); "raw" shows
-statistics only and states the thresholds, to measure what pre-classification is worth.
+"tagged" is the design (code computes tags and, for D3, the actions policy allows). Until 2026-12-20 a "raw"
+variant of D2 and D3 showed statistics only and stated the thresholds, to measure what pre-classification is worth;
+it was dropped with the move of the prompts into the package (Phase 4 step 3, roadmap M53). Its results stay in
+`results/`.
+
+**Package digests (2026-12-20, Phase 4 step 3).** The digests and instructions the model sees are now the ones the
+agent will use (`shaker/agent/digests.py`, `shaker/agent/prompts/`), and the scenarios only build the `Question`. Brought
+up to date with Phases 1–3 at the same time: D1 shows constructions and the `joins_pieces` tag (R41); D3 shows the
+C3 status code computes for each term (FAILING, exempt with its reason, near the limit), the S08 mark, failing terms
+with no allowed action and their alternatives (S11), the history of every run with C1–C5, and the OC of each failing
+term in each run; D4 shows code's criteria, caveats and history. D4 histories are real `Run`s whose outcome code computes,
+and each scenario checks that code reaches the decision it was built for. Answers recorded before this date were given
+on the old digests. On the package digests: Opus 190/190, gpt-oss 190/190, qwen4 189/190
+(`results/2026-12-20_phase4_step3.md`, with the prompt errors the run found).
 
 ## Run
 
@@ -102,7 +113,8 @@ uv run --no-sync --project /local/pcardona/shaker python run_eval.py \
   Until 2026-12-18 no fixture triggered it: the harness took k from the AA sd rounded to 0.1 Å, which gave
   1MNA P02 (AMD1-ARO1, around A01) k 24 940. The agent estimates it from the histogram: k 26 557, a
   constraint, so a 1-3 bond on P02 is now rejected unless A01 goes in the same step.
-- **D4 histories are synthetic** (iteration notes and earlier values), built on the real final snapshot.
+- **D4 histories are made up** (earlier runs' SASA and overlap, and the changes between them), ending on the real
+  final snapshot. Since 2026-12-20 they are `Run`s and code computes C1–C5 and the outcome from them.
 - **Skip-bead angles and alternative coordinates are not in the fixtures yet** (S11, R29); D3 offers
   chain terms and 1-3 pairs only.
 - **No few-shot examples yet.** They must come from molecules outside the test and hold-out sets (7b).

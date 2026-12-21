@@ -93,7 +93,7 @@ class TestAnswer:
         assert rec["max_context"] == 1050 and not rec["context_full"]
         kw = fake.calls[0]
         assert kw["model"] == "ollama_chat/gpt-oss:120b"
-        assert kw["timeout"] == 120 and kw["num_ctx"] == 16384 and kw["seed"] == 3
+        assert kw["timeout"] == 120 and kw["num_ctx"] == 32768 and kw["seed"] == 3
         assert kw["keep_alive"] == "30m"
         assert kw["response_format"]["json_schema"]["schema"] == SCHEMA
         assert "api_base" not in kw and "reasoning_effort" not in kw

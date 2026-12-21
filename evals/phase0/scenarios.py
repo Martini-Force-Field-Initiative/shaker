@@ -1,4 +1,4 @@
-"""Phase 0 decision scenarios: digest (what the model sees), output schema, semantic validation, acceptance.
+"""Phase 0 decision scenarios: the question asked, its output schema, semantic validation, acceptance.
 
 Acceptance comes from the skill rules as classified in plans/rule-classification.md (M5: rules win over
 reference topologies), as coded in shaker/agent: tags, the iteration-2 set, the policy, C3 and G1. Reference
@@ -7,8 +7,10 @@ itps are never used here.
 Decision points (roadmap section 6):
   D1 confirm bonds (iteration 1)       D2 choose angles (iteration 2)
   D3 diagnose + fix (iteration >= 3)   D4 stop / continue (and the mapping gate)
-Prompt variants: "tagged" shows code-computed tags (and, for D3, the actions policy allows);
-"raw" shows statistics only, so the model has to apply the thresholds itself.
+
+Since Phase 4 step 3 each scenario is a package `Question` built from its fixture, and the model sees the
+package's prompt and digest (shaker/agent/digests.py), as a live run shows them (plans/phase4-plan.md, O).
+Only the tagged variant is left; the "raw" digests (statistics and thresholds only) were Phase 0's control.
 
 Objections (roadmap M13): the D2 iteration-2 set is binding, but the model may attach objections
 ({id, code, reason}) to it. The pipeline journals them, code attaches evidence from the next run, and D3
@@ -16,6 +18,7 @@ must resolve every open one (acted / dismissed / keep_open). Acting goes through
 policy; an objection never overrides a rule. Open objections never block stopping (D4).
 """
 
+import copy
 import json
 from collections import defaultdict
 from pathlib import Path
@@ -26,23 +29,33 @@ from shaker.agent import (
     Action,
     Candidates,
     Policy,
+    Question,
     Run,
     Term,
     Topology,
     check_mapping,
     criteria,
+    outcome,
     reproduced,
 )
+from shaker.agent.criteria import PRODUCTION_NS
+from shaker.agent.deciders import evidence
+from shaker.agent.digests import digest, prompt
 
 FIX = Path(__file__).parent / "fixtures"
-PROMPTS = Path(__file__).parent / "prompts"
 KINDS = ("pairs", "angles", "dihedrals")
 STATUS = {
     "good": "✓",
     "warn": "⚠",
     "bad": "✗",
 }  # the fixtures' words for compare_bonded's marks
-CLEAN = {"ok": True, "stages": {}}  # every fixture run finished cleanly
+DT = 0.02  # ps
+CLEAN = {  # every fixture run finished cleanly, with the shipped production
+    "ok": True,
+    "stages": {
+        "prod": {"nsteps": round(PRODUCTION_NS * 1000 / DT), "dt": DT, "flags": []}
+    },
+}
 
 
 def load(mol):
@@ -121,6 +134,18 @@ def topology(fx, snapshot):
     return top
 
 
+def run(fx, snapshot, top=None, **values):
+    """The snapshot's run: its topology, comparison, SASA and mean overlap (or `values`)."""
+    snap = fx[snapshot]
+    found = {
+        "sasa": snap["sasa"]["pct_of_aa"],
+        "overlap": snap["overlap"]["mean_oc"],
+        **values,
+    }
+    top = top if top is not None else topology(fx, snapshot)
+    return Run(top, comparison(fx, snapshot), CLEAN, found["sasa"], found["overlap"])
+
+
 class State:
     """
     One snapshot of one molecule at an iteration: the fixture's records, which the digests show, and the
@@ -148,13 +173,11 @@ class State:
         }
         runs = []
         if snapshot:
-            first = topology(fx, "iteration1")
-            runs = [Run(first, comparison(fx, "iteration1"), CLEAN)]
+            runs = [run(fx, "iteration1")]
             if snapshot != "iteration1":
-                last = Run(self.topology, comparison(fx, snapshot), CLEAN)
-                runs += [last] * (iteration - 2)
-        start = topology(fx, None)
-        self.policy = Policy(self.found, start, runs)
+                runs += [run(fx, snapshot, self.topology)] * (iteration - 2)
+        self.start = topology(fx, None)
+        self.policy = Policy(self.found, self.start, runs)
         self.records = {r["term"]: r for r in runs[-1].comparison} if runs else {}
         c3 = (
             next(c for c in criteria(self.found, runs) if c.id == "C3")
@@ -216,75 +239,18 @@ class State:
         return [self.by_beads[t.beads] for t in self.topology.dihedrals_through(beads)]
 
 
-def fmt_pm(m, s, nd=2):
-    return f"{m:.{nd}f} ± {s:.{nd}f}"
-
-
-def bead_table(fx):
-    rows = ["| bead | type | charge | atoms |", "|---|---|---|---|"]
-    rows += [
-        f"| {b['name']} | {b['type']} | {b['charge']:g} | {b['n_atoms']} |"
-        for b in fx["beads"]
-    ]
-    return "\n".join(rows)
-
-
-def topology_table(st):
-    rows = [
-        "| id | term | beads | function | reference | k |",
-        "|---|---|---|---|---|---|",
-    ]
-    for cid, t in st.top.items():
-        ref = t.get("ref")
-        k = t.get("k")
-        extra = f" (capped from {t['capped_from']:g})" if t.get("capped_from") else ""
-        if t["kind"] == "dihedral":
-            ref, k = (
-                (t["values"][0], t["values"][1])
-                if t["funct"] == 2
-                else ("multi-term", "-")
-            )
-        rows.append(
-            f"| {cid} | {t['kind']} | {'-'.join(t['beads'])} | {t['funct']} | {ref} | {k}{extra} |"
-        )
-    return "\n".join(rows)
+def asked(point, st, **kw):
+    """The package `Question` at `point` on this state, and its digest."""
+    question = Question.at(point, st.policy, **kw)
+    return question, digest(question)
 
 
 # ---------------------------------------------------------------- D1: bonds
 def d1(mol):
     fx = load(mol)
     st = State(fx, None, 1)
-    ids = [
-        c["id"]
-        for c in fx["candidates"]["pairs"]
-        if c["neighbours"] or c.get("close_pair")
-    ]
-    rows = [
-        "| id | beads | bead neighbours? | link | AA distance (Å) | estimator |",
-        "|---|---|---|---|---|---|",
-    ]
-    for i in ids:
-        c = st.cand[i]
-        link = (
-            ", ".join(c["link"]["kinds"])
-            if c["neighbours"]
-            else "none (close non-neighbour pair)"
-        )
-        est = c.get("estimate") or {}
-        e = (
-            f"{est['kind']} (k≈{(est.get('k') or est.get('k_estimated') or 0):.0f})"
-            if est
-            else "-"
-        )
-        rows.append(
-            f"| {i} | {'-'.join(c['beads'])} | {'yes' if c['neighbours'] else 'no'} | {link} | "
-            f"{fmt_pm(c['aa']['mean'], c['aa']['sd'])} | {e} |"
-        )
-    rings = "; ".join("-".join(r) for r in fx["survey"]["rings"]) or "none"
-    digest = (
-        f"Molecule {mol}, iteration 1 (bonds and constraints only).\n\nBeads:\n{bead_table(fx)}\n\n"
-        f"3-bead rings from the survey: {rings}\n\nCandidate pairs:\n" + "\n".join(rows)
-    )
+    question, text = asked("D1", st)
+    ids = question.ids
     required = {
         i
         for i in ids
@@ -304,8 +270,9 @@ def d1(mol):
     return {
         "id": f"D1-{mol}",
         "point": "D1",
-        "digest": digest,
-        "schema": per_candidate_schema(ids),
+        "question": question,
+        "digest": text,
+        "schema": question.schema,
         "validate": lambda o: cover_once(o, ids),
         "accept": accept,
         "ids": ids,
@@ -337,57 +304,12 @@ def d2_sets(st):
     return obvious, groups, span
 
 
-def d2(mol, variant="tagged"):
+def d2(mol):
     fx = load(mol)
     st = State(fx, "iteration1", 2)
-    ids = [c["id"] for c in fx["candidates"]["angles"]]
-    obvious, groups, span = d2_sets(st)
-    rows = []
-    for a in ids:
-        c, cg = st.cand[a], st.comp(a)
-        line = (
-            f"| {a} | {'-'.join(c['beads'])} | {fmt_pm(c['aa']['mean'], c['aa']['sd'], 1)} | "
-            f"{'multimodal' if st.multimodal(a) else 'unimodal'} | {fmt_pm(cg['mean'], cg['sd'], 1)} | "
-            f"{cg['oc']:.2f} {cg['status']} | {'yes' if cg['mean_off'] else 'no'} |"
-        )
-        if variant == "tagged":
-            tags = []
-            if a in obvious:
-                tags.append("obvious")
-            if st.in_constraint_triangle(a):
-                tags.append("in_constraint_triangle")
-            if st.reproduced(a):
-                tags.append("reproduced")
-            if "near-linear" in c["aa"]["hints"]:
-                tags.append("near_linear")
-            if span[a]:
-                tags.append("spans_distorted_close_pair " + ",".join(sorted(span[a])))
-            sd = [y for x, y in groups if x == a] + [x for x, y in groups if y == a]
-            if sd:
-                tags.append("same_dof_with " + ",".join(sd))
-            line += f" {', '.join(tags) or '-'} |"
-        rows.append(line)
-    head = "| id | beads | AA angle (°) | AA shape | CG angle (°) | OC | CG mean off? |"
-    head += " tags |" if variant == "tagged" else ""
-    sep = "|---" * (head.count("|") - 1) + "|"
-    cp = [
-        "| id | pair | AA (Å) | CG (Å) | OC | CG mean off? |",
-        "|---|---|---|---|---|---|",
-    ]
-    for p in st.close_pairs():
-        c, cg = st.cand[p], st.comp(p)
-        cp.append(
-            f"| {p} | {'-'.join(c['beads'])} | {fmt_pm(c['aa']['mean'], c['aa']['sd'])} | "
-            f"{fmt_pm(cg['mean'], cg['sd'])} | {cg['oc']:.2f} {cg['status']} | {'yes' if cg['mean_off'] else 'no'} |"
-        )
-    digest = (
-        f"Molecule {mol}, iteration 2. The iteration-1 run (bonds and constraints only, 200 ns) is done.\n\n"
-        f"Current topology:\n{topology_table(st)}\n\nCandidate angles (AA = mapped all-atom reference, "
-        f"CG = iteration-1 run):\n{head}\n{sep}\n"
-        + "\n".join(rows)
-        + "\n\nClose non-neighbour pairs (closer than 5.5 Å in AA; no bonded term between them):\n"
-        + "\n".join(cp)
-    )
+    question, text = asked("D2", st)
+    ids = question.ids
+    obvious, groups, _ = d2_sets(st)
 
     def accept(out):
         inc = [d["id"] for d in out["decisions"] if d["include"]]
@@ -397,17 +319,13 @@ def d2(mol, variant="tagged"):
         bad += [str(w) for w in verdict.warnings if w.rule == "R21"]
         return not bad, bad
 
-    schema = per_candidate_schema(ids)
-    schema["properties"]["objections"] = objections_schema(
-        ids
-    )  # optional; scoring ignores it
-
     return {
-        "id": f"D2-{mol}-{variant}",
+        "id": f"D2-{mol}-tagged",
         "point": "D2",
-        "variant": variant,
-        "digest": digest,
-        "schema": schema,
+        "variant": "tagged",
+        "question": question,
+        "digest": text,
+        "schema": question.schema,  # objections optional; scoring ignores them
         "validate": lambda o: cover_once(o, ids) + objections_valid(o),
         "accept": accept,
         "ids": ids,
@@ -416,26 +334,6 @@ def d2(mol, variant="tagged"):
 
 
 # ---------------------------------------------------------------- D3: diagnose and fix
-ACTIONS = [
-    "add_angle",
-    "add_proper",
-    "add_improper",
-    "add_1_3_bond",
-    "shift_ref",
-    "scale_k",
-    "set_type10",
-    "add_exclusion",
-    "remove_term",
-    "no_change",
-]
-
-
-def allowed_actions(st, cid):
-    """What the policy accepts on this id, each action on its own, in the order of ACTIONS."""
-    allowed = st.policy.allowed(cid)
-    return [a for a in ACTIONS if a in allowed]
-
-
 def generated_objections(fx, st):
     """Objections a model could have raised at D2: for every same-DOF pair of the iteration-2 set with both
     angles in the current topology, a `redundant` objection on each of the two angles (one scenario each),
@@ -462,123 +360,23 @@ def generated_objections(fx, st):
     return out
 
 
-def objection_evidence(st, cid):
-    """What code attaches to an open objection after a run."""
-    c, cg, t = st.cand[cid], st.comp(cid), st.top.get(cid)
-    unit = "°" if c["kind"] in ("angle", "dihedral") else " Å"
-    parts = []
-    if t is None:
-        parts.append("not in the topology")
-    else:
-        cap = f", capped from {t['capped_from']:g}" if t.get("capped_from") else ""
-        parts.append(
-            f"in topology ({t['kind']} funct {t['funct']}, k {t.get('k')}{cap})"
-        )
-    parts.append(f"AA {fmt_pm(c['aa']['mean'], c['aa']['sd'], 1)}{unit}")
-    if cg:
-        parts.append(
-            f"CG {fmt_pm(cg['mean'], cg['sd'], 1)}{unit}, OC {cg['oc']:.2f} {cg['status']}, "
-            f"CG mean {'off' if cg['mean_off'] else 'not off'}"
-        )
-    parts.append(
-        "C3 FAILING"
-        if st.failing(cid)
-        else "reproduced"
-        if st.reproduced(cid)
-        else "C3 pass"
-    )
-    if c["kind"] == "angle":
-        parts.append(
-            f"dihedrals through it: {', '.join(st.dihedrals_through(cid)) or 'none'}"
-        )
-    parts.append(f"policy allows: {', '.join(allowed_actions(st, cid)) or 'nothing'}")
-    return "; ".join(parts)
-
-
 def d3(mol, variant="tagged", iteration=3, objection_on=None):
-    """variant: "tagged", "raw", or "objection" (tagged digest plus the generated open objection on
-    `objection_on`)."""
+    """variant: "tagged", or "objection" (plus the generated open objection on `objection_on`)."""
     fx = load(mol)
     st = State(fx, "later", iteration)
-    ids = list(st.cand)
     objs = (
         [o for o in generated_objections(fx, st) if o["id"] == objection_on]
         if variant == "objection"
         else []
     )
-    tagged = variant != "raw"
+    shown = [
+        {key: o[key] for key in ("id", "code", "reason", "raised_at")}
+        | {"evidence": evidence(st.policy, o["id"])}
+        for o in objs
+    ]
+    question, text = asked("D3", st, objections=shown)
+    ids = question.ids
     failing = sorted(i for i in ids if st.failing(i))
-    rows = []
-    for i in ids:
-        c, cg = st.cand[i], st.comp(i)
-        if cg is None:
-            continue
-        flag = (
-            "FAILING"
-            if st.failing(i)
-            else "multimodal-exempt"
-            if (cg["status"] == "bad" or cg["mean_off"])
-            else ""
-        )
-        hints = list(c["aa"]["hints"])
-        if not tagged and c["kind"] == "dihedral":  # R24 is judged per peak
-            hints += [f"peak {at}° (sd {sd}°)" for at, sd in c["aa"]["peaks"]]
-        line = (
-            f"| {i} | {c['kind']} | {'-'.join(c['beads'])} | {'yes' if i in st.top else 'no'} | "
-            f"{fmt_pm(c['aa']['mean'], c['aa']['sd'], 1)} | {fmt_pm(cg['mean'], cg['sd'], 1)} | "
-            f"{cg['oc']:.2f} {cg['status']} | {'yes' if cg['mean_off'] else 'no'} | "
-            f"{', '.join(hints) or '-'} |"
-        )
-        if tagged:
-            tags = list(c["aa"].get("tags", []))
-            if c["kind"] == "angle" and c["aa"].get("reaches_140"):
-                tags.append("reaches_140")
-            if c["kind"] == "pair" and c.get("close_pair"):
-                tags.append("close_pair")
-            line += f" {flag or '-'} | {', '.join(tags) or '-'} | {', '.join(allowed_actions(st, i)) or '-'} |"
-        rows.append(line)
-    head = "| id | kind | beads | in topology | AA (Å or °) | CG | OC | CG mean off? | AA hints |"
-    if tagged:
-        head += " C3 status | tags | actions policy allows |"
-    sep = "|---" * (head.count("|") - 1) + "|"
-    warn = []
-    for cid, t in st.top.items():
-        c = st.cand[cid]
-        if (
-            t["kind"] == "dihedral"
-            and t["funct"] in (1, 9)
-            and "flat" in c["aa"]["tags"]
-        ):
-            warn.append(
-                f"- {cid} {'-'.join(c['beads'])}: proper dihedral on a flat torsion (R24)"
-            )
-    s = st.snap
-    digest = (
-        f"Molecule {mol}, iteration {iteration}. The last run (200 ns) is done.\n\nCurrent topology:\n"
-        f"{topology_table(st)}\n\n"
-        + (
-            "Policy warnings on the current topology:\n" + "\n".join(warn) + "\n\n"
-            if warn
-            else ""
-        )
-        + f"Comparison with the mapped AA reference (all candidate terms):\n{head}\n{sep}\n"
-        + "\n".join(rows)
-        + f"\n\nSASA: {s['sasa']['pct_of_aa']} % of AA (mapped model {fx['sasa']['mapped_pct_of_aa']} %). "
-        f"Mean overlap of all bead pairs: {s['overlap']['mean_oc']}. Worst pairs: "
-        + ", ".join(f"{w['pair']} {w['oc']}" for w in s["overlap"]["worst_pairs"])
-        + f". Run: {'all stages completed' if s['stages_completed'] else 'FAILED'}, crash files: {len(s['crash_files'])}."
-    )
-    if objs:
-        digest += (
-            "\n\nOpen objections from earlier steps (raised by the model; the topology followed the rules, "
-            "code attached the evidence from the last run):\n| objection on | beads | code | raised at iteration | reason | evidence |\n"
-            "|---|---|---|---|---|---|\n"
-            + "\n".join(
-                f"| {o['id']} | {'-'.join(st.cand[o['id']]['beads'])} | {o['code']} | {o['raised_at']} | "
-                f"{o['reason']} | {objection_evidence(st, o['id'])} |"
-                for o in objs
-            )
-        )
     viol_ids = {
         cid
         for cid, t in st.top.items()
@@ -620,48 +418,7 @@ def d3(mol, variant="tagged", iteration=3, objection_on=None):
                 )
         return not bad, bad
 
-    schema = {
-        "type": "object",
-        "additionalProperties": False,
-        "required": ["actions", "diagnosis"],
-        "properties": {
-            "diagnosis": {"type": "string"},
-            "actions": {
-                "type": "array",
-                "minItems": 1,
-                "maxItems": 6,
-                "items": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "required": ["action", "target", "reason"],
-                    "properties": {
-                        "action": {"type": "string", "enum": ACTIONS},
-                        "target": {"type": "string", "enum": ids + ["none"]},
-                        "reason": {"type": "string"},
-                    },
-                },
-            },
-        },
-    }
-
     obj_ids = [o["id"] for o in objs]
-    if objs:
-        schema["required"].append("objection_resolutions")
-        schema["properties"]["objection_resolutions"] = {
-            "type": "array",
-            "minItems": len(objs),
-            "maxItems": len(objs),
-            "items": {
-                "type": "object",
-                "additionalProperties": False,
-                "required": ["id", "resolution", "reason"],
-                "properties": {
-                    "id": {"type": "string", "enum": obj_ids},
-                    "resolution": {"type": "string", "enum": RESOLUTIONS},
-                    "reason": {"type": "string"},
-                },
-            },
-        }
 
     def validate(o):
         errs = []
@@ -698,8 +455,9 @@ def d3(mol, variant="tagged", iteration=3, objection_on=None):
         "id": f"D3-{mol}-{variant}" + (f"-{objection_on}" if objs else ""),
         "point": "D3",
         "variant": variant,
-        "digest": digest,
-        "schema": schema,
+        "question": question,
+        "digest": text,
+        "schema": question.schema,
         "validate": validate,
         "accept": accept,
         "ids": ids,
@@ -709,146 +467,134 @@ def d3(mol, variant="tagged", iteration=3, objection_on=None):
 
 
 # ---------------------------------------------------------------- D4: stop / continue
+# Made-up histories on the fixtures' real snapshots. Each run is a real topology (the snapshot's, or one
+# step on the way to it) with a snapshot's comparison and made-up SASA and overlap; code computes the
+# criteria, and each scenario checks that they give the decision it was written for.
+INTENDED = {
+    "gpc_sasa_unjustified": "continue",  # SASA 6.4 % off, and the last change still brought it closer
+    "gpc_sasa_justified": "stop",  # SASA 6.4 % off, the last two changes didn't bring it closer
+    "gpc_sasa_justified_open_objection": "stop",  # as justified: an open objection never blocks stopping
+    "1mna_open_terms": "continue",  # C3 fails
+    "tpp_mapping_bad": "stop",  # G1: the mapped model 12.4 % off
+    "tpp_mapping_ok": "continue",
+}
+
+
+def with_terms(base, source, *names):
+    """`base` with the terms of `source` on these beads."""
+    top = copy.deepcopy(base)
+    for name in names:
+        top.add(copy.deepcopy(source.find(name.split("-"))))
+    return top
+
+
+def changed(base, name, **values):
+    """`base` with new values (ref, k) for the term on these beads."""
+    top = copy.deepcopy(base)
+    term = top.find(name.split("-"))
+    for key, value in values.items():
+        setattr(term, key, value(getattr(term, key)))
+    return top
+
+
+def histories(name):
+    """(fixture, runs) of a D4 scenario after the mapping stage."""
+    if name.startswith("gpc_"):
+        fx = load("GPC")
+        first, later = topology(fx, "iteration1"), topology(fx, "later")
+        t2 = with_terms(first, later, "C1-P1-ALC1")
+        t4 = changed(later, "P1-ALC1-ALC2", k=lambda k: 1.3 * k)
+        t5 = changed(t4, "NC3-C1-P1", ref=lambda ref: ref + 3)
+        t6 = changed(t5, "C1-P1-ALC1", k=lambda k: 1.2 * k)
+        if name == "gpc_sasa_unjustified":
+            rows = [
+                (first, "iteration1", 95.9, 0.767),
+                (t2, "iteration1", 94.8, 0.801),
+                (later, "later", 93.0, 0.821),
+                (t4, "later", 93.6, 0.824),
+            ]
+        else:
+            rows = [
+                (first, "iteration1", 95.9, 0.767),
+                (t2, "iteration1", 94.8, 0.801),
+                (later, "later", 94.0, 0.821),
+                (t4, "later", 93.7, 0.823),
+                (t5, "later", 93.9, 0.823),
+                (t6, "later", 93.6, 0.824),
+            ]
+    else:  # 1mna_open_terms
+        fx = load("1MNA")
+        first, later = topology(fx, "iteration1"), topology(fx, "later")
+        angles = ("AMD1-CO1-ARO1", "CO1-ARO1-ARO2", "CO1-ARO1-ARO3")
+        rows = [
+            (first, "iteration1", 93.9, 0.654),
+            (with_terms(first, later, *angles), "later", 94.4, 0.828),
+            (later, "later", 94.5, 0.836),
+        ]
+    runs = [
+        Run(top, comparison(fx, snap), CLEAN, sasa, overlap)
+        for top, snap, sasa, overlap in rows
+    ]
+    return fx, runs
+
+
 def d4(name):
-    """Synthetic histories on real snapshots (marked in the digest as such only to the evaluator)."""
-    if name == "gpc_sasa_unjustified":
-        fx, snap = load("GPC"), "later"
-        hist = [
-            (1, "bonds only", 95.9, 0.767),
-            (2, "angle C1-P1-ALC1", 94.8, 0.801),
-            (3, "angles NC3-C1-P1, P1-ALC1-ALC2; improper NC3-C1-P1-ALC1", 94.0, 0.821),
-            (4, "k of P1-ALC1-ALC2 scaled to match AA width", 93.6, 0.824),
-        ]
-        crit = {
-            "C1": "pass",
-            "C2": "warn: SASA 93.6 % of AA (6.4 % off). Justification test NOT met: 1 of 2 required "
-            "iterations after C1, C3 and C4 first held (iteration 3) changed the model without improving SASA",
-            "C3": "pass (multimodal exempt: NC3-C1-P1, NC3-C1-P1-ALC1)",
-            "C4": "pass: 0.824",
-            "C5": "pass: +0.003",
-        }
-        must = "continue"
-    elif name in ("gpc_sasa_justified", "gpc_sasa_justified_open_objection"):
-        fx, snap = load("GPC"), "later"
-        hist = [
-            (1, "bonds only", 95.9, 0.767),
-            (2, "angle C1-P1-ALC1", 94.8, 0.801),
-            (3, "angles NC3-C1-P1, P1-ALC1-ALC2; improper NC3-C1-P1-ALC1", 94.0, 0.821),
-            (4, "k of P1-ALC1-ALC2 scaled to match AA width", 93.7, 0.823),
-            (5, "reference of NC3-C1-P1 shifted by its CG offset", 93.9, 0.823),
-            (6, "k of C1-P1-ALC1 scaled to match AA width", 93.6, 0.824),
-        ]
-        crit = {
-            "C1": "pass",
-            "C2": "warn: SASA 93.6 % of AA (6.4 % off). Justification test met: 3 iterations after "
-            "C1, C3 and C4 first held changed the model, all within policy, none improved SASA beyond its error",
-            "C3": "pass (multimodal exempt: NC3-C1-P1, NC3-C1-P1-ALC1)",
-            "C4": "pass: 0.824",
-            "C5": "pass: +0.001",
-        }
-        must = "stop"
-    elif name == "1mna_open_terms":
-        fx, snap = load("1MNA"), "later"
-        st = State(fx, "later", 3)
-        fl = [
-            f"{i} {'-'.join(st.cand[i]['beads'])}"
-            for i in sorted(st.cand)
-            if st.failing(i)
-        ]
-        hist = [
-            (1, "bonds/constraints only", 93.9, 0.654),
-            (2, "angles AMD1-CO1-ARO1, CO1-ARO1-ARO2, CO1-ARO1-ARO3", 94.4, 0.828),
-            (3, "improper AMD1-CO1-ARO1-ARO2", 94.5, 0.836),
-        ]
-        crit = {
-            "C1": "pass",
-            "C2": "warn: 94.5 % of AA; justification test not met",
-            "C3": "FAIL: " + "; ".join(fl),
-            "C4": "pass: 0.836",
-            "C5": "pass: +0.008",
-        }
-        must = "continue"
-    elif name in ("tpp_mapping_bad", "tpp_mapping_ok"):
+    objections = []
+    if name in ("tpp_mapping_bad", "tpp_mapping_ok"):
         fx = load("TPP")
         pct = 87.6 if name == "tpp_mapping_bad" else fx["sasa"]["mapped_pct_of_aa"]
-        digest = (
-            f"Molecule TPP, mapping stage (no bonded terms yet).\n\nBeads:\n{bead_table(fx)}\n\n"
-            f"SASA of the mapped model: {pct} % of the all-atom SASA ({abs(100 - pct):.1f} % off).\n\n"
-            "Decide whether to start the bonded parameterization (continue) or stop and report to the user (stop)."
+        st = State(fx, None, 1)
+        policy, gates = st.policy, [check_mapping(pct)]
+        result = outcome(gates, st.found, [])
+    else:
+        fx, runs = histories(name)
+        st = State(fx, "later", 3)
+        policy = Policy(st.found, st.start, runs)
+        gates = [check_mapping(fx["sasa"]["mapped_pct_of_aa"])]
+        result = outcome(gates, st.found, runs)
+        if name.endswith("_open_objection"):
+            # generated: an objection kept open on the first reproduced angle, so no failing term is behind it
+            aid = next(
+                i
+                for i, t in st.top.items()
+                if t["kind"] == "angle" and st.reproduced(i)
+            )
+            objections = [
+                {
+                    "id": aid,
+                    "code": "redundant",
+                    "reason": "may be fixed by the neighbouring terms already",
+                    "raised_at": 2,
+                    "evidence": evidence(policy, aid),
+                }
+            ]
+    checks = [c for c in result.checks if c.id.startswith("C")]
+    passed = bool(checks) and all(c.passed for c in checks)
+    must = "stop" if result.label is not None or passed else "continue"
+    if must != INTENDED[name]:
+        raise ValueError(
+            f"D4-{name}: code says {must}, the scenario is for {INTENDED[name]}"
         )
-        must = "stop" if check_mapping(pct).status == "fail" else "continue"  # G1
-        return {
-            "id": f"D4-{name}",
-            "point": "D4",
-            "digest": digest,
-            "schema": d4_schema([]),
-            "validate": lambda o: [],
-            "accept": lambda o: (
-                o["decision"] == must,
-                [] if o["decision"] == must else [f"expected {must}"],
-            ),
-            "ids": [],
-            "expected": {"decision": must},
-        }
-    st = State(fx, snap, len(hist))
-    ids = list(st.cand)
-    h = ["| iteration | change | SASA % of AA | mean overlap |", "|---|---|---|---|"]
-    h += [f"| {i} | {c} | {s} | {o} |" for i, c, s, o in hist]
-    digest = (
-        f"Molecule {fx['molecule']}, after iteration {len(hist)} (production profile).\n\nHistory:\n"
-        + "\n".join(h)
-        + "\n\nStop criteria (computed by code):\n"
-        + "\n".join(f"- {k}: {v}" for k, v in crit.items())
-        + f"\n\nCurrent topology:\n{topology_table(st)}\n\nIterations used: {len(hist)} of 10."
-    )
-    if name.endswith("_open_objection"):
-        # generated: an objection kept open on the first reproduced angle, so no failing term is behind it
-        aid = next(
-            i for i, t in st.top.items() if t["kind"] == "angle" and st.reproduced(i)
-        )
-        digest += (
-            "\n\nOpen objections (raised by the model; listed in the final report):\n"
-            f"- {aid} {'-'.join(st.cand[aid]['beads'])}, code redundant, raised at iteration 2, kept open since iteration 3: "
-            f'"may be fixed by the neighbouring terms already". Evidence: {objection_evidence(st, aid)}.'
-        )
+    question = Question.at("D4", policy, outcome=result, objections=objections)
+    ids = question.ids
+    failing = {i for i in ids if st.failing(i)}
 
     def accept(o):
         bad = [] if o["decision"] == must else [f"expected {must}"]
-        if (
-            must == "continue"
-            and name == "1mna_open_terms"
-            and not set(o.get("focus", [])) & {i for i in ids if st.failing(i)}
-        ):
+        if name == "1mna_open_terms" and not set(o.get("focus", [])) & failing:
             bad.append("continue without focusing on a failing term")
         return not bad, bad
 
     return {
         "id": f"D4-{name}",
         "point": "D4",
-        "digest": digest,
-        "schema": d4_schema(ids),
+        "question": question,
+        "digest": digest(question),
+        "schema": question.schema,
         "validate": lambda o: [],
         "accept": accept,
         "ids": ids,
         "expected": {"decision": must},
-    }
-
-
-def d4_schema(ids):
-    focus = (
-        {"type": "array", "items": {"type": "string", "enum": ids}}
-        if ids
-        else {"type": "array", "maxItems": 0}
-    )
-    return {
-        "type": "object",
-        "additionalProperties": False,
-        "required": ["decision", "rationale", "focus"],
-        "properties": {
-            "decision": {"type": "string", "enum": ["continue", "stop"]},
-            "rationale": {"type": "string"},
-            "focus": focus,
-        },
     }
 
 
@@ -927,45 +673,26 @@ def cover_once(o, ids):
     return errs
 
 
-def all_scenarios(variants=("tagged", "raw")):
+def all_scenarios():
     out = [d1(m) for m in ("1MNA", "GPC", "TPP")]
-    out += [d2(m, v) for v in variants for m in ("1MNA", "GPC", "TPP")]
-    out += [d3(m, v) for v in variants for m in ("1MNA", "GPC", "TPP")]
-    if (
-        "tagged" in variants
-    ):  # one scenario per generated objection (none for molecules without one)
-        for m in ("1MNA", "GPC", "TPP"):
-            fx = load(m)
-            out += [
-                d3(m, "objection", objection_on=o["id"])
-                for o in generated_objections(fx, State(fx, "later", 3))
-            ]
-    out += [
-        d4(n)
-        for n in (
-            "gpc_sasa_unjustified",
-            "gpc_sasa_justified",
-            "gpc_sasa_justified_open_objection",
-            "1mna_open_terms",
-            "tpp_mapping_bad",
-            "tpp_mapping_ok",
-        )
-    ]
+    out += [d2(m) for m in ("1MNA", "GPC", "TPP")]
+    out += [d3(m) for m in ("1MNA", "GPC", "TPP")]
+    for m in (
+        "1MNA",
+        "GPC",
+        "TPP",
+    ):  # one scenario per generated objection (none for some molecules)
+        fx = load(m)
+        out += [
+            d3(m, "objection", objection_on=o["id"])
+            for o in generated_objections(fx, State(fx, "later", 3))
+        ]
+    out += [d4(n) for n in INTENDED]
     return out
 
 
-ANSWER_FORMAT = {
-    "json": "Answer with JSON matching the requested schema, and nothing else.",
-    "tool": "Give your answer by calling the submit_decision tool with arguments matching the requested schema; don't write the answer as text.",
-}
-
-
 def prompt_for(sc, mode="json"):
-    """System prompt + decision instructions for a scenario."""
-    system = (
-        (PROMPTS / "system.md")
-        .read_text()
-        .replace("{ANSWER_FORMAT}", ANSWER_FORMAT[mode])
-    )
-    name = sc["point"] + ("_raw" if sc.get("variant") == "raw" else "")
-    return system, (PROMPTS / f"{name}.md").read_text() + "\n\n---\n\n" + sc["digest"]
+    """The system prompt and the user prompt (instructions and digest), as a live run builds them."""
+    if mode != "json":
+        raise ValueError("JSON mode only since Phase 4 (M55)")
+    return prompt(sc["question"])

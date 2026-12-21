@@ -53,6 +53,7 @@ from .deciders import (
     Question,
     RulesDecider,
     actions,
+    evidence,
     missing_alternatives,
     rejection,
     rejections,
@@ -60,7 +61,6 @@ from .deciders import (
 from .operations import ITP, RERUNS, RunRecord, mdrun_options
 from .parameterization import ParameterizationError, _dumps, _write
 from .policy import BORDERLINE_FROM, MAX_ITERATIONS, Policy, Run
-from .tags import reproduced
 from .topology import Topology
 
 # What `state.json` holds besides `Parameterization`'s own keys.
@@ -515,45 +515,10 @@ class Orchestrator:
         """The open objections, each with the evidence code attaches (M13)."""
         return [
             {key: o[key] for key in ("id", "code", "reason", "raised_at")}
-            | {"evidence": self._evidence(policy, o["id"])}
+            | {"evidence": evidence(policy, o["id"])}
             for o in self.state["objections"]
             if o["status"] == "open"
         ]
-
-    def _evidence(self, policy, id):
-        c = policy.candidates[id]
-        term = policy.topology.find(c.beads)
-        record = next((r for r in policy.comparison or () if r["term"] == c.name), None)
-        c3 = next(x for x in criteria(policy.candidates, policy.kept) if x.id == "C3")
-        if c.name in c3.terms and c3.status == "fail":
-            standing = "C3 failing"
-        elif record is not None and reproduced(record):
-            standing = "reproduced"
-        else:
-            standing = "C3 pass"
-        return {
-            "term": None
-            if term is None
-            else {
-                "kind": term.kind,
-                "funct": term.funct,
-                "k": term.k,
-                "capped_from": term.capped_from,
-            },
-            "aa": {"mean": c.aa["mean"], "sd": c.aa["sd"]},
-            "cg": None
-            if record is None
-            else {
-                key: record[key] for key in ("mean", "sd", "oc", "status", "mean_off")
-            },
-            "standing": standing,
-            "dihedrals_through": [
-                "-".join(t.beads) for t in policy.topology.dihedrals_through(c.beads)
-            ]
-            if c.kind == "angle"
-            else [],
-            "allowed": policy.allowed(id),
-        }
 
     def _resolve(self, answer, iteration):
         """acted and dismissed close an objection; keep_open leaves it open."""

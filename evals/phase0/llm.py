@@ -27,7 +27,7 @@ def decide(
     semantic=None,
     mode="json",
     seed=None,
-    num_ctx=16384,
+    num_ctx=32768,
     max_reasks=2,
     max_http_retries=2,
     api_base=None,

@@ -64,7 +64,7 @@ where = ["."]
 include = ["shaker*"]
 
 [tool.setuptools.package-data]
-shaker = ["data/**/*"]
+shaker = ["data/**/*", "agent/prompts/*.md"]
 
 # Setuptools deprecated pkg_resources and show a warning about it.
 # nglview uses it so we ignore and pin setuptools<81 to make sure it works.

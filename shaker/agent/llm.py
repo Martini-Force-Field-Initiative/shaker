@@ -113,7 +113,7 @@ class ModelClient:
         for qwen4).
     num_ctx : int
         Ollama only: the context window in tokens, prompt and reply together.
-        Always sent (P3).
+        Always sent (P3). Q: 32768 for gpt-oss, 49152 for qwen4.
     keep_alive : str, optional
         Ollama only: how long the model stays loaded after a call (Q). None
         leaves it to the server.
@@ -142,7 +142,7 @@ class ModelClient:
         api_base=None,
         allow_cloud=False,
         timeout=120,
-        num_ctx=16384,
+        num_ctx=32768,
         keep_alive="30m",
         seed=None,
         reasoning_effort=None,

@@ -52,9 +52,13 @@ class Question:
     schema : the JSON schema of the answer.
     outcome : Outcome
         D4 only: the label after the last run, or None to go on.
-    objections : D3 only: the open objections, ``{"id", "code", "reason",
-        "raised_at"}`` and any evidence code attached.
+    objections : D3 and D4: the open objections, ``{"id", "code", "reason",
+        "raised_at"}`` and any evidence code attached. D3 resolves them; at D4
+        they are only shown, as they never block stopping (M13).
     rejected : on a re-ask, the policy's reasons for refusing the last answer.
+    nothing_left : D3 only: the rules have no change left to make while a
+        criterion fails, so the run ends unless the decider proposes a step
+        the policy accepts (M50).
     """
 
     point: str
@@ -64,19 +68,21 @@ class Question:
     outcome: Outcome | None = None
     objections: list = field(default_factory=list)
     rejected: list = field(default_factory=list)
+    nothing_left: bool = False
 
     @classmethod
-    def at(cls, point, policy, outcome=None, objections=()):
+    def at(cls, point, policy, outcome=None, objections=(), nothing_left=False):
         """The question at `point`, with its IDs and schema."""
         if point not in POINTS:
             raise ValueError(f"Unknown decision point {point!r}")
         if point == "D4" and outcome is None:
             raise ValueError("D4 needs the outcome of the last run")
+        if nothing_left and point != "D3":
+            raise ValueError("Only D3 is asked when the rules have nothing left")
         ids = question_ids(point, policy)
-        objections = list(objections) if point == "D3" else []
-        return cls(
-            point, policy, ids, schema(point, ids, objections), outcome, objections
-        )
+        objections = list(objections) if point in ("D3", "D4") else []
+        found = schema(point, ids, objections)
+        return cls(point, policy, ids, found, outcome, objections, [], nothing_left)
 
 
 def question_ids(point, policy):
@@ -647,6 +653,45 @@ def rejection(policy, candidate, origin="failing"):
         return "; ".join(map(str, errors))
     names = ", ".join(f"{a.action} {a.target}" for a in plan)
     return f"allowed ({names}), but the run ended before it was tried"
+
+
+def evidence(policy, id):
+    """
+    What code attaches to an open objection on candidate `id` after a run
+    (M13): its term, its AA and CG statistics, how C3 stands on it, the
+    dihedrals through it (angles) and the actions the policy allows on it.
+    """
+    c = policy.candidates[id]
+    term = policy.topology.find(c.beads)
+    record = next((r for r in policy.comparison or () if r["term"] == c.name), None)
+    c3 = next(x for x in criteria(policy.candidates, policy.kept) if x.id == "C3")
+    if c.name in c3.terms and c3.status == "fail":
+        standing = "C3 failing"
+    elif record is not None and reproduced(record):
+        standing = "reproduced"
+    else:
+        standing = "C3 pass"
+    return {
+        "term": None
+        if term is None
+        else {
+            "kind": term.kind,
+            "funct": term.funct,
+            "k": term.k,
+            "capped_from": term.capped_from,
+        },
+        "aa": {"mean": c.aa["mean"], "sd": c.aa["sd"]},
+        "cg": None
+        if record is None
+        else {key: record[key] for key in ("mean", "sd", "oc", "status", "mean_off")},
+        "standing": standing,
+        "dihedrals_through": [
+            "-".join(t.beads) for t in policy.topology.dihedrals_through(c.beads)
+        ]
+        if c.kind == "angle"
+        else [],
+        "allowed": policy.allowed(id),
+    }
 
 
 def _try(allowed, name, id, reason):

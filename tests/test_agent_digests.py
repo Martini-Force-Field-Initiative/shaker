@@ -1,0 +1,204 @@
+"""Tests for shaker/agent/digests.py.
+
+The digests of the Phase 0 questions, and of made-up chains for what the
+fixtures don't have: rigid units and dummies, a repair, a run gone back from,
+the last question (M50), failing terms with nothing allowed (S11) and open
+objections.
+"""
+
+import re
+from importlib.resources import files
+from itertools import combinations
+
+import pytest
+from agent_test_data import CHAIN, measured, survey_of
+from test_agent_deciders import AA, Chain, scenarios
+
+from shaker.agent import Candidates, Check, Outcome, Policy, Site, Topology
+from shaker.agent.deciders import Question, evidence
+from shaker.agent.digests import digest, prompt
+from shaker.agent.topology import Change
+
+PATHS = re.compile(r"/local|/home|/tmp|\.(itp|gro|xtc|tpr|mdp|npz|json)\b")
+POINTS = ("D1", "D2", "D3", "D4")
+
+
+def row(text, id):
+    """The last table row of this candidate ID (D3: comparison, or objections)."""
+    return [line for line in text.splitlines() if line.startswith(f"| {id} |")][-1]
+
+
+@pytest.fixture(scope="module")
+def phase0():
+    return {sc["id"]: sc for sc in scenarios.all_scenarios()}
+
+
+class TestPhase0:
+    def test_every_question_has_a_digest(self, phase0):
+        assert len(phase0) == 19
+        for sc in phase0.values():
+            text = digest(sc["question"])
+            assert text == sc["digest"]
+            assert not PATHS.search(text), sc["id"]
+            for id in sc["question"].ids if sc["point"] != "D4" else ():
+                assert f"| {id} |" in text, (sc["id"], id)
+
+    def test_d3_shows_how_c3_judges_each_term(self, phase0):
+        text = phase0["D3-1MNA-tagged"]["digest"]
+        assert "FAILING" in row(text, "A02")
+        assert "exempt: inside a constraint triangle (R18)" in row(text, "A04")
+        assert "near the limit" in row(text, "A01")
+        assert "S08" in row(text, "A01")
+        assert "add_proper" in row(text, "D02")  # the actions the policy allows
+        assert "- A02 CO1-ARO1-ARO2: 0.35 0.53" in text  # OC in each run
+
+    def test_d3_objections_with_their_evidence(self, phase0):
+        text = phase0["D3-TPP-objection-A03"]["digest"]
+        assert "Resolve each one" in text
+        assert "the policy allows: scale_k, remove_term" in row(text, "A03")
+
+    def test_d4_open_objection_never_blocks(self, phase0):
+        text = phase0["D4-gpc_sasa_justified_open_objection"]["digest"]
+        assert "never block stopping" in text
+        assert "C2 pass_justified" in text
+
+    def test_mapping_stage(self, phase0):
+        text = phase0["D4-tpp_mapping_bad"]["digest"]
+        assert "mapping stage" in text and "G1 fail" in text
+        assert "History" not in text
+
+
+class TestPrompt:
+    def test_the_package_prompts(self):
+        prompts = files("shaker.agent") / "prompts"
+        for name in ("system", *POINTS):
+            assert (prompts / f"{name}.md").read_text().strip()
+
+    def test_instructions_then_the_digest(self):
+        question = Question.at("D3", Chain().run().run(off=["A-B-C"]).policy)
+        system, user = prompt(question)
+        instructions = (files("shaker.agent") / "prompts" / "D3.md").read_text()
+        assert (
+            system
+            == (files("shaker.agent") / "prompts" / "system.md").read_text().strip()
+        )
+        assert user == f"{instructions.strip()}\n\n---\n\n{digest(question)}"
+
+
+class TestD1:
+    def test_unmapped_link_that_joins_the_pieces(self):  # R41
+        survey = survey_of("AB", "BC", "CD", "DE", "AC", beads="ABCDE")
+        for link in survey["links"]:
+            if link["beads"] in (("C", "D"), ("A", "C")):
+                link["kinds"] = ["via_unmapped"]
+        linked = {"".join(link["beads"]) for link in survey["links"]}
+        aa = measured(
+            distances={
+                f"{a}-{b}": [(3.5 if a + b in linked else 9.0, 0.2, 1)]
+                for a, b in combinations("ABCDE", 2)
+            }
+        )
+        found = Candidates(survey, aa)
+        policy = Policy(found, Topology("MOL", {b: {} for b in "ABCDE"}))
+        text = digest(Question.at("D1", policy))
+        assert "joins_pieces" in row(text, found.find("CD").id)
+        assert "joins_pieces" not in row(text, found.find("AC").id)  # A-B-C holds it
+
+    def test_constructions_and_roles(self):  # X08, X10
+        survey = survey_of(*("AB", "BC", "CD", "DE", "EF"), dummies={"F": ["D", "E"]})
+        found = Candidates(survey, measured(**AA))
+        start = Topology("MOL", {b: {"type": "SC1"} for b in CHAIN["neighbours"]})
+        start.units.append(
+            {
+                "beads": ["A", "B", "C"],
+                "frame": ["A", "B"],
+                "sites": ["C"],
+                "kind": "frame",
+            }
+        )
+        start.add(Site("C", "virtual_sitesn", 3, ["A", "B"], [0.5, 0.5]))
+        text = digest(Question.at("D1", Policy(found, start)))
+        assert "Rigid unit A-B-C" in text and "C as virtual sites" in text
+        assert "Dummy F: a virtual site placed from D-E" in text
+        assert "| C | SC1 | 0 | virtual site |" in text
+        assert "| F | SC1 | 0 | dummy |" in text
+
+
+class TestD3:
+    def test_repair(self):  # G
+        chain = Chain().run().run("ABC", "BCD", "ABCD", off=["A-B-C"], stable=False)
+        text = digest(Question.at("D3", chain.policy))
+        assert "The last run was unstable" in text
+        assert "set_type10" in row(text, chain.candidates.find("ABC").id)
+        assert "UNSTABLE" in text
+
+    def test_after_going_back(self):  # M48, S16
+        chain = Chain().run().run("ABC", "BCD", off=["A-B-C-D"])
+        chain.run("ABC", "BCD", "ABCD", stable=False)
+        chain.runs[-1].undone = 2
+        text = digest(Question.at("D3", chain.policy))
+        assert "went back to iteration 2's itp (M48): iterations 3 are undone" in text
+        assert "| 3 | added " in text and "undone (went back to 2)" in text
+        assert "The last run was unstable" not in text
+        assert "Run of iteration 2: stable" in text  # the kept run
+
+    def test_the_last_question(self):  # M50
+        policy = Chain().run().run("ABC", "BCD").policy
+        assert "M50" not in digest(Question.at("D3", policy))
+        assert "M50" in digest(Question.at("D3", policy, nothing_left=True))
+        with pytest.raises(ValueError, match="D3"):
+            Question.at("D4", policy, outcome=Outcome(None, "", []), nothing_left=True)
+
+    def test_next_stage_early(self):  # M44, M45
+        chain = Chain().run()
+        policy = Policy(chain.candidates, chain.start, chain.runs, stage=3)
+        assert "stage 3's changes are allowed now (M44, M45)" in digest(
+            Question.at("D3", policy)
+        )
+
+    def test_failing_terms_with_nothing_allowed(self):  # S11
+        chain = Chain().run().run("ABC", "BCD", "ABCD", off=["A-B-C-D"])
+        text = digest(Question.at("D3", chain.policy))
+        assert "no allowed action of their own" in text
+        assert "  - alternative A-B-C-E: not measured" in text
+
+    def test_where_each_term_came_from(self):
+        chain = Chain().run().run("ABC")
+        policy = chain.policy
+        assert "| added |" not in digest(Question.at("D3", policy))
+        term = policy.topology.find(("A", "B", "C"))
+        term.changes = [Change(2, "S07"), Change(3, "R35")]
+        text = digest(Question.at("D3", policy))
+        assert "iteration 2 (S07); changed at iteration 3 (R35)" in text
+
+    def test_objections(self):  # M13
+        chain = Chain().run().run("ABC", "BCD")
+        policy, id = chain.policy, chain.candidates.find("ABC").id
+        objection = {"id": id, "code": "redundant", "reason": "r", "raised_at": 2}
+        objection["evidence"] = evidence(policy, id)
+        text = digest(Question.at("D3", policy, objections=[objection]))
+        assert "Resolve each one" in text
+        assert f"| {id} | A-B-C | redundant | 2 | r | in the topology" in text
+
+
+class TestD4:
+    def test_code_ends_the_run(self):
+        chain = Chain().run()
+        checks = [Check("C1", "pass"), Check("C3", "fail", terms=["A-B-C"])]
+        outcome = Outcome("not_acceptable", "why", checks)
+        text = digest(Question.at("D4", chain.policy, outcome=outcome))
+        assert "after iteration 1 of 10" in text
+        assert "Code ends the run: not_acceptable (why)." in text
+        assert "History" in text
+
+    def test_objections_kept_at_d4(self):
+        chain = Chain().run().run("ABC")
+        policy, id = chain.policy, chain.candidates.find("ABC").id
+        objection = {"id": id, "code": "redundant", "reason": "r", "raised_at": 2}
+        objection["evidence"] = evidence(policy, id)
+        outcome = Outcome(None, "", [Check("C1", "pass")])
+        question = Question.at("D4", policy, outcome=outcome, objections=[objection])
+        assert question.objections == [objection]
+        text = digest(question)
+        assert "Code ends the run" not in text
+        assert "never block stopping" in text

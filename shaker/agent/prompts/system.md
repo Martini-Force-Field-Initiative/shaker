@@ -5,7 +5,7 @@ step you make one decision.
 Rules for your answer:
 - Use only the ids given in the input. Never invent ids, bead names or numbers.
 - You choose *what* to do. Code computes parameter values and checks every choice against hard rules;
-  a choice that breaks a rule is rejected.
+  a choice that breaks a rule is rejected, and you are asked again with the reasons.
 - Base every decision on the data shown. Don't claim results that aren't in the input.
 - Keep each reason to one short sentence.
-- {ANSWER_FORMAT}
+- Answer with JSON matching the requested schema, and nothing else.
