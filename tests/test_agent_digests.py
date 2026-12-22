@@ -12,11 +12,11 @@ from itertools import combinations
 
 import pytest
 from agent_test_data import CHAIN, measured, survey_of
-from test_agent_deciders import AA, Chain, scenarios
+from test_agent_deciders import AA, Chain, alternative_measured, scenarios
 
 from shaker.agent import Candidates, Check, Outcome, Policy, Site, Topology
 from shaker.agent.deciders import Question, evidence
-from shaker.agent.digests import digest, prompt
+from shaker.agent.digests import _tag, digest, prompt
 from shaker.agent.topology import Change
 
 PATHS = re.compile(r"/local|/home|/tmp|\.(itp|gro|xtc|tpr|mdp|npz|json)\b")
@@ -48,7 +48,7 @@ class TestPhase0:
         assert "FAILING" in row(text, "A02")
         assert "exempt: inside a constraint triangle (R18)" in row(text, "A04")
         assert "near the limit" in row(text, "A01")
-        assert "S08" in row(text, "A01")
+        assert "optional_fix" in row(text, "A01")  # S08
         assert "add_proper" in row(text, "D02")  # the actions the policy allows
         assert "- A02 CO1-ARO1-ARO2: 0.35 0.53" in text  # OC in each run
 
@@ -72,7 +72,13 @@ class TestPrompt:
     def test_the_package_prompts(self):
         prompts = files("shaker.agent") / "prompts"
         for name in ("system", *POINTS):
-            assert (prompts / f"{name}.md").read_text().strip()
+            text = (prompts / f"{name}.md").read_text()
+            assert text.strip()
+            # the same for every molecule: no candidate ID, which only the digest has
+            assert not re.search(r"\b[PAD][0-9]{2,}\b", text), name
+            # nor names a model can't know: our documents, classes and steps
+            for word in ("divide", "skill", "orchestrator", "survey"):
+                assert word not in text.lower(), (name, word)
 
     def test_instructions_then_the_digest(self):
         question = Question.at("D3", Chain().run().run(off=["A-B-C"]).policy)
@@ -114,14 +120,34 @@ class TestD1:
                 "frame": ["A", "B"],
                 "sites": ["C"],
                 "kind": "frame",
+                "worst_max": 0.123,
             }
         )
         start.add(Site("C", "virtual_sitesn", 3, ["A", "B"], [0.5, 0.5]))
         text = digest(Question.at("D1", Policy(found, start)))
         assert "Rigid unit A-B-C" in text and "C as virtual sites" in text
+        assert "Its virtual sites are at most 0.12 Å from their AA positions." in text
         assert "Dummy F: a virtual site placed from D-E" in text
         assert "| C | SC1 | 0 | virtual site |" in text
         assert "| F | SC1 | 0 | dummy |" in text
+
+    def test_fragments_joined_through_their_dummies(self):  # X08
+        survey = survey_of(
+            *("AB", "BC", "AC", "DE", "EF", "DF"),
+            beads="ABCUDEFV",
+            dummies={"U": ["A", "B", "C"], "V": ["D", "E", "F"]},
+            dummy_links=[{"dummies": ("U", "V"), "beads": ("C", "D"), "kinds": []}],
+        )
+        found = Candidates(survey, measured(distances={"C-D": [(3, 0.1, 1)]}))
+        start = Topology("MOL", {b: {} for b in "ABCUDEFV"})
+        text = digest(Question.at("D1", Policy(found, start)))
+        # said as what it is: a model hasn't read the papers' name for it
+        assert (
+            "- Two rigid fragments joined only through their dummies U-V (X08)" in text
+        )
+        assert "divide" not in text.lower()
+        pair = found.find("CD")  # a term through a dummy is tagged "link"
+        assert _tag(Policy(found, start), pair, "link") == "joins_fragments"
 
 
 class TestD3:
@@ -162,14 +188,28 @@ class TestD3:
         assert "no allowed action of their own" in text
         assert "  - alternative A-B-C-E: not measured" in text
 
+    def test_the_refused_action_of_an_alternative(self):  # S11, R30
+        chain = alternative_measured()
+        found = chain.candidates
+        text = digest(Question.at("D3", chain.policy))
+        abce, bce, bcd = (found.find(x).id for x in ("ABCE", "BCE", "BCD"))
+        line = (
+            f"  - alternative {abce} A-B-C-E: refused: add_angle {bce} (R30 with {bcd})"
+        )
+        assert line in text.splitlines()
+
     def test_where_each_term_came_from(self):
         chain = Chain().run().run("ABC")
         policy = chain.policy
         assert "| added |" not in digest(Question.at("D3", policy))
         term = policy.topology.find(("A", "B", "C"))
         term.changes = [Change(2, "S07"), Change(3, "R35")]
+        policy.topology.find(("A", "B")).changes = [Change(1, "Q99")]
         text = digest(Question.at("D3", policy))
-        assert "iteration 2 (S07); changed at iteration 3 (R35)" in text
+        # in the actions' words, not by rule ID; one it doesn't know by its ID
+        assert "iteration 2 (add_angle); changed at iteration 3 (shift_ref)" in text
+        assert "| iteration 1 (Q99) |" in text
+        assert "S07" not in text and "R35" not in text
 
     def test_a_type_10_angle_names_its_dihedrals(self):  # R16, R40
         chain = Chain().run().run("ABC", "BCD", "ABCD")

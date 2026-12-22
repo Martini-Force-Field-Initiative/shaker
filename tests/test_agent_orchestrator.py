@@ -427,7 +427,7 @@ class TestNotAcceptable:
         [c3] = [c for c in summary["checks"] if c["id"] == "C3"]
         assert c3["terms"] == ["A-B-C-D"]
         assert any(
-            c.startswith("A-B-C-E OC") and "an S11 alternative without a term" in c
+            c.startswith("A-B-C-E OC") and "an alternative to a failing term (S11)" in c
             for c in c3["caveats"]
         )
 

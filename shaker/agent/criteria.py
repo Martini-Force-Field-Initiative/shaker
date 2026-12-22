@@ -96,7 +96,7 @@ def check_mapping(sasa, force_mapping=False):
     is needed, unless the user asked to go on (`force_mapping`, M11).
     """
     if sasa is None:
-        return Check("G1", "unknown", "no SASA of the mapped model")
+        return Check("G1", "unknown", "no SASA of the CG beads")
     text, off = _sasa_text(sasa, "mapped SASA"), abs(sasa - 100)
     if off <= SASA_OK:
         return Check("G1", "pass", text)
@@ -323,7 +323,7 @@ def _exempt(candidates, candidate, topology):
         return "multimodal (R33)"
     term = topology.find(candidate.beads)
     if "alternative" in candidate.tags and term is None:
-        return "an S11 alternative without a term (S11)"
+        return "an alternative to a failing term (S11), with no term yet"
     if topology.is_inside_unit(candidate.beads) and not (
         term is not None and term.kind == "improper"
     ):

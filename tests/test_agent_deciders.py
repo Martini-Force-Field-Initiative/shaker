@@ -15,11 +15,12 @@ from agent_test_data import CHAIN, measured, survey_of
 
 from shaker import compare_bonded
 from shaker.agent import Candidates, Check, Outcome, Policy, Run, Term, Topology
-from shaker.agent.build import estimate, set_angle_types
+from shaker.agent.build import Action, estimate, set_angle_types
 from shaker.agent.deciders import (
     Question,
     ReplayDecider,
     RulesDecider,
+    _short,
     _targets,
     actions,
     missing_alternatives,
@@ -28,6 +29,7 @@ from shaker.agent.deciders import (
     schema,
     stuck,
 )
+from shaker.agent.policy import Finding
 
 PHASE0 = importlib.util.spec_from_file_location(
     "phase0_scenarios", Path(__file__).parents[1] / "evals" / "phase0" / "scenarios.py"
@@ -296,16 +298,7 @@ class TestAlternatives:  # S11, M43
         assert found == {"A-B-C-E": "not measured"}
 
     def test_why_each_is_rejected(self):
-        chain = self.stuck_chain()
-        more = {
-            "angles": {"B-C-E": [(100, 8, 1)]},
-            "dihedrals": {"A-B-C-E": [(60, 20, 1)]},
-        }
-        chain.candidates.add(measured(**more))
-        for run in chain.runs:  # measured in every run, which reproduce them
-            run.comparison += compare_bonded(
-                measured(**more), measured(**more), categories=tuple(more)
-            )
+        chain = alternative_measured()
         policy, failing = chain.policy, chain.candidates.find("ABCD")
         assert missing_alternatives(policy) == []
         # A-B-C-E needs its angle B-C-E first, which skips D over B-C-D (R30)
@@ -313,6 +306,39 @@ class TestAlternatives:  # S11, M43
         assert list(found) == ["A-B-C-E"] and found["A-B-C-E"].startswith("R30")
         assert policy.unfixable(failing.id, found) == []
         assert RulesDecider().step(policy)[0] == []
+
+    def test_the_short_reason_names_the_refused_action(self):  # S11, R30
+        chain = alternative_measured()
+        policy, found = chain.policy, chain.candidates
+        bce, bcd = found.find("BCE").id, found.find("BCD").id
+        short = rejections(policy, found.find("ABCD"), short=True)
+        assert short == {"A-B-C-E": f"refused: add_angle {bce} (R30 with {bcd})"}
+
+    def test_the_short_reason_keeps_other_findings(self):  # S11
+        found = Chain().candidates
+        abc = found.find("ABC").id
+        r36 = Finding("R36", ["A-B-C"], "a reason")
+        r30 = Finding("R30", ["A-C-D", "B-C-D"], "not about the step")
+        text = _short([Action("scale_k", abc)], [r36, r30], found)
+        assert text == f"refused: scale_k {abc}; {r30}; {r36}"
+
+
+def alternative_measured():
+    """
+    `TestAlternatives`' chain, with the alternative A-B-C-E and its angle
+    B-C-E measured in AA and in every run, which reproduce them.
+    """
+    chain = TestAlternatives().stuck_chain()
+    more = {
+        "angles": {"B-C-E": [(100, 8, 1)]},
+        "dihedrals": {"A-B-C-E": [(60, 20, 1)]},
+    }
+    chain.candidates.add(measured(**more))
+    for run in chain.runs:
+        run.comparison += compare_bonded(
+            measured(**more), measured(**more), categories=tuple(more)
+        )
+    return chain
 
 
 class TestD1:

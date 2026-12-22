@@ -721,7 +721,7 @@ class Policy:
                     for id, change in sorted(changes, key=str)
                 )
                 message = (
-                    f"with this step the model would have every change of iteration "
+                    f"with this step the topology would have every change of iteration "
                     f"{n}'s itp again ({listed}), whose run was unstable; the run "
                     f"went back to iteration {to}'s itp. Some of these changes can "
                     "come back, not all of them together (M48)"

@@ -331,7 +331,7 @@ class TestTerms:  # C3, R18, R33, X10, M32, M33, M40, M47
         runs = [run(), run(version=1, A_B_C_D=(0.40, False))]
         [check] = [c for c in criteria(candidates, runs) if c.id == "C3"]
         assert check.status == "pass"
-        assert "exempt, an S11 alternative without a term" in check.caveats[0]
+        assert "exempt, an alternative to a failing term (S11)" in check.caveats[0]
         result_ = outcome(GATES, candidates, runs, [result()])
         assert result_.label == "accepted_with_caveats"
         runs[-1].topology.add(Term("improper", "ABCD", 2, 60.0, k=100))

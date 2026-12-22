@@ -698,7 +698,7 @@ def missing_alternatives(policy):
     return list(found)
 
 
-def rejections(policy, candidate):
+def rejections(policy, candidate, short=False):
     """
     Why the rules don't act on each alternative of a failing term (S11), as
     ``{"A-B-C": reason}``, written by code for the report and for
@@ -710,15 +710,16 @@ def rejections(policy, candidate):
         if a is None:
             found["-".join(beads)] = "not measured"
         else:
-            found[a.name] = rejection(policy, a, candidate.id)
+            found[a.name] = rejection(policy, a, candidate.id, short)
     return found
 
 
-def rejection(policy, candidate, origin="failing"):
+def rejection(policy, candidate, origin="failing", short=False):
     """
     Why the rules don't act on a term, written by code: the policy's findings
     against the first action of the fix order (R38), or why there is none.
     `origin` is the failing term it stands in for, if it is an alternative.
+    `short` writes the refused step as the D3 digest shows it (`_short`).
     """
     records = {r["term"]: r for r in policy.comparison or ()}
     record = records.get(candidate.name)
@@ -730,10 +731,41 @@ def rejection(policy, candidate, origin="failing"):
             return "the last run reproduces it (S06)"
         return "no action of the fix order applies to it"
     errors = policy.check(plan).errors
+    if errors and short:
+        return _short(plan, errors, policy.candidates)
     if errors:
         return "; ".join(map(str, errors))
     names = ", ".join(f"{a.action} {a.target}" for a in plan)
     return f"allowed ({names}), but the run ended before it was tried"
+
+
+def _short(plan, errors, candidates):
+    """
+    A refused step as the D3 digest shows it (S11): each action, with the
+    terms R30 sets against it by id, "add_angle A03 (R30 with A11, A12)";
+    any other finding as the policy writes it. R30 repeats on many lines, and
+    D3.md says what it means.
+    """
+
+    def ids(finding):
+        found = [candidates.find(t.split("-")) for t in finding.terms]
+        return [c.id if c else t for c, t in zip(found, finding.terms, strict=True)]
+
+    targets = {a.target for a in plan}
+    r30 = [(f, ids(f)) for f in errors if f.rule == "R30"]
+    steps, shown = [], set()
+    for a in plan:
+        against = []
+        for n, (_, terms) in enumerate(r30):
+            others = [t for t in terms if t not in targets]
+            if a.target in terms and others:
+                shown.add(n)
+                against += others
+        with_ = f" (R30 with {', '.join(dict.fromkeys(against))})" if against else ""
+        steps.append(f"{a.action} {a.target}{with_}")
+    rest = [str(f) for n, (f, _) in enumerate(r30) if n not in shown]
+    rest += [str(f) for f in errors if f.rule != "R30"]
+    return "refused: " + "; ".join([", ".join(steps), *rest])
 
 
 def evidence(policy, id):
@@ -963,6 +995,29 @@ class NoAnswer(Exception):
         self.failure = failure
 
 
+def _unlisted(question, answer):
+    """
+    For the re-ask of a refused D3 answer: its actions that the digest didn't
+    list as allowed on their own ("actions the policy allows"), in a line, or
+    none.
+    """
+    if question.point != "D3":
+        return []
+    policy, ids = question.policy, {c.id for c in question.policy.candidates}
+    unlisted = [
+        f"{a.action} {a.target}"
+        for a in actions(question, answer)
+        if a.target in ids and a.action not in policy.allowed(a.target)
+    ]
+    if not unlisted:
+        return []
+    line = (
+        f"not among the actions allowed on their own: {', '.join(unlisted)}. Such an "
+        "action passes only together with the change that unblocks it in the same step."
+    )
+    return [line]
+
+
 class LLMDecider:
     """
     Answers D1–D4 from a language model (plans/phase4-plan.md): the package's
@@ -1011,14 +1066,16 @@ class LLMDecider:
         prior, used = [], 0
         if question.rejected and self._asked and self._asked[0] is question:
             _, earlier, used = self._asked
-            reasons = "\n".join(f"- {r}" for r in question.rejected)
+            reasons = [*question.rejected, *_unlisted(question, earlier)]
+            reasons = "\n".join(f"- {r}" for r in reasons)
             prior = [
                 {"role": "assistant", "content": json.dumps(earlier)},
                 {
                     "role": "user",
                     "content": f"Code rejected part of your answer:\n{reasons}\nGive "
-                    "your whole answer again, following the rules above. Reply with "
-                    "the corrected JSON only.",
+                    "your whole answer again, following the rules above. An action "
+                    "refused here is refused again unless the step also changes what "
+                    "blocks it. Reply with the corrected JSON only.",
                 },
             ]
         record = self.client.ask(

@@ -203,7 +203,28 @@ class TestLLMDecider:
         assert prior[1]["content"].startswith(
             "Code rejected part of your answer:\n- R99 a reason\n- R98 another\n"
         )
+        assert "refused again unless the step also changes" in prior[1]["content"]
+        assert "not among the actions allowed" not in prior[1]["content"]
         assert backend.calls[1][2:] == prior
+
+    def test_the_re_ask_names_the_actions_not_listed(self):  # P
+        question = d3()
+        abcd = question.policy.candidates.find("ABCD").id
+
+        def the_proper_alone(answer):  # without its angles (R22)
+            answer["actions"] = [
+                {"action": "add_proper", "target": abcd, "reason": "r"}
+            ]
+
+        decider, _ = model(("D3", the_proper_alone))
+        decider.decide(question)
+        question.rejected = ["R22 a reason"]
+        decider.decide(question)
+        reasons = decider.last_call["prior"][1]["content"]
+        assert reasons.startswith(
+            "Code rejected part of your answer:\n- R22 a reason\n"
+            f"- not among the actions allowed on their own: add_proper {abcd}. "
+        )
 
     def test_the_re_asks_of_a_decision_share_one_budget(self):  # P
         decider, _ = model(("D3", "?"), ("D3", "?"), ("D3", None), ("D3", "?"))

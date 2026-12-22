@@ -93,7 +93,7 @@ def _d1(q):
         f"Molecule {topology.resname}, iteration 1: bonds and constraints only.",
         "Beads:\n" + _beads(policy),
         _constructions(policy),
-        f"3-bead rings from the survey: {rings}",
+        f"3-bead rings in the molecule: {rings}",
         _topology(policy) if topology.terms else "",
         "Candidate pairs:\n" + _table(head, rows),
     ]
@@ -177,7 +177,7 @@ def _d3(q):
                 "margin": "near the limit",
             }.get(judged, "-")
         tags = [_tag(policy, c, t) for t in c.tags]
-        tags += ["S08"] if c.id in s08 else []
+        tags += ["optional_fix"] if c.id in s08 else []  # S08
         rows.append(
             (
                 c.id,
@@ -271,13 +271,13 @@ def _situation(q, policy):
     if policy.repairing:
         lines.append(
             "The last run was unstable (it crashed or had LINCS warnings). The default "
-            "step is a repair alone (G): type 10 (set_type10) where the policy allows it."
+            "step is a repair alone: type 10 (set_type10) where the policy allows it."
         )
     undone = [n for n, run in enumerate(policy.runs, 1) if run.undone is not None]
     if undone:
         to = policy.runs[undone[-1] - 1].undone
         lines.append(
-            f"After an unstable run that no repair fixed, the orchestrator went back to "
+            f"After an unstable run that no repair fixed, the pipeline went back to "
             f"iteration {to}'s itp (M48): iterations {', '.join(map(str, undone))} are "
             "undone. They count towards the limit of iterations, but the rules no longer "
             "read them, and the step starts from the itp gone back to. No step may build "
@@ -315,8 +315,11 @@ def _constructions(policy):
             f"constraints, with {', '.join(unit.get('sites', ())) or 'no other bead'} as "
             "virtual sites."
         )
-        if unit.get("worst_max") is not None:
-            text += f" Worst reconstruction error {unit['worst_max']:.2f} Å."
+        if unit.get("worst_max") is not None and unit.get("sites"):
+            text += (
+                f" Its virtual sites are at most {unit['worst_max']:.2f} Å from their "
+                "AA positions."
+            )
         text += (
             " The terms inside it are fixed by the construction: no action changes them, "
             "and they don't count in C3 (X10)"
@@ -335,10 +338,10 @@ def _constructions(policy):
     linked = {tuple(link["dummies"]) for link in found.survey.get("dummy_links") or ()}
     for pair in sorted(linked):
         lines.append(
-            f"- Fragments joined through {'-'.join(pair)} (divide and conquer, X08): the "
-            "dummy bond, one linking angle per fragment, and the torsion with its two "
-            "angles once its minima allow it (R24). The beads of the two fragments are "
-            "excluded from each other (R03)."
+            f"- Two rigid fragments joined only through their dummies {'-'.join(pair)} "
+            "(X08): the dummy bond, one linking angle per fragment, and the torsion "
+            "with its two angles once its minima allow it (R24). The beads of the two "
+            "fragments are excluded from each other (R03)."
         )
     triangle = [
         c.id
@@ -357,6 +360,31 @@ def _constructions(policy):
     )
 
 
+# What made each change, in the words of the actions and the Constructions
+# section: a model doesn't know the rule IDs that `Change` records. A rule not
+# here is shown by its ID.
+CHANGES = {
+    "S03": "add_bond",
+    "S07": "add_angle",
+    "S08": "add_angle",
+    "R19": "add_1_3_bond",
+    "R24": "add_proper",
+    "R23": "add_improper",
+    "R35": "shift_ref",
+    "R36": "scale_k",
+    "R16": "type 10",
+    "R40": "type 1",
+    "R02": "add_exclusion",
+    "X02": "rigid unit",
+    "X03": "rigid unit",
+    "X08": "joins the fragments",
+}
+
+
+def _change(change):
+    return CHANGES.get(change.rule, change.rule)
+
+
 def _topology(policy):
     topology, found = policy.topology, policy.candidates
     if not topology.terms:
@@ -370,9 +398,11 @@ def _topology(policy):
             added = "-"
             if t.changes:
                 first, final = t.changes[0], t.changes[-1]
-                added = f"iteration {first.iteration} ({first.rule})"
+                added = f"iteration {first.iteration} ({_change(first)})"
                 if final is not first:
-                    added += f"; changed at iteration {final.iteration} ({final.rule})"
+                    added += (
+                        f"; changed at iteration {final.iteration} ({_change(final)})"
+                    )
             row += (added,)
         rows.append(row)
     head = ("id", "term", "beads", "type", "reference", "k")
@@ -412,10 +442,9 @@ def _stuck(policy, records, failing):
     found, lines = policy.candidates, []
     for c in stuck(policy):
         r = records[c.name]
-        lines.append(
-            f"- {c.id} {c.name} ({r['status']} OC {r['oc']:.2f}): {rejection(policy, c)}"
-        )
-        for name, why in rejections(policy, c).items():
+        why = rejection(policy, c, short=True)
+        lines.append(f"- {c.id} {c.name} ({r['status']} OC {r['oc']:.2f}): {why}")
+        for name, why in rejections(policy, c, short=True).items():
             a = found.find(name.split("-"))
             lines.append(f"  - alternative {a.id + ' ' if a else ''}{name}: {why}")
     if not lines:
@@ -522,7 +551,7 @@ def _objections(q, resolve):
     )
     if resolve:
         intro = (
-            "Open objections (raised by the model; the topology followed the rules; code "
+            "Open objections (raised at an earlier decision; the topology followed the rules; code "
             "attached the evidence from the last run). Resolve each one:"
         )
     else:
@@ -585,12 +614,12 @@ def _term(term, policy, beads):
 
 def _tag(policy, c, tag):
     """
-    A D3 tag, spelled as in D2; a skip-bead angle also names the chain angles
-    it spans (R30), leaving out those a rigid unit or a constraint triangle
-    fixes.
+    A D3 tag, spelled as in D2, and "link" (a term through a dummy) as what
+    it does; a skip-bead angle also names the chain angles it spans (R30),
+    leaving out those a rigid unit or a constraint triangle fixes.
     """
     if tag != "skip_bead":
-        return tag.replace("near-linear", "near_linear")
+        return {"near-linear": "near_linear", "link": "joins_fragments"}.get(tag, tag)
     text, topology = _skips(policy.candidates, c), policy.topology
     if c.kind == "angle":
         spans = [

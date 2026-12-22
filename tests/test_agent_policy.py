@@ -708,7 +708,7 @@ class TestUndone:  # M48: the runs the orchestrator went back past
         [error] = chain.check(("add_angle", "ABC"), ("add_angle", "BCD")).errors
         assert error.rule == "S16" and error.terms == ["A-B-C", "B-C-D"]
         assert error.message.startswith(
-            "with this step the model would have every change of iteration 2's itp "
+            "with this step the topology would have every change of iteration 2's itp "
             "again (added A-B-C, added B-C-D), whose run was unstable"
         )
         # A-B-C came back alone and its run was stable: B-C-D would rebuild the

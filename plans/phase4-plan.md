@@ -447,7 +447,35 @@ string, which can hold credentials.
    - *Repeats (user, 2026-12-21):* the models' P11 repeats aren't run: the prompts change, so they would
      repeat a decider that is being replaced. The fix runs the six molecules again with the models (guard 2),
      and that is the exit the default is chosen from; P11 applies to its labels. The RulesDecider's 2T repeat
-     runs now, since the rules don't read the prompts and Opus's 2T label came from M50, not R30.
+     runs now, since the rules don't read the prompts and Opus's 2T label came from M50, not R30. *Ran
+     2026-12-21:* the same result, `not_acceptable` at iteration 2 (M39) on the same two angles.
+   - *The second exit, ran 2026-12-21/22* (`evals/phase4/results/2026-12-22_exit2.md`):
+     - T holds for qwen4 and Opus, with the same six labels; gpt-oss fails it (1MNA and TPP `failed`).
+     - 2T is better than the baseline for all three. Asked under M50, each model added the 1-3 bonds across
+       the two angles whose k is at the cap.
+     - Guard 2: no label is worse than in the first exit, and Opus and qwen4 had no re-ask, so the R30 fix
+       is kept.
+     - Still to run: qwen4's and Opus's 2T repeats (P11).
+   - *Digest and prompt changes (user, 2026-12-22), not run yet:*
+     - S11 in short: each line names the action the fix order would take, and R30's blockers by ID ("refused:
+       add_angle A06 (R30 with A11)"). The report and `Policy.unfixable` keep the full text. qwen4's largest
+       TPP prompt goes from 35 556 to 23 632 characters; its S11 section from 16 511 to 4 145.
+     - An action not listed as allowed: D3.md says it is refused on its own and can pass with the change
+       that unblocks it in the same step. The re-ask names such actions in a refused answer, and says a
+       refused action is refused again unless the step changes what blocks it (gpt-oss's 1MNA run sent the
+       same refused answer twice).
+     - The topology table's "added" column names the action, not the rule ID, which the models don't know
+       ("iteration 3 (add_1_3_bond)", "changed at iteration 5 (scale_k)").
+     - With it (user): the digest and D1.md describe the terms that join two rigid fragments through their
+       dummies, instead of naming them "divide and conquer", which a model would read at face value.
+     - Everything a model reads checked for words it can't know (user): "the skill's order", "the
+       orchestrator", "the survey" and "the model" (for the CG model, or for the model itself) are gone; the
+       tags `S08` and `link` read `optional_fix` and `joins_fragments`; "(G)" is dropped; the system prompt
+       says what AA, CG, OC and its marks, and "the policy" are. Standard MD terms (1-3 bond, type 10, LINCS,
+       itp) and the tags D2 and D3 define stay. The prompts test fails on a candidate ID or on "divide",
+       "skill", "orchestrator" or "survey".
+     - Prompts hash `2ebb7688b407…`. Guard 2 runs the six molecules with the three models; qwen4's and Opus's
+       2T repeats move to that round.
 8. **Comparisons 1–4** (about 10 h for 1 and 2, more for repeats and guard 2).
 9. **The hold-out check** (V), when the user starts it.
 10. **Results** in `evals/phase4/results/`. The deferred questions (comparisons 2 and 3) go to the user. A default
