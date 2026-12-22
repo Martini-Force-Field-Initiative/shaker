@@ -100,6 +100,17 @@ class TestAnswer:
         assert "api_base" not in kw and "reasoning_effort" not in kw
         assert [m["role"] for m in kw["messages"]] == ["system", "user"]
 
+    def test_the_thinking_is_kept(self, fake):
+        # LiteLLM gives Ollama's "thinking" as reasoning_content; each attempt's
+        # is kept next to its reply, "" when the endpoint returns none
+        thought = response("not json")
+        thought.choices[0].message.reasoning_content = "first I look at A01"
+        fake.queue = [thought, GOOD]
+        rec = ask(client())
+        assert rec["valid"] and rec["attempts"] == 2
+        assert rec["raw"] == ["not json", GOOD]
+        assert rec["thinking"] == ["first I look at A01", ""]
+
     def test_json_in_a_fence_or_after_text(self, fake):
         fake.queue = [f"```json\n{GOOD}\n```", f"Here it is: {GOOD}"]
         assert ask(client())["valid"]

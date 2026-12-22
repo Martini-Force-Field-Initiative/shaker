@@ -5,6 +5,7 @@ RulesDecider would, unless a reply is scripted for the question asked. The
 whole parameterizations use the fake runner of test_agent_orchestrator.
 """
 
+import dataclasses
 import hashlib
 import json
 
@@ -279,6 +280,35 @@ class TestWithTheOrchestrator:
         assert state(tmp_path / "p")["deciders"] == [{**decider.describe(), "from": 1}]
         [described] = [e for e in journal(tmp_path / "p") if e["event"] == "decider"]
         assert described["model"] == MODEL and described["iteration"] == 1
+
+    def test_the_thinking_in_plain_text(self, tmp_path, inputs):
+        decider, backend = model(("D1", include_close_pair))
+
+        def thinking(client, messages, schema):  # every reply comes with its thinking
+            reply = backend(client, messages, schema)
+            return dataclasses.replace(reply, thinking=f"thought {len(backend.calls)}")
+
+        decider.client.complete = thinking
+        parameterize(tmp_path / "p", inputs, FakeOperations(), decider)
+        folder = tmp_path / "p" / "llm"
+        first = (folder / "001_D1_i1_a1.thinking.txt").read_text()
+        assert first.startswith(f"{MODEL}: D1 at iteration 1\n")
+        assert "=== reply 1 of 1: thinking\nthought 1\n" in first
+        assert "=== its answer\n{" in first
+        again = (folder / "002_D1_i1_a2.thinking.txt").read_text()  # the re-ask
+        assert "=== asked again; code's reasons\nCode rejected part" in again
+        assert "thought 2" in again
+        # one per call, beside its JSON, which is numbered as before
+        texts = sorted(
+            f.name.replace(".thinking.txt", ".json") for f in folder.glob("*.txt")
+        )
+        assert texts == calls(tmp_path / "p")[0]
+
+    def test_no_thinking_no_text_file(self, tmp_path, inputs):
+        decider, _ = model()
+        parameterize(tmp_path / "p", inputs, FakeOperations(), decider)
+        assert calls(tmp_path / "p")[0]
+        assert not list((tmp_path / "p" / "llm").glob("*.txt"))
 
     def test_refused_asked_again_and_refused_again(self, tmp_path, inputs):  # P
         decider, _ = model(("D1", include_close_pair), ("D1", include_close_pair))

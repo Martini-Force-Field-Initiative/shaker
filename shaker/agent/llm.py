@@ -59,6 +59,7 @@ class Reply:
     content: str
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    thinking: str = ""  # the reasoning before the reply, when the endpoint returns it
 
 
 def is_local(model, api_base=None):
@@ -228,7 +229,9 @@ class ModelClient:
             after an error), ``prompt_tokens``, ``completion_tokens``,
             ``max_context`` (the largest prompt plus reply of one request),
             ``context_full`` (a request filled ``num_ctx``, Ollama only),
-            ``truncation_suspected`` and ``raw`` (each reply's text).
+            ``truncation_suspected``, ``raw`` (each reply's text) and
+            ``thinking`` (each reply's reasoning, "" when the endpoint returns
+            none; it takes most of ``completion_tokens``).
         """
         jsonschema = _import("jsonschema")
         if self.complete is None:
@@ -257,6 +260,7 @@ class ModelClient:
             "context_full": False,
             "truncation_suspected": False,
             "raw": [],
+            "thinking": [],
         }
         for _ in range((self.max_reasks if reasks is None else reasks) + 1):
             rec["attempts"] += 1
@@ -270,6 +274,7 @@ class ModelClient:
             rec["completion_tokens"] += reply.completion_tokens
             rec["max_context"] = max(rec["max_context"], used)
             rec["raw"].append(reply.content)
+            rec["thinking"].append(reply.thinking)
             if self.ollama and used >= FULL * self.num_ctx:
                 rec["context_full"] = True
             if (
@@ -423,11 +428,12 @@ class ModelClient:
         if self.reasoning_effort:
             kw["reasoning_effort"] = self.reasoning_effort
         response = litellm.completion(**kw)
-        usage = getattr(response, "usage", None)
+        usage, message = getattr(response, "usage", None), response.choices[0].message
         return Reply(
-            response.choices[0].message.content or "",
+            message.content or "",
             getattr(usage, "prompt_tokens", 0) or 0,
             getattr(usage, "completion_tokens", 0) or 0,
+            getattr(message, "reasoning_content", None) or "",  # Ollama's "thinking"
         )
 
 

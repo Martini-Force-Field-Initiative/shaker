@@ -21,8 +21,10 @@ refused. When the rules have nothing left and a criterion fails, a model's
 D3 is asked once more, with every stage open, before the run ends (M50).
 
 A model's calls are written to ``llm/``, one file per call, which the
-`decision` event names with its SHA-256 (plans/phase4-plan.md, "Files"). The
-decider of each run or resume is in `state.json` ("deciders").
+`decision` event names with its SHA-256 (plans/phase4-plan.md, "Files"); the
+model's thinking, when the endpoint returns it, also goes next to it as plain
+text (``.thinking.txt``). The decider of each run or resume is in
+`state.json` ("deciders").
 
 Every completed step is in `state.json`, so `run` on a reopened
 parameterization goes on from where it stopped (Resume). A technical failure
@@ -666,6 +668,8 @@ class Orchestrator:
         text = _dumps(call)
         _write(folder / name, text)
         record = call["record"]
+        if any(record.get("thinking") or ()):  # for reading; the JSON has it too
+            _write(folder / name.replace(".json", ".thinking.txt"), _thinking(call))
         return {
             "file": f"llm/{name}",
             "sha256": _sha256(text.encode()),
@@ -962,3 +966,29 @@ def _model_totals(decisions, deciders):
         "latency_s": round(sum(c["latency_s"] for c in calls), 1),
         "wait_s": round(sum(c["wait_s"] for c in calls), 1),
     }
+
+
+def _thinking(call):
+    """
+    A model call's thinking as plain text, for a person to read: on a re-ask,
+    code's reasons first; then each reply's thinking and its answer.
+    """
+    record = call["record"]
+    head = f"{record['model']}: {call['point']} at iteration {call['iteration']}"
+    lines = [head + (", the last question (M50)" if call.get("nothing_left") else "")]
+    if call.get("prior"):
+        lines += [
+            "",
+            "=== asked again; code's reasons",
+            call["prior"][-1]["content"].strip(),
+        ]
+    replies = list(zip(record["thinking"], record["raw"], strict=True))
+    for i, (thinking, raw) in enumerate(replies, 1):
+        lines += ["", f"=== reply {i} of {len(replies)}: thinking"]
+        lines += [
+            thinking.strip() or "(none returned)",
+            "",
+            "=== its answer",
+            raw.strip(),
+        ]
+    return "\n".join(lines) + "\n"

@@ -375,7 +375,8 @@ candidate for the hold-out check (V, guard 3), and stays out of `shaker/` until 
 | `evals/phase4/` | run and score scripts, from `evals/phase3/`; the comparisons' candidate variants and the hold-out check (V); results |
 | `tests/` | the client with a fake LiteLLM (no network), digests, `LLMDecider` with scripted replies, the orchestrator with a fake runner |
 
-The parameterization folder gains `llm/`: one JSON per call (prompt, raw reply, tokens, latency, seed, endpoint).
+The parameterization folder gains `llm/`: one JSON per call (prompt, raw reply, thinking, tokens, latency, seed,
+endpoint), and the model's thinking as plain text beside it (`NNN_….thinking.txt`) when the endpoint returns it.
 Each decision event in the journal names its file and hash. `state.json` ("deciders") and a `decider` event in the
 journal record the model, the endpoint, the consent, the Ollama and LiteLLM versions, and the hash of the prompts,
 for each run or resume whose decider differs from the last. `parameterization.json` is written once, before
@@ -476,6 +477,19 @@ string, which can hold credentials.
        "skill", "orchestrator" or "survey".
      - Prompts hash `2ebb7688b407…`. Guard 2 runs the six molecules with the three models; qwen4's and Opus's
        2T repeats move to that round.
+   - *The guard-2 round, ran 2026-12-22* (`evals/phase4/results/2026-12-22_exit3.md`):
+     - T holds for qwen4 and Opus, with the second exit's six labels (2T better than the baseline), no re-ask and
+       no `failed` run. gpt-oss fails it (TPP and LTRP `failed`).
+     - Against the second exit, gpt-oss has 1MNA better and LTRP and 2T worse; its R30 refusals are nearly gone,
+       and its two failures came from the same-step clash message (beads, not IDs) and from R22 offering a 1-3
+       bond that R19 refused.
+     - The largest prompts are about 28 % shorter; qwen4's model time is unchanged, as its replies take most of it.
+     - For the user: whether guard 2 keeps the changes, and whether this round counts as P11's 2T repeats.
+   - *The thinking is saved (user, 2026-12-22):* each call's record in `llm/` keeps the model's reasoning next to
+     its reply ("thinking"), when the endpoint returns it: Ollama and the API through LiteLLM, not our Claude Code
+     backend. It took about 90 % of gpt-oss's and qwen4's output tokens in the guard-2 round, and was dropped.
+     For reading, it also goes beside the call's JSON as plain text, with each reply's answer and, on a re-ask,
+     code's reasons (`llm/NNN_<decision>_i<iteration>_a<attempt>.thinking.txt`, user).
 8. **Comparisons 1–4** (about 10 h for 1 and 2, more for repeats and guard 2).
 9. **The hold-out check** (V), when the user starts it.
 10. **Results** in `evals/phase4/results/`. The deferred questions (comparisons 2 and 3) go to the user. A default
