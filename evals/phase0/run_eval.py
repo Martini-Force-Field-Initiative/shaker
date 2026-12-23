@@ -3,13 +3,14 @@
 "seed" is the repeat index (0..n-1). It is passed to the model as the sampling seed (Ollama honours it, so
 runs are reproducible per repeat); claude-code/<model> has no seed, so those repeats are independent.
 
+Only the D3 scenarios are asked (roadmap M62); --summarize still reads results with the others.
+
 D3 policy re-ask: after a valid D3 answer, code runs the scenario's policy check (rejected actions, actions that
-change nothing, `acted` objections without an action on the term). If it finds anything, the model gets one
-re-ask with the reasons, as in the pipeline. Both answers are scored: `accepted_first` (comparable with runs
+change nothing). If it finds anything, the model gets one re-ask with the reasons, as in the pipeline. Both answers are scored: `accepted_first` (comparable with runs
 before the re-ask existed) and `accepted` (final). `attempts` counts all model calls, re-ask included.
 
 Usage:
-  python run_eval.py --models ollama_chat/gpt-oss:120b --n 10 [--only D2] [--out DIR] [--timeout S]
+  python run_eval.py --models ollama_chat/gpt-oss:120b --n 10 [--only D3-TPP] [--out DIR] [--timeout S]
   python run_eval.py --models claude-code/claude-opus-5-5 --allow-cloud --claude-cli PATH --n 10
   python run_eval.py --summarize DIR
 
@@ -36,7 +37,8 @@ def run(args):
     scs = [
         s
         for s in scenarios.all_scenarios()
-        if not args.only or any(s["id"].startswith(o) for o in args.only)
+        if s["point"] == "D3"  # what a model is asked (M62)
+        and (not args.only or any(s["id"].startswith(o) for o in args.only))
     ]
     (out / "config.json").write_text(
         json.dumps({**vars(args), "scenarios": [s["id"] for s in scs]}, indent=1)

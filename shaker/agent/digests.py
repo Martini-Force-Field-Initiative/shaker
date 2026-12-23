@@ -1,31 +1,29 @@
 """
-What a language model sees at D1–D4 (plans/phase4-plan.md, decision O).
+What a language model sees at D3, the one decision it takes (M62;
+plans/phase4-plan.md, decision O).
 
 `prompt(question)` gives the system prompt and the user prompt: the
 decision's instructions (``prompts/``) and a digest of the `Question`. Code
-writes every line of a digest from the question: its policy (the candidates,
-the topology so far and the runs), its outcome and its open objections. The
-model picks candidates by ID. Tags, how C3 judges each term and the actions
-the policy allows are shown, so the model doesn't apply the thresholds itself
-(in Phase 0, tags were worth 20–40 points of accuracy). A digest names beads
-and terms, never a file or a path.
+writes every line of a digest from the question's policy: the candidates, the
+topology so far and the runs. The model picks candidates by ID. Tags, how C3
+judges each term and the actions the policy allows are shown, so the model
+doesn't apply the thresholds itself (in Phase 0, tags were worth 20–40 points
+of accuracy). A digest names beads and terms, never a file or a path.
 
 Rule IDs (R.., S.., X..) are the rows of plans/rule-classification.md.
 """
 
 import hashlib
 import math
-from itertools import combinations, pairwise
+from itertools import pairwise
 from pathlib import Path
 
 from .criteria import criteria, judge
-from .deciders import BONDED, _pieces, _targets, rejection, rejections, stuck
+from .deciders import _targets, rejection, rejections, stuck
 from .policy import MAX_ITERATIONS, _changes, _said
-from .tags import reproduced
 
 PROMPTS = Path(__file__).parent / "prompts"
 STAGES = {
-    2: "the iteration-2 set only: unimodal angles (S07, S15)",
     3: (
         "every kind of term where the runs show a need, skip-bead (R28) and multimodal "
         "(R32) terms included; propers only on torsions with sharp minima (R24)"
@@ -38,125 +36,23 @@ MARKS = {"pass": "✓", "pass_justified": "✓*", "fail": "✗", "unknown": "?"}
 def prompt(question):
     """The system prompt and the user prompt (instructions, then the digest)."""
     system = (PROMPTS / "system.md").read_text()
-    instructions = (PROMPTS / f"{question.point}.md").read_text().strip()
+    instructions = (PROMPTS / "D3.md").read_text().strip()
     return system.strip(), f"{instructions}\n\n---\n\n{digest(question)}"
 
 
 def prompts_sha256():
-    """One hash of the system prompt and D1–D4's instructions, as run records keep it."""
+    """One hash of the system prompt and D3's instructions, as run records keep it."""
     sha = hashlib.sha256()
-    for name in ("system", "D1", "D2", "D3", "D4"):
+    for name in ("system", "D3"):
         sha.update((PROMPTS / f"{name}.md").read_bytes())
     return sha.hexdigest()
 
 
 def digest(question):
-    """What the model is shown about the molecule at this decision."""
-    build = {"D1": _d1, "D2": _d2, "D3": _d3, "D4": _d4}[question.point]
-    return "\n\n".join(part for part in build(question) if part)
-
-
-# ---------------------------------------------------------------- the points
-
-
-def _d1(q):
-    policy, found = q.policy, q.policy.candidates
-    topology = policy.topology
-    linked = [found[id] for id in q.ids if found[id].link is not None]
-    bonded = [c.beads for c in linked if BONDED & set(c.link["kinds"])]
-    piece = _pieces(topology, bonded)
-    rows = []
-    for id in q.ids:
-        c = found[id]
-        tags = []
-        if c.link is None:
-            link = "none (close pair)"
-        else:
-            link = ", ".join(c.link["kinds"])
-            unmapped = not BONDED & set(c.link["kinds"])
-            if unmapped and piece[c.beads[0]] is not piece[c.beads[1]]:
-                tags.append("joins_pieces")  # R41
-        tags += [t for t in c.tags if t in ("close_pair", "multimodal")]
-        rows.append(
-            (
-                id,
-                c.name,
-                "yes" if c.link is not None else "no",
-                link,
-                _pm(c.aa, 2),
-                ", ".join(tags) or "-",
-            )
-        )
-    rings = "; ".join("-".join(r) for r in found.survey.get("rings", [])) or "none"
-    head = ("id", "beads", "bead neighbours?", "link", "AA distance (Å)", "tags")
-    return [
-        f"Molecule {topology.resname}, iteration 1: bonds and constraints only.",
-        "Beads:\n" + _beads(policy),
-        _constructions(policy),
-        f"3-bead rings in the molecule: {rings}",
-        _topology(policy) if topology.terms else "",
-        "Candidate pairs:\n" + _table(head, rows),
-    ]
-
-
-def _d2(q):
-    policy, found = q.policy, q.policy.candidates
-    topology, records = policy.topology, _records(policy)
-    chosen = found.iteration2(policy.comparison, topology)
-    groups = [
-        (x, y)
-        for x, y in combinations(sorted(chosen), 2)
-        if found.same_dof(found[x], found[y])
-    ]
-    rows = []
-    for id in q.ids:
-        c, record = found[id], records.get(found[id].name)
-        tags = []
-        if id in chosen:
-            tags.append("obvious")
-        if topology.is_constraint_triangle(c.beads):
-            tags.append("in_constraint_triangle")
-        if record is not None and reproduced(record):
-            tags.append("reproduced")
-        if "near-linear" in c.tags:
-            tags.append("near_linear")
-        if "skip_bead" in c.tags:
-            tags.append(_skips(found, c))
-        spans = [w.removeprefix("spans ") for w in chosen.get(id, ()) if "spans" in w]
-        if spans:
-            tags.append("spans_distorted_close_pair " + ",".join(spans))
-        same = [y for x, y in groups if x == id] + [x for x, y in groups if y == id]
-        if same:
-            tags.append("same_dof_with " + ",".join(same))
-        shape = "multimodal" if "multimodal" in c.tags else "unimodal"
-        rows.append(
-            (id, c.name, _pm(c.aa, 1), shape, *_cg(record, 1), ", ".join(tags) or "-")
-        )
-    head = (
-        "id",
-        "beads",
-        "AA angle (°)",
-        "AA shape",
-        "CG angle (°)",
-        "OC",
-        "CG mean off?",
-        "tags",
-    )
-    return [
-        (
-            f"Molecule {topology.resname}, iteration 2 of {MAX_ITERATIONS}. The "
-            "iteration-1 run (bonds and constraints only) is done."
-        ),
-        _constructions(policy),
-        _topology(policy),
-        "Candidate angles (AA: the mapped all-atom reference; CG: the iteration-1 run):\n"
-        + _table(head, rows),
-        _close_pairs(policy, records),
-    ]
-
-
-def _d3(q):
-    policy, found = q.policy, q.policy.candidates
+    """What the model is shown about the molecule at D3."""
+    if question.point != "D3":
+        raise ValueError(f"A model isn't asked at {question.point}: the rules are")
+    policy, found = question.policy, question.policy.candidates
     records = _records(policy)
     last = policy.kept[-1]
     checks = criteria(found, policy.kept)
@@ -194,9 +90,9 @@ def _d3(q):
     head = ("id", "kind", "beads", "term", "AA", "CG", "OC", "CG mean off?")
     head += ("C3", "tags", "actions the policy allows")
     warnings = policy.check([]).warnings
-    return [
+    parts = [
         _header(policy),
-        _situation(q, policy),
+        _situation(question, policy),
         _constructions(policy),
         _topology(policy),
         "Policy warnings on the current topology:\n"
@@ -213,39 +109,8 @@ def _d3(q):
         _results(policy, last, checks),
         _history(policy),
         _failing_ocs(policy, failing),
-        _objections(q, resolve=True),
     ]
-
-
-def _d4(q):
-    policy, result = q.policy, q.outcome
-    topology = policy.topology
-    if not policy.runs:
-        return [
-            f"Molecule {topology.resname}, mapping stage (no bonded terms yet).",
-            "Beads:\n" + _beads(policy),
-            "Gates (computed by code):\n" + "\n".join(f"- {c}" for c in result.checks),
-            (
-                "Decide whether to start the bonded parameterization (continue) or "
-                "stop and report to the user (stop)."
-            ),
-        ]
-    n = len(policy.runs)
-    return [
-        f"Molecule {topology.resname}, after iteration {n} of {MAX_ITERATIONS}.",
-        f"Code ends the run: {result.label} ({result.message})."
-        if result.label
-        else "",
-        "Criteria of the last run (computed by code):\n"
-        + "\n".join(f"- {c}" for c in result.checks),
-        "Caveats:\n" + "\n".join(f"- {c}" for c in result.caveats)
-        if result.caveats
-        else "",
-        _history(policy),
-        _constructions(policy),
-        _topology(policy),
-        _objections(q, resolve=False),
-    ]
+    return "\n\n".join(part for part in parts if part)
 
 
 # ---------------------------------------------------------------- sections
@@ -291,17 +156,6 @@ def _situation(q, policy):
             "`no_change` ends it now."
         )
     return "\n\n".join(lines)
-
-
-def _beads(policy):
-    topology, found = policy.topology, policy.candidates
-    sites = {s.bead for s in topology.sites}
-    dummies = set(found.survey.get("dummies") or ())
-    rows = []
-    for name, bead in topology.beads.items():
-        role = "dummy" if name in dummies else "virtual site" if name in sites else "-"
-        rows.append((name, bead.get("type", "-"), f"{bead.get('charge', 0):g}", role))
-    return _table(("bead", "type", "charge", "role"), rows)
 
 
 def _constructions(policy):
@@ -419,22 +273,6 @@ def _topology(policy):
     return text
 
 
-def _close_pairs(policy, records):
-    found, topology = policy.candidates, policy.topology
-    rows = [
-        (c.id, c.name, _pm(c.aa, 2), *_cg(records.get(c.name), 2))
-        for c in found
-        if "close_pair" in c.tags and not topology.is_excluded(*c.beads)
-    ]
-    if not rows:
-        return ""
-    head = ("id", "pair", "AA (Å)", "CG (Å)", "OC", "CG mean off?")
-    return (
-        "Close pairs (beads that aren't neighbours, closer than 5.5 Å in AA, no bonded "
-        "term between them):\n" + _table(head, rows)
-    )
-
-
 def _stuck(policy, records, failing):
     """The failing terms the fix order can't act on, and their alternatives (S11)."""
     if not records or not failing:
@@ -524,41 +362,6 @@ def _failing_ocs(policy, failing):
             ocs.append("-" if record is None else f"{record['oc']:.2f}")
         lines.append(f"- {c.id} {name}: {' '.join(ocs)}")
     return "OC of each failing term in each iteration, in order:\n" + "\n".join(lines)
-
-
-def _objections(q, resolve):
-    if not q.objections:
-        return ""
-    found, rows = q.policy.candidates, []
-    for o in q.objections:
-        rows.append(
-            (
-                o["id"],
-                found[o["id"]].name,
-                o["code"],
-                o["raised_at"],
-                o["reason"],
-                _evidence(o.get("evidence"), found[o["id"]].kind),
-            )
-        )
-    head = (
-        "objection on",
-        "beads",
-        "code",
-        "raised at iteration",
-        "reason",
-        "evidence",
-    )
-    if resolve:
-        intro = (
-            "Open objections (raised at an earlier decision; the topology followed the rules; code "
-            "attached the evidence from the last run). Resolve each one:"
-        )
-    else:
-        intro = (
-            "Open objections (they go into the final report and never block stopping):"
-        )
-    return f"{intro}\n" + _table(head, rows)
 
 
 # ---------------------------------------------------------------- helpers
@@ -691,33 +494,3 @@ def _base(found, runs, i):
         (before, to),
         key=lambda run: len(_changes(found, run.topology, runs[i].topology)),
     )
-
-
-def _evidence(found, kind):
-    """The evidence code attached to an objection (`deciders.evidence`), in words."""
-    if not found:
-        return "-"
-    parts = []
-    term = found.get("term")
-    if term is None:
-        parts.append("not in the topology")
-    else:
-        capped = (
-            f", capped from {term['capped_from']:g}" if term.get("capped_from") else ""
-        )
-        k = "-" if term.get("k") is None else f"{term['k']:g}"
-        parts.append(f"in the topology ({term['kind']} {term['funct']}, k {k}{capped})")
-    aa, cg = found["aa"], found.get("cg")
-    parts.append(f"AA {aa['mean']:.1f} ± {aa['sd']:.1f}")
-    if cg:
-        off = "off" if cg["mean_off"] else "not off"
-        parts.append(
-            f"CG {cg['mean']:.1f} ± {cg['sd']:.1f}, OC {cg['oc']:.2f} {cg['status']}, "
-            f"CG mean {off}"
-        )
-    parts.append(found["standing"])
-    if kind == "angle":
-        through = ", ".join(found.get("dihedrals_through") or ()) or "none"
-        parts.append(f"dihedrals through it: {through}")
-    parts.append(f"the policy allows: {', '.join(found['allowed']) or 'nothing'}")
-    return "; ".join(parts)

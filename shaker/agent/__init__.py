@@ -21,7 +21,7 @@ from .criteria import (
 )
 from .deciders import Question, ReplayDecider, RulesDecider
 from .llm import ModelClient
-from .orchestrator import Orchestrator
+from .orchestrator import Orchestrator, Stopped
 from .parameterization import Parameterization, ParameterizationError
 from .policy import Finding, Policy, Run, Verdict, check_frame
 from .tags import Candidate, Candidates, reproduced, targets
@@ -46,6 +46,7 @@ __all__ = [
     "RulesDecider",
     "Run",
     "Site",
+    "Stopped",
     "Term",
     "Topology",
     "Verdict",

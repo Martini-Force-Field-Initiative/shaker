@@ -1,5 +1,5 @@
 """
-Who decides at D1–D4, and what an answer looks like (plans/phase3-plan.md,
+Who decides at D1–D3, and what an answer looks like (plans/phase3-plan.md,
 "RulesDecider").
 
 A decider gets a `Question` and answers with plain data in the Phase 0 output
@@ -7,10 +7,12 @@ schemas (evals/phase0/scenarios.py), so that the rules and, in Phase 4, a
 language model fit the same interface:
 
 - D1 bonds and D2 angles: one decision per candidate,
-  ``{"decisions": [{"id", "include", "reason"}]}``; D2 may add objections.
-- D3 fixes: ``{"diagnosis", "actions": [{"action", "target", "reason"}]}``,
-  and ``"objection_resolutions"`` when objections are open.
-- D4 stop or go on: ``{"decision", "rationale", "focus"}``.
+  ``{"decisions": [{"id", "include", "reason"}]}``;
+- D3 fixes: ``{"diagnosis", "actions": [{"action", "target", "reason"}]}``.
+
+The rules settle D1 and D2, so the RulesDecider answers them in every run; a
+model is asked at D3 only (M62). Whether to go on or stop is code's alone
+(`criteria.outcome`).
 
 A decider never changes the topology: `actions` turns an answer into
 `Action`s, which the policy checks before anything is applied.
@@ -28,13 +30,11 @@ import json
 from dataclasses import dataclass, field
 
 from .build import ACTIONS, ADDED, CHANGED, Action
-from .criteria import Outcome, criteria
+from .criteria import criteria
 from .policy import MAX_ALTERNATIVES, Policy
 from .tags import reproduced
 
-POINTS = ("D1", "D2", "D3", "D4")
-OBJECTION_CODES = ("redundant", "wrong_tag", "other")
-RESOLUTIONS = ("acted", "dismissed", "keep_open")
+POINTS = ("D1", "D2", "D3")
 # Phase 0's D3 actions, and add_bond for neighbouring beads that D1 left apart (R41)
 D3_ACTIONS = (*ADDED, *CHANGED, "add_exclusion", "remove_term", "no_change")
 BONDED = {"direct", "shared_atom"}  # S03: how chemically bonded beads are linked
@@ -45,18 +45,15 @@ class Question:
     """
     What a decider is asked at one decision point.
 
-    point : "D1", "D2", "D3" or "D4".
+    point : "D1", "D2" or "D3".
     policy : Policy
         Of the iteration the answer is for: the candidates, the topology so far
-        and the runs. For D4, of the iteration after the run just judged.
+        and the runs.
     ids : the candidate IDs the answer can name.
     schema : the JSON schema of the answer.
-    outcome : Outcome
-        D4 only: the label after the last run, or None to go on.
-    objections : D3 and D4: the open objections, ``{"id", "code", "reason",
-        "raised_at"}`` and any evidence code attached. D3 resolves them; at D4
-        they are only shown, as they never block stopping (M13).
     rejected : on a re-ask, the policy's reasons for refusing the last answer.
+    dropped : what the orchestrator left out of a step refused twice,
+        "action ID" (M60).
     nothing_left : D3 only: the rules have no change left to make while a
         criterion fails, so the run ends unless the decider proposes a step
         the policy accepts (M50).
@@ -66,24 +63,19 @@ class Question:
     policy: Policy
     ids: list
     schema: dict
-    outcome: Outcome | None = None
-    objections: list = field(default_factory=list)
     rejected: list = field(default_factory=list)
     nothing_left: bool = False
+    dropped: list = field(default_factory=list)
 
     @classmethod
-    def at(cls, point, policy, outcome=None, objections=(), nothing_left=False):
+    def at(cls, point, policy, nothing_left=False):
         """The question at `point`, with its IDs and schema."""
         if point not in POINTS:
             raise ValueError(f"Unknown decision point {point!r}")
-        if point == "D4" and outcome is None:
-            raise ValueError("D4 needs the outcome of the last run")
         if nothing_left and point != "D3":
             raise ValueError("Only D3 is asked when the rules have nothing left")
         ids = question_ids(point, policy)
-        objections = list(objections) if point in ("D3", "D4") else []
-        found = schema(point, ids, objections)
-        return cls(point, policy, ids, found, outcome, objections, [], nothing_left)
+        return cls(point, policy, ids, schema(point, ids), [], nothing_left)
 
 
 def question_ids(point, policy):
@@ -93,7 +85,7 @@ def question_ids(point, policy):
     - D1: the pairs of neighbouring beads and the close pairs, without the
       ones a rigid unit or a divide-and-conquer link already holds;
     - D2: the angles without a term, outside the rigid units;
-    - D3 and D4: every candidate.
+    - D3: every candidate.
     """
     topology, found = policy.topology, policy.candidates
 
@@ -117,7 +109,7 @@ def question_ids(point, policy):
 # ------------------------------------------------------------------- schemas
 
 
-def schema(point, ids, objections=()):
+def schema(point, ids):
     """
     The JSON schema of an answer at `point`, as in Phase 0. D3 sets no limit
     on the number of actions: a step holds every fix of its kind (G).
@@ -133,7 +125,7 @@ def schema(point, ids, objections=()):
                 "reason": {"type": "string"},
             },
         }
-        found = {
+        return {
             "type": "object",
             "additionalProperties": False,
             "required": ["decisions"],
@@ -146,49 +138,13 @@ def schema(point, ids, objections=()):
                 }
             },
         }
-        if point == "D2":
-            found["properties"]["objections"] = _objections_schema(ids)
-        return found
     if point == "D3":
-        return _d3_schema(ids, [o["id"] for o in objections])
-    if point == "D4":
-        return {
-            "type": "object",
-            "additionalProperties": False,
-            "required": ["decision", "rationale", "focus"],
-            "properties": {
-                "decision": {"type": "string", "enum": ["continue", "stop"]},
-                "rationale": {"type": "string"},
-                "focus": {
-                    "type": "array",
-                    "items": {"type": "string", "enum": list(ids)},
-                }
-                if ids
-                else {"type": "array", "maxItems": 0},
-            },
-        }
+        return _d3_schema(ids)
     raise ValueError(f"Unknown decision point {point!r}")
 
 
-def _objections_schema(ids):
+def _d3_schema(ids):
     return {
-        "type": "array",
-        "maxItems": len(ids),
-        "items": {
-            "type": "object",
-            "additionalProperties": False,
-            "required": ["id", "code", "reason"],
-            "properties": {
-                "id": {"type": "string", "enum": list(ids)},
-                "code": {"type": "string", "enum": list(OBJECTION_CODES)},
-                "reason": {"type": "string"},
-            },
-        },
-    }
-
-
-def _d3_schema(ids, open_ids):
-    found = {
         "type": "object",
         "additionalProperties": False,
         "required": ["actions", "diagnosis"],
@@ -210,24 +166,6 @@ def _d3_schema(ids, open_ids):
             },
         },
     }
-    if open_ids:
-        found["required"].append("objection_resolutions")
-        found["properties"]["objection_resolutions"] = {
-            "type": "array",
-            "minItems": len(open_ids),
-            "maxItems": len(open_ids),
-            "items": {
-                "type": "object",
-                "additionalProperties": False,
-                "required": ["id", "resolution", "reason"],
-                "properties": {
-                    "id": {"type": "string", "enum": list(open_ids)},
-                    "resolution": {"type": "string", "enum": list(RESOLUTIONS)},
-                    "reason": {"type": "string"},
-                },
-            },
-        }
-    return found
 
 
 def actions(question, answer):
@@ -242,13 +180,11 @@ def actions(question, answer):
             for d in answer["decisions"]
             if d["include"]
         ]
-    if question.point == "D3":
-        return [
-            Action(a["action"], a["target"], a["reason"])
-            for a in answer["actions"]
-            if a["action"] != "no_change"
-        ]
-    raise ValueError(f"A {question.point} answer has no actions")
+    return [
+        Action(a["action"], a["target"], a["reason"])
+        for a in answer["actions"]
+        if a["action"] != "no_change"
+    ]
 
 
 def answer_problems(question, answer):
@@ -277,13 +213,9 @@ def coverage_problems(question, answer):
     the rules have nothing left to do (F, M43).
     """
     point, problems = question.point, []
-    if point == "D4" and answer["decision"] not in ("continue", "stop"):
-        problems.append("the decision is either continue or stop")
     if point in ("D1", "D2"):
         seen = [d["id"] for d in answer["decisions"]]
         problems += _once(seen, question.ids, "decided")
-        objected = [o["id"] for o in answer.get("objections", [])]
-        problems += _once(objected, (), "objected to")
     if point == "D3":
         proposed = answer["actions"]
         nothing = [a for a in proposed if a["action"] == "no_change"]
@@ -294,8 +226,6 @@ def coverage_problems(question, answer):
             for a in proposed
             if a["action"] != "no_change" and a["target"] == "none"
         ]
-        resolved = [r["id"] for r in answer.get("objection_resolutions", [])]
-        problems += _once(resolved, [o["id"] for o in question.objections], "resolved")
         if nothing and not problems:
             left, _ = RulesDecider().step(question.policy)
             if left:
@@ -304,16 +234,6 @@ def coverage_problems(question, answer):
                     + ", ".join(f"{a.action} {a.target}" for a in left)
                 )
     return problems
-
-
-def acted_without_action(question, answer):
-    """An objection marked acted needs an action on its own term (M13)."""
-    targets = {a["target"] for a in answer.get("actions", [])}
-    return [
-        f"objection on {r['id']} marked acted, but no action targets it"
-        for r in answer.get("objection_resolutions", [])
-        if r["resolution"] == "acted" and r["id"] not in targets
-    ]
 
 
 def _once(seen, expected, what):
@@ -332,8 +252,8 @@ def _once(seen, expected, what):
 class RulesDecider:
     """
     The skill's rules applied mechanically (plans/phase3-plan.md,
-    "RulesDecider"). It raises no objections and never removes a term. Its
-    answers always pass the policy, so a rejection is a bug.
+    "RulesDecider"). It never removes a term. Its answers always pass the
+    policy, so a rejection is a bug.
 
     - D1: every pair of neighbouring beads joined directly or through a
       shared atom (S03); a pair joined only through unmapped atoms only if the
@@ -344,8 +264,6 @@ class RulesDecider:
       nothing allowed left, S11), then each S08 term, the first allowed
       action in the skill's order (R38), and one kind of fix per step (G):
       the additions, else the refinements.
-    - D4: stop when there is a label, or when C1–C5 pass and the reruns of
-      the final itp follow; otherwise go on.
     """
 
     name = "rules"
@@ -446,23 +364,13 @@ class RulesDecider:
     def _d3(self, q):
         step, diagnosis = self.step(q.policy)
         step = step or [Action("no_change", "none", "nothing allowed is left")]
-        answer = {
+        return {
             "diagnosis": diagnosis,
             "actions": [
                 {"action": a.action, "target": a.target, "reason": a.reason}
                 for a in step
             ],
         }
-        if q.objections:
-            answer["objection_resolutions"] = [
-                {
-                    "id": o["id"],
-                    "resolution": "keep_open",
-                    "reason": "the rules have no test for it; left for the report",
-                }
-                for o in q.objections
-            ]
-        return answer
 
     def _repairs(self, policy, allowed):
         """After a crash or LINCS warnings: type 10 on every angle it applies to."""
@@ -592,26 +500,6 @@ class RulesDecider:
             if action := _try(allowed, name, c.id, reason):
                 return action
         return []
-
-    # ---------------------------------------------------------------- D4
-
-    def _d4(self, q):
-        result, found = q.outcome, q.policy.candidates
-        checks = [c for c in result.checks if c.id.startswith("C")]
-        if result.label is not None:
-            decision, rationale = "stop", f"{result.label}: {result.message}"
-        elif checks and all(c.passed for c in checks):
-            decision, rationale = "stop", f"{result.message}; the reruns follow"
-        else:
-            decision, rationale = "continue", result.message
-        focus = []
-        if decision == "continue":
-            c3 = next((c for c in checks if c.id == "C3" and c.status == "fail"), None)
-            for name in c3.terms if c3 else ():
-                c = found.find(name.split("-"))
-                if c is not None and c.id in q.ids:
-                    focus.append(c.id)
-        return {"decision": decision, "rationale": rationale, "focus": focus}
 
 
 class _Allowed:
@@ -768,45 +656,6 @@ def _short(plan, errors, candidates):
     return "refused: " + "; ".join([", ".join(steps), *rest])
 
 
-def evidence(policy, id):
-    """
-    What code attaches to an open objection on candidate `id` after a run
-    (M13): its term, its AA and CG statistics, how C3 stands on it, the
-    dihedrals through it (angles) and the actions the policy allows on it.
-    """
-    c = policy.candidates[id]
-    term = policy.topology.find(c.beads)
-    record = next((r for r in policy.comparison or () if r["term"] == c.name), None)
-    c3 = next(x for x in criteria(policy.candidates, policy.kept) if x.id == "C3")
-    if c.name in c3.terms and c3.status == "fail":
-        standing = "C3 failing"
-    elif record is not None and reproduced(record):
-        standing = "reproduced"
-    else:
-        standing = "C3 pass"
-    return {
-        "term": None
-        if term is None
-        else {
-            "kind": term.kind,
-            "funct": term.funct,
-            "k": term.k,
-            "capped_from": term.capped_from,
-        },
-        "aa": {"mean": c.aa["mean"], "sd": c.aa["sd"]},
-        "cg": None
-        if record is None
-        else {key: record[key] for key in ("mean", "sd", "oc", "status", "mean_off")},
-        "standing": standing,
-        "dihedrals_through": [
-            "-".join(t.beads) for t in policy.topology.dihedrals_through(c.beads)
-        ]
-        if c.kind == "angle"
-        else [],
-        "allowed": policy.allowed(id),
-    }
-
-
 def _try(allowed, name, id, reason):
     """The action, in a list, if the policy allows it on its own; else []."""
     return [Action(name, id, reason)] if name in allowed(id) else []
@@ -817,11 +666,37 @@ def _kind(action):
 
 
 def _keep_passing(policy, step):
-    """Each action in turn, kept if the whole step still passes the policy."""
-    kept = []
-    for a in step:
-        if policy.check([*kept, a]).ok:
-            kept.append(a)
+    """
+    The actions that pass the policy together: the first that passes with
+    those already kept, until none does. So the order says which of two that
+    exclude each other is kept, but a dihedral may come before its angles.
+    """
+    kept, left = [], list(step)
+    while a := next((a for a in left if policy.check([*kept, a]).ok), None):
+        kept.append(a)
+        left.remove(a)
+    return kept
+
+
+def valid_part(policy, step):
+    """
+    What is kept of a step refused twice (M60): the model's own actions that
+    pass together, none added; [] if none does.
+
+    - A term the step both removes and changes keeps neither action.
+    - The rest is tried in the model's order, the removals first, as they make
+      room for additions.
+    - If any of the rest but a removal is left out, no removal is kept: a
+      term isn't taken out without what was to replace it.
+    """
+    removals = [a for a in step if a.action == "remove_term"]
+    others = [a for a in step if a.action != "remove_term"]
+    both = {a.target for a in removals} & {a.target for a in others}
+    removals = [a for a in removals if a.target not in both]
+    others = [a for a in others if a.target not in both]
+    kept = _keep_passing(policy, [*removals, *others])
+    if any(a not in kept for a in others):
+        return _keep_passing(policy, others)
     return kept
 
 
@@ -935,7 +810,7 @@ class ReplayDecider:
 
     Examples
     --------
-    >>> decider = ReplayDecider([("D1", {"decisions": [...]}), ("D4", {...})])
+    >>> decider = ReplayDecider([("D3", {"diagnosis": "...", "actions": [...]})])
     >>> decider = ReplayDecider.from_journal(parameterization.journal())
     """
 
@@ -953,12 +828,14 @@ class ReplayDecider:
     @classmethod
     def from_journal(cls, events):
         """
-        From the `decision` events of a journal, one per answer, re-asks
-        included: each has the "point" and the "answer" (None if the model
-        gave none, which is skipped). A journal with M50's last question is
-        replayed with it.
+        From a journal's `decision` events at D3, the point a decider is asked
+        at (M62), one per answer, re-asks included: each has the "point" and
+        the "answer" (None if the model gave none, which is skipped). A
+        journal with M50's last question is replayed with it.
         """
-        decisions = [e for e in events if e.get("event") == "decision"]
+        decisions = [
+            e for e in events if e.get("event") == "decision" and e["point"] == "D3"
+        ]
         return cls(
             (
                 (e["point"], e["answer"])
@@ -985,9 +862,9 @@ class ReplayDecider:
 
 class NoAnswer(Exception):
     """
-    A model gave no usable answer to a decision: still refused after its
-    re-asks, cut off, or no reply from the endpoint (P). The run ends
-    "failed". `failure` is the client's ("invalid", "truncated", "endpoint").
+    A model gave no usable answer to a decision (P). `failure` is the
+    client's: "invalid" (still refused after its re-asks) or "truncated" ends
+    the run "failed"; "endpoint" (no reply) stops it, to be resumed (M61).
     """
 
     def __init__(self, message, failure):
@@ -997,12 +874,10 @@ class NoAnswer(Exception):
 
 def _unlisted(question, answer):
     """
-    For the re-ask of a refused D3 answer: its actions that the digest didn't
+    For the re-ask of a refused answer: its actions that the digest didn't
     list as allowed on their own ("actions the policy allows"), in a line, or
     none.
     """
-    if question.point != "D3":
-        return []
     policy, ids = question.policy, {c.id for c in question.policy.candidates}
     unlisted = [
         f"{a.action} {a.target}"
@@ -1020,9 +895,9 @@ def _unlisted(question, answer):
 
 class LLMDecider:
     """
-    Answers D1–D4 from a language model (plans/phase4-plan.md): the package's
-    prompt and digest of the `Question` (`digests.prompt`), sent through a
-    `ModelClient`.
+    Answers D3 from a language model (plans/phase4-plan.md; M62): the
+    package's prompt and digest of the `Question` (`digests.prompt`), sent
+    through a `ModelClient`.
 
     Re-asks per decision (P, roadmap M54): up to `client.max_reasks` (2) for
     an answer that breaks the schema or the coverage checks, made by the

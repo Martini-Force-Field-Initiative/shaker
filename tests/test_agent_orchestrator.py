@@ -24,6 +24,7 @@ from shaker.agent import (
     Parameterization,
     ParameterizationError,
     RulesDecider,
+    Stopped,
     Topology,
 )
 from shaker.agent import parameterization as parameterization_module
@@ -331,7 +332,6 @@ SAME = (
     "history",
     "reruns",
     "unfixable",
-    "objections",
     "checks",
     "caveats",
     "notes",
@@ -369,12 +369,26 @@ class TestAccepted:
         assert st["stage"] == "done" and st["outcome"]["label"] == "accepted"
         assert st["boxes"] == ["cg", "replicates/r1", "replicates/r2", "replicates/r3"]
         assert [h["c3"] for h in summary["history"]] == ["fail", "fail", "pass"]
-        # D1–D3 and a D4 after each run
         points = [
             e["point"] for e in journal(tmp_path / "p") if e["event"] == "decision"
         ]
-        assert points == ["D1", "D4", "D2", "D4", "D3", "D4"]
-        assert summary["decisions"] == 6 and summary["re_asks"] == 0
+        assert points == ["D1", "D2", "D3"]
+        assert summary["decisions"] == 3 and summary["re_asks"] == 0
+
+    def test_the_decider_is_asked_at_d3_only(self, tmp_path, inputs):  # M62
+        class Asked(RulesDecider):
+            name, points = "asked", []
+
+            def decide(self, question):
+                self.points.append(question.point)
+                return super().decide(question)
+
+        parameterize(tmp_path / "p", inputs, FakeOperations(), Asked())
+        assert Asked.points == ["D3"]
+        made = [(s["point"], s["decider"]) for s in state(tmp_path / "p")["steps"]]
+        assert made == [("D1", "rules"), ("D2", "rules"), ("D3", "asked")]
+        events = [e for e in journal(tmp_path / "p") if e["event"] == "decision"]
+        assert [e["decider"] for e in events] == ["rules", "rules", "asked"]
 
     def test_a_finished_parameterization_is_left_as_it_is(self, tmp_path, inputs):
         summary = parameterize(tmp_path / "p", inputs, FakeOperations())
@@ -508,66 +522,110 @@ class TestGates:
         assert operations.calls["measure_aa"] == 0
 
 
-class TestFailed:
-    def test_technical_failure_twice(self, tmp_path, inputs):
-        operations = FakeOperations(lambda topology, run_dir: {"technical": True})
-        summary = parameterize(tmp_path / "p", inputs, operations)
-        assert summary["label"] == "failed"
-        assert "technical failure, twice" in summary["message"]
-        assert operations.calls["run"] == 2
+def fixes(*actions):
+    """A D3 answer with these actions, "add_proper D01"."""
+    return {
+        "diagnosis": "-",
+        "actions": [
+            {"action": a.split()[0], "target": a.split()[1], "reason": "x"}
+            for a in actions
+        ],
+    }
 
+
+class Scripted(RulesDecider):
+    """The rules, but these D3 answers first."""
+
+    name = "scripted"
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+
+    def decide(self, question):
+        return self.answers.pop(0) if self.answers else super().decide(question)
+
+
+FLAT = "add_proper D02"  # B-C-D-E, a flat torsion: refused (R24)
+
+
+class TestFailed:
     def test_an_answer_refused_twice(self, tmp_path, inputs):
-        bad = {"decisions": [{"id": "P02", "include": True, "reason": "x"}]}
-        decider = ReplayDecider([("D1", bad), ("D1", bad)])
+        decider = Scripted(fixes("add_angle X9"), fixes("add_angle X9"))
         summary = parameterize(tmp_path / "p", inputs, FakeOperations(), decider)
         assert summary["label"] == "failed"
         assert "refused twice" in summary["message"]
-        # jsonschema refuses the unknown ID; without the extra, the coverage check does
-        assert any(s in summary["message"] for s in ("schema", "not decided"))
-        assert summary["decisions"] == 2 and summary["re_asks"] == 1
-
-    def test_each_id_decided_once(self, tmp_path, inputs):
-        class Twice(RulesDecider):
-            def decide(self, question):
-                answer = super().decide(question)
-                decisions = answer.get("decisions", [])
-                if decisions:
-                    decisions[-1] = dict(decisions[0])
-                return answer
-
-        summary = parameterize(tmp_path / "p", inputs, FakeOperations(), Twice())
-        assert summary["label"] == "failed"
-        assert "decided more than once: P01" in summary["message"]
-        assert "not decided: P15" in summary["message"]
+        assert "schema" in summary["message"]  # jsonschema refuses the unknown ID
+        assert summary["decisions"] == 4 and summary["re_asks"] == 1
 
     def test_a_refused_answer_is_asked_again(self, tmp_path, inputs):
-        class Once(RulesDecider):
-            name = "once"
-            asked = 0
-
-            def decide(self, question):
-                self.asked += 1
-                answer = super().decide(question)
-                if self.asked == 1:  # the close pair's bond, which R19 refuses
-                    left_out = next(d for d in answer["decisions"] if not d["include"])
-                    left_out["include"] = True
-                return answer
-
-        summary = parameterize(tmp_path / "p", inputs, FakeOperations(), Once())
+        decider = Scripted(fixes(FLAT))
+        summary = parameterize(tmp_path / "p", inputs, FakeOperations(), decider)
         assert summary["label"] == "accepted" and summary["re_asks"] == 1
         [refused] = [
             e
             for e in journal(tmp_path / "p")
             if e["event"] == "decision" and e["problems"]
         ]
-        assert refused["problems"][0].startswith("R19")
+        assert refused["problems"][0].startswith("R24")
+
+
+class TestSplit:  # M60: a step refused twice
+    def test_the_part_that_passes_is_applied(self, tmp_path, inputs):
+        decider = Scripted(*[fixes(FLAT, "add_proper D01")] * 2)
+        summary = parameterize(tmp_path / "p", inputs, FakeOperations(), decider)
+        assert summary["label"] == "accepted" and summary["re_asks"] == 1
+        assert steps(tmp_path / "p")[2] == ("D3", 3, ["add_proper D01"])
+        assert state(tmp_path / "p")["steps"][2]["dropped"] == [FLAT]
+        assert "dropped" not in state(tmp_path / "p")["steps"][1]
+        [split] = [e for e in journal(tmp_path / "p") if e["event"] == "step_split"]
+        assert split["iteration"] == 3
+        assert split["kept"] == ["add_proper D01"] and split["dropped"] == [FLAT]
+        assert split["problems"][0].startswith("R24")
+        assert [h["dropped"] for h in summary["history"]] == [[], [], [FLAT]]
+
+    def test_nothing_passes(self, tmp_path, inputs):
+        decider = Scripted(fixes(FLAT), fixes(FLAT))
+        summary = parameterize(tmp_path / "p", inputs, FakeOperations(), decider)
+        assert summary["label"] == "failed" and "R24" in summary["message"]
+        assert not any(e["event"] == "step_split" for e in journal(tmp_path / "p"))
+        assert summary["iterations"] == 2 and summary["itp_to_use"] is not None
+
+    def test_replayed(self, tmp_path, inputs):
+        decider = Scripted(*[fixes(FLAT, "add_proper D01")] * 2)
+        summary = parameterize(tmp_path / "p", inputs, FakeOperations(), decider)
+        replay = ReplayDecider.from_journal(journal(tmp_path / "p"))
+        again = parameterize(tmp_path / "q", inputs, FakeOperations(), replay)
+        assert {k: again[k] for k in SAME} == {k: summary[k] for k in SAME}
+
+
+class TestStopped:  # M61: no label, and resumed
+    # left to run: everything (3 iterations, 3 reruns), or the broken rerun alone
+    @pytest.mark.parametrize("where, runs", [("cg", 6), ("r2", 1)])
+    def test_a_technical_failure_twice(self, tmp_path, inputs, where, runs):
+        def broken(topology, run_dir):
+            found = chain_cg()(topology, run_dir)
+            return found | {"technical": run_dir.name == where}
+
+        operations = FakeOperations(broken)
+        with pytest.raises(Stopped, match="technical failure, twice.*resume the run"):
+            parameterize(tmp_path / "p", inputs, operations)
+        assert state(tmp_path / "p")["outcome"] is None
+        assert not (tmp_path / "p" / "summary.json").exists()
+        last = journal(tmp_path / "p")[-1]
+        assert last["event"] == "stopped" and "technical failure" in last["reason"]
+        # the fault gone, it goes on from there: what finished isn't run again
+        whole = parameterize(tmp_path / "whole", inputs, FakeOperations())
+        operations = FakeOperations()
+        again = resume(tmp_path / "p", operations)
+        assert {k: again[k] for k in SAME} == {k: whole[k] for k in SAME}
+        assert operations.calls["run"] == runs
 
 
 class TestValidation:
     def test_without_jsonschema(self, tmp_path, inputs, monkeypatch):
         monkeypatch.setitem(__import__("sys").modules, "jsonschema", None)
         bad = {"choices": []}
-        decider = ReplayDecider([("D1", bad), ("D1", bad)])
+        decider = ReplayDecider([("D3", bad), ("D3", bad)])
         summary = parameterize(tmp_path / "p", inputs, FakeOperations(), decider)
         assert summary["label"] == "failed"
         assert "doesn't follow the schema" in summary["message"]
@@ -812,72 +870,6 @@ class TestNextStageEarly:  # M44
         assert found[2] == ("D3", 4, ["add_proper D03"])
 
 
-class Objecting(RulesDecider):
-    """The rules, with an objection at D2 that D3 first keeps open, then dismisses."""
-
-    name = "objecting"
-
-    def __init__(self, acted_first=False):
-        self.questions, self.acted_first = [], acted_first
-
-    def decide(self, question):
-        self.questions.append(question)
-        answer = super().decide(question)
-        if question.point == "D2":
-            answer["objections"] = [
-                {"id": "A02", "code": "other", "reason": "may not be needed"}
-            ]
-        if question.point == "D3" and question.objections:
-            first = sum(q.point == "D3" for q in self.questions) == 1
-            resolution = "dismissed"
-            if self.acted_first and first:
-                resolution = "acted"  # without an action on A02: refused
-            for r in answer["objection_resolutions"]:
-                r["resolution"], r["reason"] = resolution, "the run settles it"
-        return answer
-
-
-class TestObjections:  # M13
-    def test_raised_shown_with_evidence_and_dismissed(self, tmp_path, inputs):
-        decider = Objecting()
-        summary = parameterize(tmp_path / "p", inputs, FakeOperations(), decider)
-        assert summary["label"] == "accepted"
-        [d3] = [q for q in decider.questions if q.point == "D3"]
-        [shown] = d3.objections
-        assert shown["id"] == "A02" and shown["raised_at"] == 2
-        assert shown["evidence"]["standing"] == "reproduced"
-        assert shown["evidence"]["term"]["kind"] == "angle"
-        [objection] = summary["objections"]
-        assert objection["status"] == "dismissed" and objection["resolved_at"] == 3
-
-    def test_acted_needs_an_action_on_the_term(self, tmp_path, inputs):
-        summary = parameterize(
-            tmp_path / "p", inputs, FakeOperations(), Objecting(acted_first=True)
-        )
-        assert summary["re_asks"] == 1
-        refused = [
-            e
-            for e in journal(tmp_path / "p")
-            if e["event"] == "decision" and e["problems"]
-        ]
-        assert "marked acted, but no action targets it" in refused[0]["problems"][0]
-
-    def test_the_rules_keep_them_open(self, tmp_path, inputs):
-        class Raising(RulesDecider):
-            def decide(self, question):
-                answer = super().decide(question)
-                if question.point == "D2":
-                    answer["objections"] = [
-                        {"id": "A02", "code": "redundant", "reason": "?"}
-                    ]
-                return answer
-
-        summary = parameterize(tmp_path / "p", inputs, FakeOperations(), Raising())
-        [objection] = summary["objections"]
-        assert objection["status"] == "open"
-        assert objection["resolutions"][0]["resolution"] == "keep_open"
-
-
 SCENARIOS = {
     "accepted": lambda: chain_cg(),
     "stuck": lambda: chain_cg(always=["A-B-C-D"]),
@@ -923,15 +915,10 @@ class TestResume:
 
     def test_right_after_going_back(self, tmp_path, inputs):  # M48
         class Interrupting(RulesDecider):
-            """Killed at the D4 after run 2, once the run has gone back."""
-
-            d4 = 0
+            """Killed at the first D3, after run 2, once the run has gone back."""
 
             def decide(self, question):
-                self.d4 += question.point == "D4"
-                if self.d4 == 2:
-                    raise Interrupted("D4")
-                return super().decide(question)
+                raise Interrupted("D3")
 
         behaviour = TestGoingBack.angle_crash
         whole = parameterize(tmp_path / "whole", inputs, FakeOperations(behaviour))

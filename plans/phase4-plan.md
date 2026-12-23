@@ -9,9 +9,9 @@ decisions continue Phase 3's letters (E–L).
 
 ## What Phase 4 delivers
 
-An **`LLMDecider`** that answers D1–D4 from a language model, through the same `Question` and the same answer
-schemas as the RulesDecider (`deciders.py`). The orchestrator runs a whole parameterization with it. Nothing else
-about the run changes:
+An **`LLMDecider`** that answers D1–D4 (since M62, D3 only) from a language model, through the same `Question` and
+the same answer schemas as the RulesDecider (`deciders.py`). The orchestrator runs a whole parameterization with it.
+Nothing else about the run changes:
 - code computes every value and sets every angle type;
 - the policy checks every step, and a refused step is re-asked with the reasons;
 - the label comes from `outcome`, never from the model (D4 is for the record, as in Phase 3);
@@ -27,6 +27,9 @@ What comes with it:
   molecules per 7b, against the RulesDecider's runs.
 
 ## What the model decides
+
+*Since 2026-12-22 (user decision, roadmap M62) a model is asked at D3 only: the RulesDecider answers D1 and D2, D4 is
+code's alone, and there are no objections. The table is the design the exit rounds ran with.*
 
 | point | the model chooses | code keeps |
 |---|---|---|
@@ -152,7 +155,10 @@ rare but possible, and it costs the whole run.
   breaks the schema or the coverage checks, and 1 for a step the policy refuses, each with the reasons. If it is
   still refused, the run ends `failed`, with the reasons in the journal. Every decision in a run is the model's
   own, and a `failed` run counts against the model in T.
-- Endpoint errors and timeouts: bounded retries, then `failed` (technical failure, roadmap 6b). An API rate limit
+  - *Changed 2026-12-22 (user decision, roadmap M60):* when the policy refuses a D3 step twice, the part of it that
+    passes is applied, and the run ends `failed` only if nothing does. Every action is still the model's own.
+- Endpoint errors and timeouts: bounded retries, then `failed` (technical failure, roadmap 6b); *since 2026-12-22
+  (user decision, roadmap M61)* the run stops without a label instead, and can be resumed. An API rate limit
   or an overloaded service gets longer waits between retries before it counts as a failure. In our runs, the
   subscription's usage limit (Opus through Claude Code, R) pauses the run, and it is resumed later from
   `state.json`.
@@ -364,8 +370,8 @@ candidate for the hold-out check (V, guard 3), and stays out of `shaker/` until 
 | file | content |
 |---|---|
 | `shaker/agent/llm.py` | the client: LiteLLM json-schema calls, JSON parsing and validation, consent, retries, timeouts, keep-alive, the per-model call lock, truncation check, usage |
-| `shaker/agent/digests.py` | D1–D4 digests from a `Question`, from `evals/phase0/scenarios.py`, with the constructions (O) |
-| `shaker/agent/prompts/` | the system prompt and D1–D4, from `evals/phase0/prompts/` (tagged), updated per O |
+| `shaker/agent/digests.py` | D1–D4 digests (D3's only, since M62) from a `Question`, from `evals/phase0/scenarios.py`, with the constructions (O) |
+| `shaker/agent/prompts/` | the system prompt and D1–D4 (D3 only, since M62), from `evals/phase0/prompts/` (tagged), updated per O |
 | `shaker/agent/deciders.py` | `LLMDecider`: digest and prompt, the client, the answer; `Question`'s flag for M's last question |
 | `shaker/agent/criteria.py`, `orchestrator.py` | U: the itp to use, in `summary.json` and the message |
 | `shaker/agent/orchestrator.py` | M (ask when the rules have nothing left), P (Phase 0's re-asks for a model); the model block in each decision event |
@@ -490,6 +496,23 @@ string, which can hold credentials.
      backend. It took about 90 % of gpt-oss's and qwen4's output tokens in the guard-2 round, and was dropped.
      For reading, it also goes beside the call's JSON as plain text, with each reply's answer and, on a re-ask,
      code's reasons (`llm/NNN_<decision>_i<iteration>_a<attempt>.thinking.txt`, user).
+   - *Four changes to the harness after a review of the three rounds (user, 2026-12-22):*
+     - A step refused twice keeps the part that passes, with two safeguards on removals (M60).
+     - An outage or a technical failure stops the run without a label, to be resumed (M61).
+     - A model is asked at D3 only (M62).
+     - The changes of an undone run come back one at a time (M63).
+     - Checked offline on every saved D3 (229 answers of the 54 model runs and the 6 baseline runs): the 207 digests
+       are the same, and so are the policy's verdicts and the rules' steps, except in gpt-oss's guard-2 run of 1MNA
+       (M63).
+     - D3.md loses its lines on objections, so every D3 prompt changes, though its digest doesn't (prompts hash
+       `fe5e3d7072d3…`). For qwen4's and Opus's TPP, the open objection also leaves the prompt. Both are guard 2's to
+       check in the next round.
+   - *The guard-2 round for the four changes (2026-12-23, `evals/phase4/results/2026-12-23_exit4.md`):*
+     - T holds for qwen4 and Opus, with the same six labels as in the last two rounds and no refused answer. gpt-oss
+       fails it for the fourth time (TPP and LTRP `failed`, each on a step with nothing that passes).
+     - The three models together made 81 calls instead of 200.
+     - TPP's D03 crashed in 5 of 5 runs with a 1-3 bond in place of its angle A03, and in 0 of 3 with the angle as a
+       term (the open rule question).
 8. **Comparisons 1–4** (about 10 h for 1 and 2, more for repeats and guard 2).
 9. **The hold-out check** (V), when the user starts it.
 10. **Results** in `evals/phase4/results/`. The deferred questions (comparisons 2 and 3) go to the user. A default

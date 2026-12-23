@@ -24,7 +24,7 @@ from test_agent_orchestrator import (  # noqa: F401 - quick_probes, autouse
     steps,
 )
 
-from shaker.agent import RulesDecider
+from shaker.agent import RulesDecider, Stopped
 from shaker.agent import llm as llm_module
 from shaker.agent.deciders import LLMDecider, NoAnswer, Question, ReplayDecider
 from shaker.agent.digests import prompt, prompts_sha256
@@ -104,9 +104,17 @@ def d3():
     return Question.at("D3", Chain().run().run(off=["A-B-C-D"]).policy)
 
 
-def include_close_pair(answer):
-    """The close pair's bond in a D1 answer, which R19 refuses."""
-    next(d for d in answer["decisions"] if not d["include"])["include"] = True
+FLAT = "D02"  # B-C-D-E, a flat torsion: a proper on it is refused (R24)
+
+
+def flat_proper_too(answer):
+    """The rules' step and a proper that R24 refuses."""
+    answer["actions"].append({"action": "add_proper", "target": FLAT, "reason": "r"})
+
+
+def flat_proper_only(answer):
+    answer["actions"] = []
+    flat_proper_too(answer)
 
 
 def calls(path):
@@ -170,15 +178,15 @@ class TestLLMDecider:
         assert "Your answer was rejected" in backend.calls[1][-1]["content"]
 
     def test_coverage_is_checked_before_the_answer_is_returned(self):
-        def twice(answer):  # the schema doesn't see it
-            answer["decisions"][-1] = dict(answer["decisions"][0])
+        def nothing_too(answer):  # the schema doesn't see it
+            nothing = {"action": "no_change", "target": "none", "reason": "r"}
+            answer["actions"].append(nothing)
 
-        decider, backend = model(("D1", twice))
-        question = Question.at("D1", Chain().policy)
+        decider, backend = model(("D3", nothing_too))
+        question = d3()
         assert decider.decide(question) == RulesDecider().decide(question)
         reasons = backend.calls[1][-1]["content"]
-        assert "decided more than once: P01" in reasons
-        assert f"not decided: {question.ids[-1]}" in reasons
+        assert "no_change can't be combined with other actions" in reasons
 
     def test_no_valid_answer(self):  # P
         decider, _ = model(*[("D3", "?")] * 3)
@@ -252,27 +260,21 @@ class TestWithTheOrchestrator:
         summary = parameterize(tmp_path / "p", inputs, FakeOperations(), decider)
         assert {k: summary[k] for k in SAME} == {k: rules[k] for k in SAME}
         names, contents = calls(tmp_path / "p")
-        assert names == [
-            "001_D1_i1_a1.json",
-            "002_D4_i2_a1.json",
-            "003_D2_i2_a1.json",
-            "004_D4_i3_a1.json",
-            "005_D3_i3_a1.json",
-            "006_D4_i4_a1.json",
-        ]
-        for name, event in zip(names, decisions(tmp_path / "p"), strict=True):
-            data = (tmp_path / "p" / "llm" / name).read_bytes()
-            assert event["model"]["file"] == f"llm/{name}"
-            assert event["model"]["sha256"] == hashlib.sha256(data).hexdigest()
-            assert event["model"]["model"] == MODEL and event["model"]["attempts"] == 1
-        assert contents[0]["record"]["output"] == decisions(tmp_path / "p")[0]["answer"]
+        assert names == ["001_D3_i3_a1.json"]  # the rules take D1 and D2 (M62)
+        d1, d2, event = decisions(tmp_path / "p")
+        assert "model" not in d1 and "model" not in d2
+        data = (tmp_path / "p" / "llm" / names[0]).read_bytes()
+        assert event["model"]["file"] == f"llm/{names[0]}"
+        assert event["model"]["sha256"] == hashlib.sha256(data).hexdigest()
+        assert event["model"]["model"] == MODEL and event["model"]["attempts"] == 1
+        assert contents[0]["record"]["output"] == event["answer"]
         assert summary["model"] == {
             "models": [MODEL],
-            "requests": 6,
+            "requests": 1,
             "prompt_tokens": sum(
                 sum(len(m["content"]) for m in c) // 4 for c in backend.calls
             ),
-            "completion_tokens": 6 * 40,
+            "completion_tokens": 40,
             "latency_s": summary["model"]["latency_s"],
             "wait_s": 0.0,
         }
@@ -282,7 +284,7 @@ class TestWithTheOrchestrator:
         assert described["model"] == MODEL and described["iteration"] == 1
 
     def test_the_thinking_in_plain_text(self, tmp_path, inputs):
-        decider, backend = model(("D1", include_close_pair))
+        decider, backend = model(("D3", flat_proper_too))
 
         def thinking(client, messages, schema):  # every reply comes with its thinking
             reply = backend(client, messages, schema)
@@ -291,11 +293,11 @@ class TestWithTheOrchestrator:
         decider.client.complete = thinking
         parameterize(tmp_path / "p", inputs, FakeOperations(), decider)
         folder = tmp_path / "p" / "llm"
-        first = (folder / "001_D1_i1_a1.thinking.txt").read_text()
-        assert first.startswith(f"{MODEL}: D1 at iteration 1\n")
+        first = (folder / "001_D3_i3_a1.thinking.txt").read_text()
+        assert first.startswith(f"{MODEL}: D3 at iteration 3\n")
         assert "=== reply 1 of 1: thinking\nthought 1\n" in first
         assert "=== its answer\n{" in first
-        again = (folder / "002_D1_i1_a2.thinking.txt").read_text()  # the re-ask
+        again = (folder / "002_D3_i3_a2.thinking.txt").read_text()  # the re-ask
         assert "=== asked again; code's reasons\nCode rejected part" in again
         assert "thought 2" in again
         # one per call, beside its JSON, which is numbered as before
@@ -311,40 +313,63 @@ class TestWithTheOrchestrator:
         assert not list((tmp_path / "p" / "llm").glob("*.txt"))
 
     def test_refused_asked_again_and_refused_again(self, tmp_path, inputs):  # P
-        decider, _ = model(("D1", include_close_pair), ("D1", include_close_pair))
+        decider, _ = model(*[("D3", flat_proper_only)] * 2)
         summary = parameterize(tmp_path / "p", inputs, FakeOperations(), decider)
         assert summary["label"] == "failed" and "refused twice" in summary["message"]
-        assert summary["decisions"] == 2 and summary["re_asks"] == 1
+        assert summary["decisions"] == 4 and summary["re_asks"] == 1
         names, contents = calls(tmp_path / "p")
-        assert names == ["001_D1_i1_a1.json", "002_D1_i1_a2.json"]
+        assert names == ["001_D3_i3_a1.json", "002_D3_i3_a2.json"]
         assert contents[0]["prior"] == []
         reasons = contents[1]["prior"][1]["content"]
-        assert reasons.startswith("Code rejected part of your answer:\n- R19")
+        assert reasons.startswith("Code rejected part of your answer:\n- R24")
 
-    def test_refused_then_accepted(self, tmp_path, inputs):
-        decider, _ = model(("D1", include_close_pair))
+    def test_refused_twice_the_part_that_passes(self, tmp_path, inputs):  # M60
+        decider, _ = model(*[("D3", flat_proper_too)] * 2)
         summary = parameterize(tmp_path / "p", inputs, FakeOperations(), decider)
         assert summary["label"] == "accepted" and summary["re_asks"] == 1
-        assert summary["model"]["requests"] == 7
+        assert steps(tmp_path / "p")[-1] == ("D3", 3, ["add_proper D01"])
+        assert summary["history"][-1]["dropped"] == [f"add_proper {FLAT}"]
+
+    def test_refused_then_accepted(self, tmp_path, inputs):
+        decider, _ = model(("D3", flat_proper_too))
+        summary = parameterize(tmp_path / "p", inputs, FakeOperations(), decider)
+        assert summary["label"] == "accepted" and summary["re_asks"] == 1
+        assert summary["model"]["requests"] == 2
+        assert summary["history"][-1]["dropped"] == []
 
     def test_no_answer(self, tmp_path, inputs):  # P
-        decider, _ = model(*[("D1", "?")] * 3)
+        decider, _ = model(*[("D3", "?")] * 3)
         summary = parameterize(tmp_path / "p", inputs, FakeOperations(), decider)
         assert summary["label"] == "failed"
         assert f"no answer from {MODEL} (invalid)" in summary["message"]
-        [event] = decisions(tmp_path / "p")
+        event = decisions(tmp_path / "p")[-1]
         assert event["answer"] is None and event["model"]["failure"] == "invalid"
         assert event["model"]["attempts"] == 3
         names, [content] = calls(tmp_path / "p")
-        assert names == ["001_D1_i1_a1.json"] and content["record"]["raw"] == ["?"] * 3
+        assert names == ["001_D3_i3_a1.json"] and content["record"]["raw"] == ["?"] * 3
         assert ReplayDecider.from_journal(journal(tmp_path / "p")).answers == []
+
+    @pytest.mark.parametrize("first", [(), (("D3", flat_proper_too),)])
+    def test_an_outage_stops_the_run(self, tmp_path, inputs, first):  # M61
+        whole = parameterize(tmp_path / "whole", inputs, FakeOperations(), model()[0])
+        decider, _ = model(*first, ("D3", Refused("the endpoint is down")))
+        with pytest.raises(Stopped, match="the endpoint is down.*resume the run"):
+            parameterize(tmp_path / "p", inputs, FakeOperations(), decider)
+        assert state(tmp_path / "p")["outcome"] is None
+        assert not (tmp_path / "p" / "summary.json").exists()
+        assert journal(tmp_path / "p")[-1]["event"] == "stopped"
+        assert decisions(tmp_path / "p")[-1]["model"]["failure"] == "endpoint"
+        again = resume(tmp_path / "p", FakeOperations(), model()[0])
+        assert {k: again[k] for k in SAME} == {k: whole[k] for k in SAME}
+        assert steps(tmp_path / "p") == steps(tmp_path / "whole")
+        assert len(calls(tmp_path / "p")[0]) == len(first) + 2  # both kept
 
     def test_resumed_in_the_middle_of_a_decision(self, tmp_path, inputs):
         whole = parameterize(tmp_path / "whole", inputs, FakeOperations(), model()[0])
-        cut, _ = model(("D2", Interrupted("in the request")))
+        cut, _ = model(("D3", Interrupted("in the request")))
         with pytest.raises(Interrupted):
             parameterize(tmp_path / "cut", inputs, FakeOperations(), cut)
-        assert calls(tmp_path / "cut")[0] == ["001_D1_i1_a1.json", "002_D4_i2_a1.json"]
+        assert calls(tmp_path / "cut")[0] == []
         decider, _ = model()
         again = resume(tmp_path / "cut", FakeOperations(), decider)
         assert {k: again[k] for k in SAME} == {k: whole[k] for k in SAME}
@@ -353,18 +378,18 @@ class TestWithTheOrchestrator:
         assert len(state(tmp_path / "cut")["deciders"]) == 1  # the same model
 
     def test_a_resume_with_another_decider_is_recorded(self, tmp_path, inputs):
-        cut, _ = model(("D2", Interrupted("in the request")))
+        # two D3 steps: the torsion's angles, then its proper
+        borderline = chain_cg(needs={"C-D-E-F": "proper"})
+        cut, _ = model((lambda q: q.policy.iteration == 3, Interrupted("killed")))
         with pytest.raises(Interrupted):
-            parameterize(tmp_path / "p", inputs, FakeOperations(), cut)
-        summary = resume(tmp_path / "p", FakeOperations(), RulesDecider())
+            parameterize(tmp_path / "p", inputs, FakeOperations(borderline), cut)
+        summary = resume(tmp_path / "p", FakeOperations(borderline), RulesDecider())
         assert summary["label"] == "accepted"
-        deciders = state(tmp_path / "p")["deciders"]
-        assert [(d["decider"], d["from"]) for d in deciders] == [
-            ("llm", 1),
-            ("rules", 2),
-        ]
+        found = state(tmp_path / "p")
+        named = [(d["decider"], d["from"]) for d in found["deciders"]]
+        assert named == [("llm", 1), ("rules", len(found["topologies"]))]
         assert summary["model"]["models"] == [MODEL]
-        assert summary["model"]["requests"] == 2  # D1 and the first D4
+        assert summary["model"]["requests"] == 1  # the first D3
 
 
 class TestNothingLeft:  # M50
@@ -383,7 +408,7 @@ class TestNothingLeft:  # M50
         [ended] = [e for e in journal(tmp_path / "p") if e["event"] == "no_change"]
         assert ended["iteration"] == 4
         names, contents = calls(tmp_path / "p")
-        assert names[-1] == "007_D3_i4_a1.json" and contents[-1]["nothing_left"]
+        assert names[-1] == "002_D3_i4_a1.json" and contents[-1]["nothing_left"]
         assert "The rules have no change left to make" in contents[-1]["user"]
         # the rules aren't asked: they would answer no_change
         assert not any(e.get("nothing_left") for e in decisions(tmp_path / "rules"))

@@ -2,8 +2,8 @@
 # run_batch.sh MODEL OUT PROFILE MOL:FIRST_CPU [MOL:FIRST_CPU ...] [-- RUN_OPTIONS]
 # One model's batch (phase4-plan.md Q): a local model is loaded first (run_model.py warm), the molecules run side by
 # side, each on 12 CPUs from FIRST_CPU, and the model is unloaded when the last one ends, so the next local model has
-# the GPU. A molecule whose folder exists is resumed instead (after a usage limit, or a stop). RUN_OPTIONS go to
-# each new run (e.g. --variant one_proper_per_step). OUT must be an absolute path; each molecule's output goes to
+# the GPU. A molecule whose folder exists is resumed instead (after a usage limit, an outage, or a stop). RUN_OPTIONS
+# go to each new run (e.g. --variant one_proper_per_step). OUT must be an absolute path; each molecule's output goes to
 # OUT/MOL.log, the batch's to OUT/batch.log. Opus needs CLAUDE_CLI (the path to claude). Start it detached, e.g.
 #   setsid nohup evals/phase4/run_batch.sh gpt-oss /local/pcardona/shaker_agent_work/phase4/smoke/gpt-oss smoke \
 #       GPC:16 2T:76 TPP:40 > /dev/null 2>&1 < /dev/null &

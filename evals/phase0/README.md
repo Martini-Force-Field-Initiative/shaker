@@ -12,11 +12,16 @@ Reference topologies are never used as answers (M4/M5).
 | `build_fixtures.py` | Freezes one JSON per test molecule from the AA reference and existing CG runs. Uses Shaker for neighbours, rings, measurements, hints, comparisons, overlap, SASA and the estimator, and the agent's candidates (`shaker/agent`) for the tags. |
 | `fixtures/*.json` | 1MNA, GPC, TPP: candidates (pairs, chain angles, chain dihedrals) with AA statistics and tags, plus two snapshots: `iteration1` (bonds only) and `later` (since 2026-12-18: the reference's term list built by `shaker/agent` on top of the iteration-1 bonds, and its own 200 ns run). |
 | `fixtures/*.npz` | The survey and the AA and iteration-1 CG histograms of the same runs, from which `scenarios.py` builds the agent's candidates. The tests of `shaker/agent` use them too. |
-| `scenarios.py` | 19 scenarios, each a `Question` of `shaker/agent` with its output schema, semantic validation and acceptance check. Since 2026-12-20 (Phase 4 step 3) the prompt is the package's own: `shaker/agent/digests.py` writes the digest from the `Question`, and `shaker/agent/prompts/` holds the system prompt and one instruction file per decision point. The rules come from `shaker/agent` (since 2026-12-18, Phase 2 step 6): candidates and tags, the iteration-2 set, same-geometry pairs and R21, the policy that judges D1–D3 answers and lists the actions it allows, C3, G1 and the D4 outcome. The digests show the fixture's own records. |
+| `scenarios.py` | 9 scenarios (19 until 2026-12-22, below), each a `Question` of `shaker/agent` with its output schema, semantic validation and acceptance check. Since 2026-12-20 (Phase 4 step 3) the prompt is the package's own: `shaker/agent/digests.py` writes the digest from the `Question`, and `shaker/agent/prompts/` holds the system prompt and D3's instructions. The rules come from `shaker/agent` (since 2026-12-18, Phase 2 step 6): candidates and tags, the iteration-2 set, same-geometry pairs and R21, the policy that judges D1–D3 answers and lists the actions it allows, and C3. The digests show the fixture's own records. |
 | `llm.py` | One decision call through the package's client (`shaker/agent/llm.py`, since Phase 4 step 2): JSON mode (the `tool` mode was dropped, M55); schema + semantic validation with up to 2 re-asks; endpoint retries; token counts and a truncation check. `claude-code/<model>` goes through `evals/phase4/claude_code.py` (needs `--allow-cloud` and `--claude-cli`). Results recorded before 2026-12-20 came from its own copy of the client, with a `tool` mode. |
 | `run_eval.py` | Runner: model × mode × scenario × seed → `results.jsonl` and `summary.md` (default output under `/local/pcardona/shaker_agent_work/evals_logs/phase0/`). "Seed" is the repeat index (`--n` repeats) and is passed to Ollama as the sampling seed, so Ollama runs are reproducible per repeat. Claude Code has no seed, so Opus repeats are independent. D3 answers get one policy re-ask (below). |
 
 ## Scenarios
+
+**Since 2026-12-22 a model is asked at D3 only (roadmap M62).** `run_eval.py` asks the three D3-{mol}-tagged scenarios.
+D1 and D2 stay as tests of the RulesDecider, which answers them in every run (`tests/test_agent_deciders.py`). The D4
+and objection scenarios are gone, with M13's objections; the table and the notes below describe them as they were
+when the results in `results/` were recorded.
 
 | id | decision | what is checked |
 |---|---|---|

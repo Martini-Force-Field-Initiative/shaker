@@ -6,12 +6,13 @@ Usage: score_exit.py OUT [--models M ...] [--molecules MOL ...] [--details]
   writes them. Prints markdown.
 
 - **T's criterion,** per model, on every molecule: no label below the baseline's, no run ends `failed`, and no
-  model text in the summary outside the fields that are the model's (P5: the objections). Labels rank
-  `accepted` > `accepted_with_caveats` > `not_acceptable` > `needs_*` and `failed`. A label that differs from the
+  model text in the summary outside the fields that are the model's (P5: the objections of runs before M62). Labels
+  rank `accepted` > `accepted_with_caveats` > `not_acceptable` > `needs_*` and `failed`. A label that differs from the
   baseline's is flagged for a repeat of both runs (P11).
 - **The scores:** Phase 3's columns (evals/phase3/score_exit.py), and model calls, tokens and model time, the
-  slowest decision and the largest call (prompt and reply, Q), re-asks, steps that mix kinds and D3 steps with no
-  action on a failing term (N), M50's questions and the iterations after the rules ran out, the itp to use (U).
+  slowest decision and the largest call (prompt and reply, Q), re-asks, steps refused twice of which only a part
+  was applied (M60), steps that mix kinds and D3 steps with no action on a failing term (N), M50's questions and the
+  iterations after the rules ran out, the itp to use (U).
 - **The baseline** (T): the RulesDecider on the current code, the Phase 3 exit for GPC, NAPH, LTRP and 2T and step
   8's runs for 1MNA and TPP.
 """
@@ -34,7 +35,7 @@ RANK = {
 }  # needs_* and failed: 0
 MODEL_FIELDS = (
     "objections",
-)  # the summary's fields that are the decider's own text (P5)
+)  # the summary's fields that are the decider's own text (P5), in runs before M62
 SHORTEST = 20  # model text shorter than this isn't looked for: it could match by chance
 
 
@@ -125,6 +126,7 @@ def measures(run):
         "slowest_s": max((c["latency_s"] for c in calls), default=None),
         "largest": max((c["max_context"] for c in calls), default=None),
         "context_full": any(c.get("context_full") for c in calls),
+        "split": sum(bool(s.get("dropped")) for s in d3),
         "mixed": sum(len(s.get("kinds", [])) > 1 for s in d3),
         "off_failing": sum(s.get("on_failing") is False for s in d3),
         "m50_questions": sum(
@@ -233,12 +235,12 @@ def score_table(model, by_mol):
     header = (
         "| molecule | label | SASA % AA (C2) | C3 failing | mean OC | iterations | wall time | decisions "
         "(re-asks) | requests | tokens in / out | model time (s) | slowest decision (s) | largest call | "
-        "mixed steps | steps off failing | M50 questions (iterations after) | itp to use |"
+        "split steps | mixed steps | steps off failing | M50 questions (iterations after) | itp to use |"
     )
-    rows = [f"### {model}", "", header, "|---" * 17 + "|"]
+    rows = [f"### {model}", "", header, "|---" * 18 + "|"]
     for mol, run in by_mol.items():
         if run is None:
-            rows.append(f"| {mol} | not finished |" + " |" * 15)
+            rows.append(f"| {mol} | not finished |" + " |" * 16)
             continue
         s, m = run["summary"], run["measures"]
         last = s["history"][-1] if s["history"] else {}
@@ -253,7 +255,7 @@ def score_table(model, by_mol):
             f"{s['decisions']} ({s['re_asks']}) | {totals.get('requests', '–')} | "
             f"{totals.get('prompt_tokens', '–')} / {totals.get('completion_tokens', '–')} | "
             f"{_number(totals.get('latency_s'), 0)} | {_number(m['slowest_s'], 0)} | {largest} | "
-            f"{m['mixed']} | {m['off_failing']} | {m['m50_questions']} ({m['after_rules']}) | "
+            f"{m['split']} | {m['mixed']} | {m['off_failing']} | {m['m50_questions']} ({m['after_rules']}) | "
             f"{m['use'] or '–'} |"
         )
     return "\n".join(rows)
@@ -274,6 +276,8 @@ def details(model, mol, run):
             ", ".join(f"{a['action']} {a['target']}" for a in step.get("actions", []))
             or "–"
         )
+        if step.get("dropped"):  # M60
+            acts += f" (refused and left out: {', '.join(step['dropped'])})"
         on = {True: "yes", False: "no", None: "–"}[step.get("on_failing")]
         lines.append(
             f"| {h['iteration']} | {made} | {acts} | {', '.join(step.get('kinds', [])) or '–'} | {on} | "

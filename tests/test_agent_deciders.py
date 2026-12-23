@@ -14,7 +14,7 @@ import pytest
 from agent_test_data import CHAIN, measured, survey_of
 
 from shaker import compare_bonded
-from shaker.agent import Candidates, Check, Outcome, Policy, Run, Term, Topology
+from shaker.agent import Candidates, Policy, Run, Term, Topology
 from shaker.agent.build import Action, estimate, set_angle_types
 from shaker.agent.deciders import (
     Question,
@@ -23,11 +23,13 @@ from shaker.agent.deciders import (
     _short,
     _targets,
     actions,
+    answer_problems,
     missing_alternatives,
     question_ids,
     rejections,
     schema,
     stuck,
+    valid_part,
 )
 from shaker.agent.policy import Finding
 
@@ -42,20 +44,15 @@ CLEAN = {"ok": True, "stages": {}}
 
 
 def phase0_cases():
-    return [s for s in scenarios.all_scenarios() if s["point"] != "D4"]
+    return scenarios.all_scenarios()
 
 
 def phase0_answer(sc):
     """The RulesDecider's answer to a Phase 0 scenario, asked as Phase 0 asks it."""
     fx = scenarios.load(sc["id"].split("-")[1])
     state = scenarios.State(fx, *SNAPSHOTS[sc["point"]])
-    objections = sc["expected"].get("objections", []) if sc["point"] == "D3" else []
     question = Question(
-        sc["point"],
-        state.policy,
-        sc["ids"],
-        schema(sc["point"], sc["ids"], objections),
-        objections=objections,
+        sc["point"], state.policy, sc["ids"], schema(sc["point"], sc["ids"])
     )
     return question, RulesDecider().decide(question)
 
@@ -114,13 +111,6 @@ class TestPhase0:
         found = [f"{a['action']} {a['target']}" for a in answer["actions"]]
         assert found == ["add_proper D02", "add_proper D04"]
         assert "alternative to A03" in answer["actions"][1]["reason"]
-
-    def test_objections_kept_open(self):  # M13
-        sc = scenarios.d3("1MNA", "objection", objection_on="A02")
-        _, answer = phase0_answer(sc)
-        assert [r["resolution"] for r in answer["objection_resolutions"]] == [
-            "keep_open"
-        ]
 
 
 # ------------------------------------------------------------ made-up molecules
@@ -381,37 +371,50 @@ class TestD1:
         ]
 
 
-class TestD4:
-    def ask(self, label, statuses, terms=()):
-        chain = Chain().run()
-        checks = [
-            Check(f"C{i}", status, terms=list(terms) if i == 3 else [])
-            for i, status in enumerate(statuses, 1)
+class TestValidPart:  # M60: what is kept of a step refused twice
+    def kept(self, chain, *step):
+        """("add_angle", "ABC"), ...: the actions kept, as given."""
+        beads = {c.id: "".join(c.beads) for c in chain.candidates}
+        done = [Action(a, chain.candidates.find(b).id, "why") for a, b in step]
+        policy = chain.policy
+        assert not policy.check(done).ok
+        found = valid_part(policy, done)
+        assert not found or policy.check(found).ok
+        return [(a.action, beads[a.target]) for a in found]
+
+    def test_the_refused_action_is_left_out(self):
+        chain = Chain().run().run()
+        step = [("add_proper", "BCDE"), ("add_angle", "ABC"), ("add_angle", "BCD")]
+        assert self.kept(chain, *step) == step[1:]  # a flat torsion (R24)
+
+    def test_a_dihedral_before_its_angles(self):  # R22
+        chain = Chain().run().run()
+        flat, proper = ("add_proper", "BCDE"), ("add_proper", "ABCD")
+        angles = [("add_angle", "ABC"), ("add_angle", "BCD")]
+        assert self.kept(chain, proper, flat, *angles) == [*angles, proper]
+
+    def test_a_term_both_removed_and_changed(self):
+        chain = Chain().run("ABC", "DEF").run("ABC", "DEF", off=["A-B-C"])
+        step = [
+            ("remove_term", "ABC"),
+            ("shift_ref", "ABC"),
+            ("remove_term", "DEF"),
+            ("add_angle", "BCD"),
         ]
-        outcome = Outcome(label, "why", checks)
-        return RulesDecider().decide(Question.at("D4", chain.policy, outcome=outcome))
+        assert self.kept(chain, *step) == step[2:]  # the other removal stands
 
-    def test_a_label_stops(self):
-        answer = self.ask("not_acceptable", ["pass", "pass", "fail", "pass", "pass"])
-        assert answer["decision"] == "stop" and answer["focus"] == []
+    def test_no_removal_without_its_replacement(self):  # R24, R30
+        chain = Chain().run("BCD").run("BCD")
+        swapped = [("remove_term", "BCD"), ("add_angle", "ACD")]
+        step = [*swapped, ("add_angle", "DEF"), ("add_proper", "BCDE")]
+        # A-C-D fixes the geometry of B-C-D, which stays: A-C-D goes too
+        assert self.kept(chain, *step) == [("add_angle", "DEF")]
 
-    def test_reruns_follow_when_c1_to_c5_pass(self):  # M10
-        answer = self.ask(None, ["pass", "pass_justified", "pass", "pass", "pass"])
-        assert answer["decision"] == "stop"
-
-    def test_go_on_with_the_failing_terms(self):
-        answer = self.ask(None, ["pass", "fail", "fail", "pass", "fail"], ["A-B-C"])
-        assert answer["decision"] == "continue"
-        assert answer["focus"] == [Chain().candidates.find("ABC").id]
-
-    def test_mapping_gate(self):  # G1
-        policy = Chain().policy
-        for label, decision in ((None, "continue"), ("needs_mapping", "stop")):
-            outcome = Outcome(
-                label, "why", [Check("G1", "pass" if label is None else "fail")]
-            )
-            question = Question.at("D4", policy, outcome=outcome)
-            assert RulesDecider().decide(question)["decision"] == decision
+    def test_nothing(self):
+        chain = Chain().run("BCD").run("BCD")
+        assert self.kept(chain, ("add_proper", "BCDE")) == []
+        step = [("remove_term", "BCD"), ("add_proper", "BCDE")]
+        assert self.kept(chain, *step) == []
 
 
 class TestQuestion:
@@ -429,37 +432,40 @@ class TestQuestion:
         assert chain.candidates.find("ABC").id not in ids
         assert chain.candidates.find("BCD").id in ids
 
-    def test_d3_schema_with_objections(self):
-        objections = [{"id": "A01", "code": "redundant", "reason": "r", "raised_at": 2}]
-        found = schema("D3", ["A01", "A02"], objections)
-        assert "objection_resolutions" in found["required"]
+    def test_d3_schema(self):
+        found = schema("D3", ["A01", "A02"])
         assert "maxItems" not in found["properties"]["actions"]  # G: no cap
 
     def test_unknown_point(self):
-        with pytest.raises(ValueError, match="D5"):
-            Question.at("D5", Chain().policy)
-        with pytest.raises(ValueError, match="outcome"):
-            Question.at("D4", Chain().policy)
+        for point in ("D4", "D5"):
+            with pytest.raises(ValueError, match=point):
+                Question.at(point, Chain().policy)
 
-    def test_d4_has_no_actions(self):
-        question = Question.at("D4", Chain().policy, outcome=Outcome(None, "", []))
-        with pytest.raises(ValueError, match="D4"):
-            actions(question, {"decision": "stop", "rationale": "", "focus": []})
+    def test_only_d3_has_a_last_question(self):  # M50
+        with pytest.raises(ValueError, match="Only D3"):
+            Question.at("D2", Chain().run().policy, nothing_left=True)
+
+    def test_each_id_decided_once(self):
+        question = Question.at("D1", Chain().policy)
+        answer = RulesDecider().decide(question)
+        assert answer_problems(question, answer) == []
+        answer["decisions"][-1] = dict(answer["decisions"][0])
+        [twice, missing] = answer_problems(question, answer)
+        assert twice == "decided more than once: P01"
+        assert missing == f"not decided: {question.ids[-1]}"
 
 
 class TestReplayDecider:
     def test_in_order(self):
-        policy = Chain().policy
-        d1 = {"decisions": [{"id": "P01", "include": True, "reason": "r"}]}
-        stop = {"decision": "stop", "rationale": "r", "focus": []}
-        decider = ReplayDecider([("D1", d1), ("D4", stop)])
-        first = decider.decide(Question.at("D1", policy))
-        first["decisions"].clear()  # a copy: the recorded answer stays
-        assert decider.answers[0][1] == d1
-        outcome = Outcome("accepted", "", [])
-        assert decider.decide(Question.at("D4", policy, outcome=outcome)) == stop
+        question = Question.at("D3", Chain().run().run(off=["A-B-C-D"]).policy)
+        first, second = {"diagnosis": "1", "actions": []}, {"diagnosis": "2"}
+        decider = ReplayDecider([("D3", first), ("D3", second)])
+        found = decider.decide(question)
+        found["actions"].append("x")  # a copy: the recorded answer stays
+        assert decider.answers[0][1] == {"diagnosis": "1", "actions": []}
+        assert decider.decide(question) == second
         with pytest.raises(LookupError, match="no answer left"):
-            decider.decide(Question.at("D1", policy))
+            decider.decide(question)
 
     def test_wrong_point(self):
         decider = ReplayDecider([("D2", {"decisions": []})])
@@ -470,12 +476,10 @@ class TestReplayDecider:
         events = [
             {"event": "stage", "stage": "survey"},
             {"event": "decision", "point": "D1", "answer": {"decisions": []}},
-            {
-                "event": "decision",
-                "point": "D2",
-                "answer": {"decisions": []},
-                "reask": True,
-            },
+            {"event": "decision", "point": "D3", "answer": {"actions": []}},
+            {"event": "decision", "point": "D3", "answer": None},  # none given
+            {"event": "decision", "point": "D3", "answer": {"actions": [1]}},
         ]
         decider = ReplayDecider.from_journal(events)
-        assert [p for p, _ in decider.answers] == ["D1", "D2"]
+        # D3's only: the rules answer the others in every run (M62)
+        assert decider.answers == [("D3", {"actions": []}), ("D3", {"actions": [1]})]

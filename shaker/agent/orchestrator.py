@@ -8,17 +8,20 @@ One molecule's parameterization from its inputs to a label, unattended
 - the survey and the rigid units (G2, G3);
 - the AA measurements and the constructions (`first_topology`);
 - the iterations: D1 for iteration 1, then each run, its analysis, the
-  judgement (C1–C5 and `outcome`), D4, and D2 or D3 for the next topology;
+  judgement (C1–C5 and `outcome`), and D2 or D3 for the next topology;
 - after an unstable run that no repair fixes, the way back to the last
   stable run, from which D3 plans again (M48);
 - the reruns of the final itp, once C1–C5 pass (M10).
 
-Code is authoritative. The label comes from `outcome`, never from the
-decider's D4. Whether a change is left (F) is the RulesDecider's own D3 code,
-whatever decider answers. Every step a decider proposes is checked by the
-policy before it is applied, and re-asked once with the reasons if it is
-refused. When the rules have nothing left and a criterion fails, a model's
-D3 is asked once more, with every stage open, before the run ends (M50).
+Code is authoritative. The label comes from `outcome`. The rules settle the
+bonds (D1) and the iteration-2 angles (D2), so the RulesDecider answers both;
+the decider is asked at D3 only (M62). Whether a change is left (F) is the
+RulesDecider's own D3 code, whatever decider answers. Every step a decider
+proposes is checked by the policy before it is applied, and re-asked once
+with the reasons if it is refused. Refused again, the part of it that passes
+is applied (`valid_part`, M60). When the rules have nothing left and a
+criterion fails, a model's D3 is asked once more, with every stage open,
+before the run ends (M50).
 
 A model's calls are written to ``llm/``, one file per call, which the
 `decision` event names with its SHA-256 (plans/phase4-plan.md, "Files"); the
@@ -27,10 +30,12 @@ text (``.thinking.txt``). The decider of each run or resume is in
 `state.json` ("deciders").
 
 Every completed step is in `state.json`, so `run` on a reopened
-parameterization goes on from where it stopped (Resume). A technical failure
-that happens again after one retry, or an answer refused twice, ends the run
-with the label "failed". Anything else that goes wrong is journalled and
-raised, and the parameterization can be resumed once it is fixed.
+parameterization goes on from where it stopped (Resume). An answer with no
+part that can be used ends the run with the label "failed". A model whose
+endpoint doesn't reply, or a simulation that fails for a technical reason
+again after one retry, stops the run without a label: `Stopped` is raised,
+and the parameterization can be resumed (M61). Anything else that goes wrong
+is journalled and raised, and can be resumed once it is fixed.
 
 The labels and their reasons, the iterations and the itps are written to
 `summary.json` when the run ends. When the last run was unstable, the message
@@ -60,14 +65,13 @@ from .deciders import (
     NoAnswer,
     Question,
     RulesDecider,
-    acted_without_action,
     actions,
     alternatives,
     answer_problems,
-    evidence,
     missing_alternatives,
     rejection,
     rejections,
+    valid_part,
 )
 from .operations import ITP, RERUNS, RunRecord, mdrun_options
 from .parameterization import ParameterizationError, _dumps, _sha256, _write
@@ -83,7 +87,6 @@ STATE = {
     "runs": [],  # one per iteration run: folder, status, passed, rerun_failed, undone
     "steps": [],  # one per topology: the decision that made it
     "rerun_sets": [],  # {"iteration", "runs"}: the reruns of a final itp
-    "d4": None,  # the iteration whose D4 is answered
     "deciders": [],  # the decider of each run or resume, when it changed
     "wall_s": 0.0,
 }
@@ -104,7 +107,19 @@ CALL = (
 
 
 class Failed(Exception):
-    """A technical failure after its retry, or an answer refused twice."""
+    """No answer that can be used: the run ends with the label "failed"."""
+
+
+class Stopped(Exception):
+    """
+    The run stopped without a label, for a reason outside the molecule and
+    the decider: a model's endpoint that doesn't reply, or a technical failure
+    after its retry (M61). What is done is kept, and `Orchestrator.run` on the
+    reopened parameterization goes on from there.
+    """
+
+    def __init__(self, reason):
+        super().__init__(f"{reason}. No label yet: resume the run to go on from here")
 
 
 class Orchestrator:
@@ -116,7 +131,7 @@ class Orchestrator:
     parameterization : Parameterization
         New, or reopened to resume.
     decider : optional
-        Answers D1–D4 (`deciders.py`); the RulesDecider by default.
+        Answers D3 (`deciders.py`); the RulesDecider by default.
     operations : optional
         What needs no decision (`operations.py`, the default); tests give a
         fake.
@@ -133,7 +148,7 @@ class Orchestrator:
         self.root = self.p.path.resolve()
         self.decider = decider or RulesDecider()
         self.ops = operations or default_operations
-        self.rules = RulesDecider()  # F: whether a change is left
+        self.rules = RulesDecider()  # D1, D2 (M62) and whether a change is left (F)
         self.mapped = self.candidates = self.start = None
         self.gates, self.runs = [], []
         self._mark = time.monotonic()
@@ -148,6 +163,7 @@ class Orchestrator:
         """
         Go on to the outcome and return the summary, also in `summary.json`.
         A parameterization that has its outcome already isn't touched.
+        `Stopped` is raised when the run can't go on now but can be resumed.
         """
         if self.state["outcome"] is not None:
             return json.loads((self.p.path / "summary.json").read_text())
@@ -161,6 +177,9 @@ class Orchestrator:
         except Failed as error:
             self.p.log("failed", reason=str(error))
             self._finish(Outcome("failed", str(error), self.gates))
+        except Stopped as stop:
+            self.p.log("stopped", reason=str(stop))
+            raise
         except BaseException as error:
             self.p.log("error", error=f"{type(error).__name__}: {error}")
             raise
@@ -294,7 +313,7 @@ class Orchestrator:
             "iteration": iteration,
             "point": question.point,
             "stage": question.policy.stage,
-            "decider": self.decider.name,
+            "decider": self._decider(question).name,
             "diagnosis": answer.get("diagnosis", ""),
             "actions": [
                 {"action": a.action, "target": a.target, "reason": a.reason}
@@ -303,6 +322,8 @@ class Orchestrator:
         }
         if question.nothing_left:
             step["nothing_left"] = True  # M50
+        if question.dropped:
+            step["dropped"] = question.dropped  # M60
         if question.point == "D3" and done:  # marks for the score (N, P13)
             step["kinds"] = sorted({_step_kind(a.action) for a in done})
             step["on_failing"] = _on_failing(question.policy, done)
@@ -351,7 +372,7 @@ class Orchestrator:
             self.p.log("retry", what=what, error=record.error)
             record = self.ops.run(self.p, topology, run_dir, slot)
             if record.status == "technical":
-                raise Failed(f"{what}: technical failure, twice: {record.error}")
+                raise Stopped(f"{what}: technical failure, twice: {record.error}")
         return record
 
     def _entry(self, record):
@@ -426,10 +447,6 @@ class Orchestrator:
         )
         if passed and not st["runs"][-1].get("passed"):
             st["runs"][-1]["passed"] = True  # C1–C5 in its own run
-            self._save()
-        if st["d4"] != k:
-            self._d4(result, passed)
-            st["d4"] = k
             self._save()
         if result.label is not None:
             if plan is None and self._last_question(result):
@@ -544,15 +561,6 @@ class Orchestrator:
         self._save()
         return True
 
-    def _d4(self, result, passed):
-        """D4, for the record: code decides, a disagreement is journalled."""
-        k = len(self.runs)
-        policy = Policy(self.candidates, self.start, self.runs)
-        answer, _ = self._ask(Question.at("D4", policy, outcome=result))
-        code = "stop" if result.label is not None or passed else "continue"
-        if answer["decision"] != code:
-            self.p.log("d4_disagreement", iteration=k, decider=answer, code=code)
-
     def _next(self, point, policy, ending=None):
         """
         D2 or D3, and the topology of the next iteration. `ending`: the
@@ -560,59 +568,31 @@ class Orchestrator:
         (M50); `no_change` ends it.
         """
         iteration = policy.iteration
-        objections = self._open_objections(policy) if point == "D3" else []
-        question = Question.at(
-            point, policy, objections=objections, nothing_left=ending is not None
-        )
+        question = Question.at(point, policy, nothing_left=ending is not None)
         answer, verdict = self._ask(question)
-        if point == "D2":
-            for o in answer.get("objections", []):
-                found = {**o, "raised_at": iteration, "status": "open"}
-                self.state["objections"].append(found)
-                self.p.log("objection_raised", **found)
-        else:
-            self._resolve(answer, iteration)
         if ending is not None and not actions(question, answer):
             self.p.log("no_change", iteration=iteration, reason=answer["diagnosis"])
             return self._finish(ending)
         self._apply(iteration, question, answer, verdict.topology)
 
-    # ----------------------------------------------------------- objections
-
-    def _open_objections(self, policy):
-        """The open objections, each with the evidence code attaches (M13)."""
-        return [
-            {key: o[key] for key in ("id", "code", "reason", "raised_at")}
-            | {"evidence": evidence(policy, o["id"])}
-            for o in self.state["objections"]
-            if o["status"] == "open"
-        ]
-
-    def _resolve(self, answer, iteration):
-        """acted and dismissed close an objection; keep_open leaves it open."""
-        for r in answer.get("objection_resolutions", []):
-            for o in self.state["objections"]:
-                if o["id"] == r["id"] and o["status"] == "open":
-                    if r["resolution"] != "keep_open":
-                        o["status"] = r["resolution"]
-                        o["resolved_at"] = iteration
-                    o.setdefault("resolutions", []).append(
-                        {"iteration": iteration, **r}
-                    )
-            self.p.log("objection_resolved", iteration=iteration, **r)
-
     # -------------------------------------------------------------- asking
+
+    def _decider(self, question):
+        """The decider at D3; the rules settle D1 and D2 (M62)."""
+        return self.decider if question.point == "D3" else self.rules
 
     def _ask(self, question):
         """
-        The decider's answer and the policy's verdict on its step. Refused
-        answers (schema, coverage, policy) are re-asked once with the reasons;
-        a second refusal ends the run (`Failed`).
+        The decider's answer and the policy's verdict on its step. A refused
+        answer (schema, coverage, policy) is re-asked once with the reasons.
+        If the policy refuses the step again, the part of it that passes is
+        taken (M60); with none, or no usable answer, the run ends (`Failed`).
         """
+        decider = self._decider(question)
         for attempt in (1, 2):
             event = {
                 "point": question.point,
-                "decider": self.decider.name,
+                "decider": decider.name,
                 "attempt": attempt,
                 "iteration": question.policy.iteration,
                 "stage": question.policy.stage,
@@ -621,21 +601,21 @@ class Orchestrator:
             if question.nothing_left:
                 event["nothing_left"] = True
             try:
-                answer = self.decider.decide(question)
+                answer = decider.decide(question)
             except NoAnswer as error:
                 call = self._record_call(question, attempt)
                 self.p.log(
                     "decision", **event, answer=None, problems=[str(error)], model=call
                 )
-                raise Failed(str(error)) from error
+                ends = Stopped if error.failure == "endpoint" else Failed
+                raise ends(str(error)) from error
             call = self._record_call(question, attempt)
             if call is not None:
                 event["model"] = call
             problems, verdict = answer_problems(question, answer), None
-            if not problems and question.point != "D4":
+            if not problems:
                 verdict = question.policy.check(actions(question, answer))
                 problems = [str(e) for e in verdict.errors]
-                problems += acted_without_action(question, answer)
             self.p.log(
                 "decision",
                 **event,
@@ -646,11 +626,29 @@ class Orchestrator:
             if not problems:
                 return answer, verdict
             question.rejected = problems
+        if verdict is not None and question.point == "D3":
+            step = actions(question, answer)
+            if kept := valid_part(question.policy, step):
+                return self._split(question, answer, step, kept)
         raise Failed(
             f"{question.point} at iteration {question.policy.iteration}: the "
-            f"{self.decider.name} decider's answer was refused twice: "
-            + "; ".join(problems)
+            f"{decider.name} decider's answer was refused twice: " + "; ".join(problems)
         )
+
+    def _split(self, question, answer, step, kept):
+        """The answer with the actions kept of its step, and the verdict on them (M60)."""
+        question.dropped = [f"{a.action} {a.target}" for a in step if a not in kept]
+        self.p.log(
+            "step_split",
+            iteration=question.policy.iteration,
+            kept=[f"{a.action} {a.target}" for a in kept],
+            dropped=question.dropped,
+            problems=question.rejected,
+        )
+        done = [
+            {"action": a.action, "target": a.target, "reason": a.reason} for a in kept
+        ]
+        return {**answer, "actions": done}, question.policy.check(kept)
 
     def _record_call(self, question, attempt):
         """
@@ -714,7 +712,7 @@ class Orchestrator:
                     records[i] = job.result()
         failed = [r for r in records if _technical(r)]
         if failed:
-            raise Failed(f"rerun: technical failure, twice: {failed[0].error}")
+            raise Stopped(f"rerun: technical failure, twice: {failed[0].error}")
         st["rerun_sets"].append(
             {
                 "iteration": k,
@@ -727,7 +725,6 @@ class Orchestrator:
             failure = {"folder": self._rel(first.folder), "result": first.result}
             st["runs"][k - 1]["rerun_failed"] = failure
             self.runs[k - 1].result = first.result
-            st["d4"] = None  # a new judgement
             self.p.log("rerun_unstable", iteration=k, folder=failure["folder"])
         self._save()
 
@@ -795,6 +792,7 @@ class Orchestrator:
                     "c3_failing": c3.terms if c3.status == "fail" else [],
                     "made_by": step.get("point"),
                     "actions": len(step.get("actions", [])),
+                    "dropped": step.get("dropped", []),
                 }
             )
         events = self.p.journal()
@@ -827,7 +825,6 @@ class Orchestrator:
                 for s in st["rerun_sets"]
             ],
             "unfixable": self._unfixable(result),
-            "objections": st["objections"],
             "decisions": len(decisions),
             "re_asks": sum(e["attempt"] > 1 for e in decisions),
             "model": _model_totals(decisions, st["deciders"]),

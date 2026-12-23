@@ -708,14 +708,46 @@ class TestUndone:  # M48: the runs the orchestrator went back past
         [error] = chain.check(("add_angle", "ABC"), ("add_angle", "BCD")).errors
         assert error.rule == "S16" and error.terms == ["A-B-C", "B-C-D"]
         assert error.message.startswith(
-            "with this step the topology would have every change of iteration 2's itp "
-            "again (added A-B-C, added B-C-D), whose run was unstable"
+            "this step brings back 2 changes of runs that were unstable and undone "
+            "(added A-B-C, added B-C-D). They come back one at a time"
         )
         # A-B-C came back alone and its run was stable: B-C-D would rebuild the
         # itp that crashed.
         chain.run("ABC")
         [error] = chain.check(("add_angle", "BCD")).errors
         assert error.rule == "S16" and error.terms == ["B-C-D"]
+        assert error.message.startswith(
+            "with this step the topology would have every change of iteration 2's itp "
+            "again (added A-B-C, added B-C-D), whose run was unstable"
+        )
+
+    def test_not_even_some_of_them_together(self):  # M63
+        chain = self.undone(Chain().run(), "ABC", "BCD", "DEF")
+        two = chain.check(("add_angle", "ABC"), ("add_angle", "DEF")).errors
+        assert [e.rule for e in two] == ["S16"]
+        # one of them with a change that wasn't undone
+        assert chain.errors(("add_angle", "ABC"), ("add_angle", "CDE")) == set()
+        # once it ran stable, the next one
+        chain.run("ABC", "CDE")
+        assert chain.errors(("add_angle", "DEF")) == set()
+
+    def test_a_term_comes_back_with_the_removals_that_make_room(self):  # M63, R30
+        chain = self.undone(Chain().run("ABC", "BCD"), "ACD", "DEF")
+        swap = [("remove_term", "ABC"), ("remove_term", "BCD"), ("add_angle", "ACD")]
+        assert "S16" not in chain.errors(*swap)
+        assert "S16" in chain.errors(*swap, ("add_angle", "DEF"))
+        assert "S16" in chain.errors(("remove_term", "ABC"), ("remove_term", "BCD"))
+
+    def test_a_type_code_switches_isnt_a_change_of_its_own(self):  # M63, R40
+        # C-D-E and D-E-F reach 140°: the proper through them makes them type 10.
+        chain = self.undone(Chain().run("CDE", "DEF"), "CDE", "DEF", "CDEF", "ABC")
+        policy = Policy(chain.candidates, chain.start, chain.runs)
+        [(_, _, _, changes)] = policy._attempts
+        done = sorted(change[0] for _, change in changes)
+        assert done == ["added", "added", "made", "made"]
+        assert chain.errors(("add_proper", "CDEF", "needed"), stage=4) == set()
+        both = [("add_proper", "CDEF", "needed"), ("add_angle", "ABC")]
+        assert chain.errors(*both, stage=4) == {"S16"}
 
     def test_a_direction_counts_from_the_itp_gone_back_to(self):
         # k was lowered and undone, then raised well above where it was: a

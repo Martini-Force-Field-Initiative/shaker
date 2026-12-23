@@ -688,20 +688,24 @@ class Policy:
         went back past again (M48), counted from the itp it went back to: a
         term added or removed, a reference or k moved the same way (by any
         step), a term made type 10 or a constraint. When that itp had a single
-        change, the change isn't made again; when it had several, some of them
-        can come back, one at a time, but not all of them together.
+        change, the change isn't made again; when it had several, they come
+        back one at a time (M63), and not all of them together.
         """
-        found = []
+        found, rebuilt, back = [], [], set()
+        targets = {a.target for a in actions}
         for n, to, base, changes in self._attempts:
             if not changes:
                 continue
             beads = {id: self.candidates[id].beads for id, _ in changes}
 
-            def has_all(topology, base=base, changes=changes, beads=beads):
+            def there(topology, base=base, changes=changes, beads=beads):
                 made = {id: _term_changes(base, topology, b) for id, b in beads.items()}
-                return all(change in made[id] for id, change in changes)
+                return {(id, change) for id, change in changes if change in made[id]}
 
-            if has_all(self.topology) or not has_all(new):
+            before, after = there(self.topology), there(new)
+            # Not a type that code switches itself, on a term no action is on (R40).
+            back |= {(id, change) for id, change in after - before if id in targets}
+            if before == changes or after != changes:
                 continue  # a step isn't blamed for what was there before it
             names = [
                 self.candidates[id].name
@@ -715,19 +719,33 @@ class Policy:
                     f"run went back to iteration {to}'s itp, and the change isn't "
                     "made again (M48)"
                 )
+                found.append(Finding("S16", sorted(set(names)), message))
             else:
-                listed = ", ".join(
-                    _said(change, self.candidates[id].name)
-                    for id, change in sorted(changes, key=str)
-                )
                 message = (
                     f"with this step the topology would have every change of iteration "
-                    f"{n}'s itp again ({listed}), whose run was unstable; the run "
-                    f"went back to iteration {to}'s itp. Some of these changes can "
-                    "come back, not all of them together (M48)"
+                    f"{n}'s itp again ({self._listed(changes)}), whose run was unstable; "
+                    f"the run went back to iteration {to}'s itp. Some of these changes "
+                    "can come back, not all of them together (M48)"
                 )
-            found.append(Finding("S16", sorted(set(names)), message))
-        return found
+                rebuilt.append(Finding("S16", sorted(set(names)), message))
+        # The terms removed to make room for one that comes back go with it.
+        several = {b for b in back if b[1] != ("removed",)} or back
+        if len(several) > 1:
+            message = (
+                f"this step brings back {len(several)} changes of runs that were "
+                f"unstable and undone ({self._listed(several)}). They come back one at "
+                "a time, so that the runs show which one is unstable: keep one (M48)"
+            )
+            names = {self.candidates[id].name for id, _ in several}
+            return [*found, Finding("S16", sorted(names), message)]
+        return found + rebuilt
+
+    def _listed(self, changes):
+        """Changes of `_attempts`, in words."""
+        return ", ".join(
+            _said(change, self.candidates[id].name)
+            for id, change in sorted(changes, key=str)
+        )
 
     @cached_property
     def _attempts(self):

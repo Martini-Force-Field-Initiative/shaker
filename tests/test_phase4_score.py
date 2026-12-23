@@ -76,7 +76,7 @@ class TestScore:
         assert "M50: the model answered no_change at iteration 5." in text
 
     def test_a_failed_run(self, tmp_path, inputs):  # P
-        found, _ = runs(tmp_path, inputs, A=(chain_cg(), [("D1", "?")] * 3))
+        found, _ = runs(tmp_path, inputs, A=(chain_cg(), [("D3", "?")] * 3))
         run = found["gpt-oss"]["A"]
         assert (
             run["verdict"] == "failed" and score_exit.holds(found["gpt-oss"]) is False

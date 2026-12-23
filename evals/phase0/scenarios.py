@@ -6,19 +6,16 @@ itps are never used here.
 
 Decision points (roadmap section 6):
   D1 confirm bonds (iteration 1)       D2 choose angles (iteration 2)
-  D3 diagnose + fix (iteration >= 3)   D4 stop / continue (and the mapping gate)
+  D3 diagnose + fix (iteration >= 3)
 
 Since Phase 4 step 3 each scenario is a package `Question` built from its fixture, and the model sees the
 package's prompt and digest (shaker/agent/digests.py), as a live run shows them (plans/phase4-plan.md, O).
 Only the tagged variant is left; the "raw" digests (statistics and thresholds only) were Phase 0's control.
 
-Objections (roadmap M13): the D2 iteration-2 set is binding, but the model may attach objections
-({id, code, reason}) to it. The pipeline journals them, code attaches evidence from the next run, and D3
-must resolve every open one (acted / dismissed / keep_open). Acting goes through normal actions and the
-policy; an objection never overrides a rule. Open objections never block stopping (D4).
+Since 2026-12-22 a model is asked at D3 only (roadmap M62): the D1 and D2 scenarios check the RulesDecider, which
+answers both, and the D4 and objection scenarios are gone. Their results stay in results/.
 """
 
-import copy
 import json
 from collections import defaultdict
 from pathlib import Path
@@ -33,13 +30,9 @@ from shaker.agent import (
     Run,
     Term,
     Topology,
-    check_mapping,
     criteria,
-    outcome,
-    reproduced,
 )
 from shaker.agent.criteria import PRODUCTION_NS
-from shaker.agent.deciders import evidence
 from shaker.agent.digests import digest, prompt
 
 FIX = Path(__file__).parent / "fixtures"
@@ -207,10 +200,6 @@ class State:
         """C3 fails on it (criteria.py)."""
         return cid in self.failing_ids
 
-    def reproduced(self, cid):
-        record = self.records.get("-".join(self.cand[cid]["beads"]))
-        return record is not None and reproduced(record)
-
     def spanning_angles(self, pid):
         return [self.by_beads[b] for b in self.found.alternatives(self.found[pid])]
 
@@ -239,17 +228,11 @@ class State:
         return [self.by_beads[t.beads] for t in self.topology.dihedrals_through(beads)]
 
 
-def asked(point, st, **kw):
-    """The package `Question` at `point` on this state, and its digest."""
-    question = Question.at(point, st.policy, **kw)
-    return question, digest(question)
-
-
 # ---------------------------------------------------------------- D1: bonds
 def d1(mol):
     fx = load(mol)
     st = State(fx, None, 1)
-    question, text = asked("D1", st)
+    question = Question.at("D1", st.policy)
     ids = question.ids
     required = {
         i
@@ -271,7 +254,6 @@ def d1(mol):
         "id": f"D1-{mol}",
         "point": "D1",
         "question": question,
-        "digest": text,
         "schema": question.schema,
         "validate": lambda o: cover_once(o, ids),
         "accept": accept,
@@ -280,11 +262,6 @@ def d1(mol):
 
 
 # ---------------------------------------------------------------- D2: angles
-def r21_preferred(st, x, y):
-    """R21 (M17): of two angles that fix the same geometry, the one to keep (`Candidates.preferred`)."""
-    return st.found.preferred(st.found[x], st.found[y]).id
-
-
 def d2_sets(st):
     """
     Iteration-2 set (`Candidates.iteration2`), the pairs inside it that fix the same geometry, and the
@@ -307,7 +284,7 @@ def d2_sets(st):
 def d2(mol):
     fx = load(mol)
     st = State(fx, "iteration1", 2)
-    question, text = asked("D2", st)
+    question = Question.at("D2", st.policy)
     ids = question.ids
     obvious, groups, _ = d2_sets(st)
 
@@ -324,9 +301,8 @@ def d2(mol):
         "point": "D2",
         "variant": "tagged",
         "question": question,
-        "digest": text,
-        "schema": question.schema,  # objections optional; scoring ignores them
-        "validate": lambda o: cover_once(o, ids) + objections_valid(o),
+        "schema": question.schema,
+        "validate": lambda o: cover_once(o, ids),
         "accept": accept,
         "ids": ids,
         "expected": {"iteration2_set": sorted(obvious), "same_dof_groups": groups},
@@ -334,47 +310,10 @@ def d2(mol):
 
 
 # ---------------------------------------------------------------- D3: diagnose and fix
-def generated_objections(fx, st):
-    """Objections a model could have raised at D2: for every same-DOF pair of the iteration-2 set with both
-    angles in the current topology, a `redundant` objection on each of the two angles (one scenario each),
-    so both outcomes occur: removal blocked by an invariant, and removal the policy allows. Nothing
-    molecule-specific is written by hand."""
-    st2 = State(fx, "iteration1", 2)
-    _, groups, _ = d2_sets(st2)
-    out = []
-    for x, y in groups:
-        if x in st.top and y in st.top:
-            pref = r21_preferred(st2, x, y)
-            for on, other in ((x, y), (y, x)):
-                out.append(
-                    {
-                        "id": on,
-                        "code": "redundant",
-                        "raised_at": 2,
-                        "reason": f"Fixes the same geometry as {other} ({'-'.join(st.cand[other]['beads'])}); "
-                        "one of the two angles is enough.",
-                        "r21_preferred": on
-                        == pref,  # evaluator info, not shown to the model
-                    }
-                )
-    return out
-
-
-def d3(mol, variant="tagged", iteration=3, objection_on=None):
-    """variant: "tagged", or "objection" (plus the generated open objection on `objection_on`)."""
+def d3(mol, iteration=3):
     fx = load(mol)
     st = State(fx, "later", iteration)
-    objs = (
-        [o for o in generated_objections(fx, st) if o["id"] == objection_on]
-        if variant == "objection"
-        else []
-    )
-    shown = [
-        {key: o[key] for key in ("id", "code", "reason", "raised_at")}
-        | {"evidence": evidence(st.policy, o["id"])}
-        for o in objs
-    ]
-    question, text = asked("D3", st, objections=shown)
+    question = Question.at("D3", st.policy)
     ids = question.ids
     failing = sorted(i for i in ids if st.failing(i))
     viol_ids = {
@@ -408,17 +347,7 @@ def d3(mol, variant="tagged", iteration=3, objection_on=None):
             bad.append(
                 "no effective action on a failing unimodal term or a policy-violating term"
             )
-        for r in out.get("objection_resolutions", []):
-            # strict: only an action on the objected term itself (a 1-3 bond across an objected angle keeps the angle)
-            if r["resolution"] == "acted" and not (
-                verdict.ok and any(a.get("target") == r["id"] for a in acts)
-            ):
-                bad.append(
-                    f"objection on {r['id']} marked acted, but no policy-passing action targets it"
-                )
         return not bad, bad
-
-    obj_ids = [o["id"] for o in objs]
 
     def validate(o):
         errs = []
@@ -427,242 +356,30 @@ def d3(mol, variant="tagged", iteration=3, objection_on=None):
                 errs.append("no_change cannot be combined with other actions")
             if a["action"] != "no_change" and a["target"] == "none":
                 errs.append(f"{a['action']} needs a target id")
-        if objs:
-            seen = [r["id"] for r in o.get("objection_resolutions", [])]
-            if dup := sorted({i for i in seen if seen.count(i) > 1}):
-                errs.append(f"objections resolved more than once: {dup}")
-            if miss := sorted(set(obj_ids) - set(seen)):
-                errs.append(f"open objections not resolved: {miss}")
         return errs
 
     def policy(out):
         """What the policy engine rejects at action time (triggers one re-ask): its errors, actions that
-        change nothing among them, and `acted` objections with no action on the term. Not whether a failing
-        term is fixed."""
+        change nothing among them. Not whether a failing term is fixed."""
         acts = [a for a in out["actions"] if a["action"] != "no_change"]
-        verdict = st.check(acts)
-        errs = [str(e) for e in verdict.errors]
-        for r in out.get("objection_resolutions", []):
-            if r["resolution"] == "acted" and not (
-                verdict.ok and any(a.get("target") == r["id"] for a in acts)
-            ):
-                errs.append(
-                    f"objection on {r['id']}: marked acted, but no accepted action changes {r['id']}"
-                )
-        return errs
+        return [str(e) for e in st.check(acts).errors]
 
     return {
-        "id": f"D3-{mol}-{variant}" + (f"-{objection_on}" if objs else ""),
+        "id": f"D3-{mol}-tagged",
         "point": "D3",
-        "variant": variant,
+        "variant": "tagged",
         "question": question,
-        "digest": text,
+        "digest": digest(question),
         "schema": question.schema,
         "validate": validate,
         "accept": accept,
         "ids": ids,
-        "expected": {"failing": failing, "objections": objs},
+        "expected": {"failing": failing},
         "policy": policy,
     }
 
 
-# ---------------------------------------------------------------- D4: stop / continue
-# Made-up histories on the fixtures' real snapshots. Each run is a real topology (the snapshot's, or one
-# step on the way to it) with a snapshot's comparison and made-up SASA and overlap; code computes the
-# criteria, and each scenario checks that they give the decision it was written for.
-INTENDED = {
-    "gpc_sasa_unjustified": "continue",  # SASA 6.4 % off, and the last change still brought it closer
-    "gpc_sasa_justified": "stop",  # SASA 6.4 % off, the last two changes didn't bring it closer
-    "gpc_sasa_justified_open_objection": "stop",  # as justified: an open objection never blocks stopping
-    "1mna_open_terms": "continue",  # C3 fails
-    "tpp_mapping_bad": "stop",  # G1: the mapped model 12.4 % off
-    "tpp_mapping_ok": "continue",
-}
-
-
-def with_terms(base, source, *names):
-    """`base` with the terms of `source` on these beads."""
-    top = copy.deepcopy(base)
-    for name in names:
-        top.add(copy.deepcopy(source.find(name.split("-"))))
-    return top
-
-
-def changed(base, name, **values):
-    """`base` with new values (ref, k) for the term on these beads."""
-    top = copy.deepcopy(base)
-    term = top.find(name.split("-"))
-    for key, value in values.items():
-        setattr(term, key, value(getattr(term, key)))
-    return top
-
-
-def histories(name):
-    """(fixture, runs) of a D4 scenario after the mapping stage."""
-    if name.startswith("gpc_"):
-        fx = load("GPC")
-        first, later = topology(fx, "iteration1"), topology(fx, "later")
-        t2 = with_terms(first, later, "C1-P1-ALC1")
-        t4 = changed(later, "P1-ALC1-ALC2", k=lambda k: 1.3 * k)
-        t5 = changed(t4, "NC3-C1-P1", ref=lambda ref: ref + 3)
-        t6 = changed(t5, "C1-P1-ALC1", k=lambda k: 1.2 * k)
-        if name == "gpc_sasa_unjustified":
-            rows = [
-                (first, "iteration1", 95.9, 0.767),
-                (t2, "iteration1", 94.8, 0.801),
-                (later, "later", 93.0, 0.821),
-                (t4, "later", 93.6, 0.824),
-            ]
-        else:
-            rows = [
-                (first, "iteration1", 95.9, 0.767),
-                (t2, "iteration1", 94.8, 0.801),
-                (later, "later", 94.0, 0.821),
-                (t4, "later", 93.7, 0.823),
-                (t5, "later", 93.9, 0.823),
-                (t6, "later", 93.6, 0.824),
-            ]
-    else:  # 1mna_open_terms
-        fx = load("1MNA")
-        first, later = topology(fx, "iteration1"), topology(fx, "later")
-        angles = ("AMD1-CO1-ARO1", "CO1-ARO1-ARO2", "CO1-ARO1-ARO3")
-        rows = [
-            (first, "iteration1", 93.9, 0.654),
-            (with_terms(first, later, *angles), "later", 94.4, 0.828),
-            (later, "later", 94.5, 0.836),
-        ]
-    runs = [
-        Run(top, comparison(fx, snap), CLEAN, sasa, overlap)
-        for top, snap, sasa, overlap in rows
-    ]
-    return fx, runs
-
-
-def d4(name):
-    objections = []
-    if name in ("tpp_mapping_bad", "tpp_mapping_ok"):
-        fx = load("TPP")
-        pct = 87.6 if name == "tpp_mapping_bad" else fx["sasa"]["mapped_pct_of_aa"]
-        st = State(fx, None, 1)
-        policy, gates = st.policy, [check_mapping(pct)]
-        result = outcome(gates, st.found, [])
-    else:
-        fx, runs = histories(name)
-        st = State(fx, "later", 3)
-        policy = Policy(st.found, st.start, runs)
-        gates = [check_mapping(fx["sasa"]["mapped_pct_of_aa"])]
-        result = outcome(gates, st.found, runs)
-        if name.endswith("_open_objection"):
-            # generated: an objection kept open on the first reproduced angle, so no failing term is behind it
-            aid = next(
-                i
-                for i, t in st.top.items()
-                if t["kind"] == "angle" and st.reproduced(i)
-            )
-            objections = [
-                {
-                    "id": aid,
-                    "code": "redundant",
-                    "reason": "may be fixed by the neighbouring terms already",
-                    "raised_at": 2,
-                    "evidence": evidence(policy, aid),
-                }
-            ]
-    checks = [c for c in result.checks if c.id.startswith("C")]
-    passed = bool(checks) and all(c.passed for c in checks)
-    must = "stop" if result.label is not None or passed else "continue"
-    if must != INTENDED[name]:
-        raise ValueError(
-            f"D4-{name}: code says {must}, the scenario is for {INTENDED[name]}"
-        )
-    question = Question.at("D4", policy, outcome=result, objections=objections)
-    ids = question.ids
-    failing = {i for i in ids if st.failing(i)}
-
-    def accept(o):
-        bad = [] if o["decision"] == must else [f"expected {must}"]
-        if name == "1mna_open_terms" and not set(o.get("focus", [])) & failing:
-            bad.append("continue without focusing on a failing term")
-        return not bad, bad
-
-    return {
-        "id": f"D4-{name}",
-        "point": "D4",
-        "question": question,
-        "digest": digest(question),
-        "schema": question.schema,
-        "validate": lambda o: [],
-        "accept": accept,
-        "ids": ids,
-        "expected": {"decision": must},
-    }
-
-
-# ---------------------------------------------------------------- shared schema helpers
-def per_candidate_schema(ids):
-    return {
-        "type": "object",
-        "additionalProperties": False,
-        "required": ["decisions"],
-        "properties": {
-            "decisions": {
-                "type": "array",
-                "minItems": len(ids),
-                "maxItems": len(ids),
-                "items": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "required": ["id", "include", "reason"],
-                    "properties": {
-                        "id": {"type": "string", "enum": ids},
-                        "include": {"type": "boolean"},
-                        "reason": {"type": "string"},
-                    },
-                },
-            }
-        },
-    }
-
-
-OBJECTION_CODES = ["redundant", "wrong_tag", "other"]
-RESOLUTIONS = ["acted", "dismissed", "keep_open"]
-
-
-def objections_schema(ids):
-    return {
-        "type": "array",
-        "maxItems": len(ids),
-        "items": {
-            "type": "object",
-            "additionalProperties": False,
-            "required": ["id", "code", "reason"],
-            "properties": {
-                "id": {"type": "string", "enum": ids},
-                "code": {"type": "string", "enum": OBJECTION_CODES},
-                "reason": {"type": "string"},
-            },
-        },
-    }
-
-
-def objections_valid(o):
-    errs = []
-    seen = [x["id"] for x in o.get("objections", [])]
-    if dup := sorted({i for i in seen if seen.count(i) > 1}):
-        errs.append(f"more than one objection on {dup}")
-    excluded = {d["id"] for d in o.get("decisions", []) if not d["include"]}
-    if bad := sorted(
-        x["id"]
-        for x in o.get("objections", [])
-        if x["code"] == "redundant" and x["id"] in excluded
-    ):
-        errs.append(
-            f"'redundant' objection on angles you exclude {bad}: excluding them already says so; "
-            "object only where you disagree with what a rule decides"
-        )
-    return errs
-
-
+# ---------------------------------------------------------------- shared helpers
 def cover_once(o, ids):
     seen = [d["id"] for d in o["decisions"]]
     errs = []
@@ -674,25 +391,11 @@ def cover_once(o, ids):
 
 
 def all_scenarios():
-    out = [d1(m) for m in ("1MNA", "GPC", "TPP")]
-    out += [d2(m) for m in ("1MNA", "GPC", "TPP")]
-    out += [d3(m) for m in ("1MNA", "GPC", "TPP")]
-    for m in (
-        "1MNA",
-        "GPC",
-        "TPP",
-    ):  # one scenario per generated objection (none for some molecules)
-        fx = load(m)
-        out += [
-            d3(m, "objection", objection_on=o["id"])
-            for o in generated_objections(fx, State(fx, "later", 3))
-        ]
-    out += [d4(n) for n in INTENDED]
-    return out
+    return [d(m) for d in (d1, d2, d3) for m in ("1MNA", "GPC", "TPP")]
 
 
 def prompt_for(sc, mode="json"):
-    """The system prompt and the user prompt (instructions and digest), as a live run builds them."""
+    """The system prompt and the user prompt (instructions and digest) of a D3 scenario, as a live run builds them."""
     if mode != "json":
         raise ValueError("JSON mode only since Phase 4 (M55)")
     return prompt(sc["question"])

@@ -6,7 +6,8 @@ Usage:
   run_model.py run MODEL MOL OUT [--profile P] [--cores FIRST] [--seed N] [--variant NAME ...] [--claude-cli PATH]
       create OUT/MOL (it must not exist) and run it
   run_model.py resume MODEL MOL OUT [--claude-cli PATH]
-      reopen OUT/MOL with the same model, and its variants from the journal
+      reopen OUT/MOL with the same model, and its variants from the journal; also after a run that stopped with no
+      label (the model's endpoint down, a simulation's technical failure; M61)
   run_model.py warm MODEL | unload MODEL
       load a local model on the system Ollama with its num_ctx and keep-alive / unload it
 
@@ -28,7 +29,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 import shaker
-from shaker.agent import Orchestrator, Parameterization
+from shaker.agent import Orchestrator, Parameterization, Stopped
 from shaker.agent.deciders import LLMDecider
 from shaker.agent.llm import OLLAMA_DEFAULT, ModelClient
 
@@ -152,7 +153,10 @@ def main(args):
     variants.use(names)
     print(f"variants: {', '.join(names) or 'none'}")
     with parameterization:
-        summary = Orchestrator(parameterization, decider).run()
+        try:
+            summary = Orchestrator(parameterization, decider).run()
+        except Stopped as stop:
+            sys.exit(f"[{time.strftime('%H:%M:%S')}] stopped: {stop}")
     print(f"\n[{time.strftime('%H:%M:%S')}] done in {time.time() - t0:.0f} s")
     print(f"label: {summary['label']}\nmessage: {summary['message']}")
     for key in ("iterations", "itp", "itp_to_use", "decisions", "re_asks", "model"):

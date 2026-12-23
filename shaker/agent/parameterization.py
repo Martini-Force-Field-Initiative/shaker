@@ -5,9 +5,9 @@ One molecule's parameterization on disk: its folder, state, journal and lock
 - `parameterization.json`: the inputs (paths, SHA-256), the options, the
   hardware and the versions. Written once, when the folder is created.
 - `mapping.json`: the user's mapping, never changed (S01).
-- `state.json`: where the run is, every iteration's topology, the open
-  objections and the outcome. Written atomically after each completed step,
-  with the number of journal lines it covers.
+- `state.json`: where the run is, every iteration's topology and the
+  outcome. Written atomically after each completed step, with the number of
+  journal lines it covers.
 - `journal.jsonl`: one line per event, on disk as it happens.
 - `lock`: the process working on it; a second one refuses to start.
 - `aa/`, `cg/`, `replicates/`: the AA analysis, runSim's run folder, and one
@@ -142,7 +142,6 @@ class Parameterization:
             "schema": SCHEMA,
             "stage": "created",
             "topologies": [],
-            "objections": [],
             "outcome": None,
             "journal_lines": 0,
         }
