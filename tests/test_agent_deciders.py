@@ -371,6 +371,22 @@ class TestD1:
         ]
 
 
+class TestRepeatedAction:
+    def test_it_counts_once(self):
+        chain = Chain().run().run()
+        question = Question.at("D3", chain.policy)
+        id = chain.candidates.find("BCD").id
+        answer = {
+            "diagnosis": "-",
+            "actions": [
+                {"action": "add_angle", "target": id, "reason": reason}
+                for reason in ("first", "again")
+            ],
+        }
+        assert actions(question, answer) == [Action("add_angle", id, "first")]
+        assert question.policy.check(actions(question, answer)).ok
+
+
 class TestValidPart:  # M60: what is kept of a step refused twice
     def kept(self, chain, *step):
         """("add_angle", "ABC"), ...: the actions kept, as given."""

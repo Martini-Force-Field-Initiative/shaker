@@ -513,8 +513,15 @@ string, which can hold credentials.
      - The three models together made 81 calls instead of 200.
      - TPP's D03 crashed in 5 of 5 runs with a 1-3 bond in place of its angle A03, and in 0 of 3 with the angle as a
        term (the open rule question).
+     - Fixed after it: an action that a step lists twice counts once (a step of gpt-oss's LTRP was refused for it).
+   - *A candidate rule for that question (user, 2026-12-23,
+     `evals/phase4/results/2026-12-23_no_stand_in_near_180.md`):* a 1-3 bond may not stand in for a dihedral's angle
+     that came near 180° in the last run (R22, `no_stand_in_near_180` in `evals/phase4/variants.py`). On the saved runs
+     it refuses exactly the five steps that crashed. TPP with qwen4 and Opus ran without a crash; the label is the
+     same, and the failing terms are within the spread of the earlier rounds. *Kept as a candidate (user, 2026-12-23),*
+     logged as RC26, without the run on all six molecules: on the other five the saved questions don't change.
 8. **Comparisons 1–4** (about 10 h for 1 and 2, more for repeats and guard 2).
-9. **The hold-out check** (V), when the user starts it.
+9. **The hold-out check** (V), when the user starts it. Candidates so far: `no_stand_in_near_180` (RC26).
 10. **Results** in `evals/phase4/results/`. The deferred questions (comparisons 2 and 3) go to the user. A default
     model is proposed.
 

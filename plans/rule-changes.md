@@ -749,3 +749,41 @@ exit runs and step 8's 1MNA and TPP) `itp_to_use` names the same itp as their su
 `shaker_agent_work/phase4/u_check/`).
 
 **Hold-out.** Not run.
+
+## RC26. Candidate: no 1-3 bond in place of an angle that comes near 180° (2026-12-23, user)
+
+**A candidate for Phase 4's hold-out check (M59, `phase4-plan.md` V), not applied in `shaker/` or the skill.** It runs
+from `evals/phase4/variants.py` as `no_stand_in_near_180`.
+
+**What it would change** (R22; `policy.py`).
+
+| | now | with the candidate |
+|---|---|---|
+| a dihedral without one of its angles | allowed if a 1-3 bond or a constraint joins the angle's outer beads | the same, unless that angle came near 180° in the last run (its CG mean + 3 sd reaches 160°): then the angle itself has to be a term |
+| a dihedral that was already so before the step | – | not held against later steps |
+
+**Why.** A dihedral isn't defined when three of its beads are in line, and its forces grow without limit near there.
+A 1-3 bond is a weak guard against it: close to 180° the 1-3 distance hardly changes with the angle. A type-10 angle
+term does prevent it (R16), but only if the angle is a term. The last run shows whether the angle goes there; the AA
+doesn't, as the CG angle without a term can be much wider than its reference.
+
+**Test set.** In the saved runs (four rounds of Phase 4, and the baseline) a 1-3 bond stood in for an angle that
+reaches 140° in AA 11 times. The 5 with mean + 3 sd at 167° or more crashed (TPP, D03 through A03); the 6 at 154° or
+less were stable (1MNA, 2T).
+- A first form, no stand-in for any angle that reaches 140° in AA, was dropped: it would refuse 1MNA's stable steps,
+  the baseline's among them.
+- Of the 310 saved D3 answers, the candidate refuses the five steps that crashed and no other. No step of the
+  baseline changes.
+- **The run on all six molecules (guard 2) is left out (user):** on the other five, the 184 saved D3 questions are the
+  same with and without the candidate.
+
+| TPP, dev profile | crashes | failing terms | mean OC | label |
+|---|---|---|---|---|
+| qwen4: four rounds without → with | 2, 1, 2, 2 → 0 | 15, 13, 13, 12 → 13 | 0.726, 0.726, 0.734, 0.715 → 0.731 | not_acceptable → the same |
+| Opus: four rounds without → with | 0, 0, 0, 1 → 0 | 15, 15, 13, 9 → 11 | 0.748, 0.716, 0.733, 0.754 → 0.722 | not_acceptable → the same |
+
+It prevents the crash; the model of TPP isn't better for it (`evals/phase4/results/2026-12-23_no_stand_in_near_180.md`).
+The 160° comes from these 11 cases.
+
+**Hold-out.** Not run yet: it is one of the candidates of the check at the end of Phase 4. If it is kept, R22 in
+`rule-classification.md` changes too, which needs approval.

@@ -58,8 +58,11 @@ class Branch:
     def id(self, beads):
         return self.candidates.find(beads).id
 
-    def run(self, *terms, off=()):
-        """A run with the bonds, these terms, and the torsions in `off` not matching AA."""
+    def run(self, *terms, off=(), angles=()):
+        """
+        A run with the bonds, these terms, the torsions in `off` not matching AA, and other CG `angles`, as
+        ``{"A-B-C": (mean, sd)}``.
+        """
         top = Topology("MOL", self.start.beads)
         kinds = {2: "bond", 3: "angle", 4: "proper"}
         for beads in (*BONDS, *terms):
@@ -71,6 +74,7 @@ class Branch:
         set_angle_types(top, self.candidates, 1)
         cg = {kind: dict(found) for kind, found in AA.items()}
         cg["dihedrals"] |= {name: OFF[name] for name in off}
+        cg["angles"] |= {name: [(*values, 1)] for name, values in dict(angles).items()}
         comparison = compare_bonded(measured(**AA), measured(**cg))
         self.runs.append(Run(top, comparison, CLEAN))
         return self
@@ -161,3 +165,37 @@ class TestOneProperPerBond:  # comparison 2, R27 (user, 2026-12-21)
         assert "add_proper A-B-C-E" not in still.step()
         variants.use(["one_proper_per_step"])
         assert still.step() == ["add_proper A-B-C-E"]
+
+
+class TestNoStandInNear180:  # R22 (user, 2026-12-23)
+    """The 1-3 bond A-C stands in for the angle A-B-C of the torsion A-B-C-D."""
+
+    WIDE, NARROW = {"A-B-C": (130, 14)}, {"A-B-C": (130, 8)}  # mean + 3 sd: 172, 154
+
+    def test_an_angle_near_180_has_to_be_a_term(self):
+        branch = Branch().run().run("AC", "BCD", off=["A-B-C-D"], angles=self.WIDE)
+        proper = Action("add_proper", branch.id("ABCD"), "-")
+        angle = Action("add_angle", branch.id("ABC"), "-")
+        assert branch.policy.check([proper]).ok  # R22 as it is
+        variants.use(["no_stand_in_near_180"])
+        verdict = branch.policy.check([proper])
+        [finding] = verdict.errors
+        assert str(finding) == (
+            f"R22 A-B-C-D, A-B-C: the angle {angle.target} came near 180° in the last run, where a dihedral "
+            "through it is unstable; a 1-3 bond doesn't prevent that: the dihedral needs "
+            f"{angle.target} itself as a term"
+        )
+        assert verdict.topology is None
+        assert "add_proper" not in branch.policy.allowed(proper.target)
+        assert "add_proper A-B-C-D" not in branch.step()
+        assert branch.policy.check([angle, proper]).ok
+
+    def test_one_that_stays_away_may_be_replaced(self):
+        variants.use(["no_stand_in_near_180"])
+        branch = Branch().run().run("AC", "BCD", off=["A-B-C-D"], angles=self.NARROW)
+        assert branch.policy.check([Action("add_proper", branch.id("ABCD"), "-")]).ok
+
+    def test_a_dihedral_that_was_there_blocks_nothing(self):
+        variants.use(["no_stand_in_near_180"])
+        branch = Branch().run().run("AC", "BCD", "ABCD", angles=self.WIDE)
+        assert branch.policy.check([Action("add_angle", branch.id("BCE"), "-")]).ok

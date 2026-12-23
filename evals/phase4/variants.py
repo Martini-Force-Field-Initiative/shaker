@@ -18,11 +18,20 @@ finding.
   back two steps later and D02 failed again (results/2026-12-21_comparison2_one_proper.md).
 - **one_proper_per_bond** (comparison 2, R27; user, 2026-12-21): a central bond holds at most one proper. A step
   adds none on a bond that holds one, unless the same step removes it, and at most one per bond.
+- **no_stand_in_near_180** (R22, a candidate, RC26; user, 2026-12-23): R22 lets a 1-3 bond stand in for an angle of a
+  dihedral. Here it may not if the angle came near 180° in the last run (its CG mean + 3 sd reaches 160°): the
+  dihedral then needs the angle as a term. In the saved runs (4 rounds with the models, and the baseline) a 1-3 bond
+  stood in for an angle that reaches 140° in AA 11 times: the 5 with mean + 3 sd at 167° or more crashed (TPP), the 6
+  at 154° or less were stable (1MNA, 2T).
+  The AA doesn't tell them apart, so forbidding the stand-in for every angle that reaches 140° there would also refuse
+  the stable ones, the baseline's 1MNA among them.
 """
 
 from collections import defaultdict
 
 from shaker.agent.policy import Finding, Policy
+
+NEAR_180 = 160  # degrees, for the CG mean + 3 sd of an angle that isn't a term
 
 
 def _targets(policy, actions, name):
@@ -50,7 +59,7 @@ def _bond(candidate):
     return "-".join(candidate.beads[1:3])
 
 
-def one_proper_per_step(policy, actions):
+def one_proper_per_step(policy, actions, topology):
     """A finding for each central bond that gets more than one proper in this step."""
     return [
         Finding(
@@ -64,7 +73,7 @@ def one_proper_per_step(policy, actions):
     ]
 
 
-def one_proper_per_bond(policy, actions):
+def one_proper_per_bond(policy, actions, topology):
     """
     A finding for each central bond that this step gives a second proper: one beside a proper the topology
     keeps, or two at once.
@@ -92,13 +101,45 @@ def one_proper_per_bond(policy, actions):
     return found
 
 
+def _uncovered(topology):
+    """The dihedrals of a topology with an angle that isn't a term, as (dihedral, angle) beads."""
+    return {
+        (t.beads, beads)
+        for t in topology.terms
+        if len(t.beads) == 4
+        for beads in (t.beads[:3], t.beads[1:])
+        if topology.find(beads) is None
+    }
+
+
+def no_stand_in_near_180(policy, actions, topology):
+    """
+    A finding for each dihedral that this step leaves without one of its angles, if that angle came near 180° in the
+    last run. What was so before the step isn't held against it.
+    """
+    if topology is None:  # refused already
+        return []
+    found = []
+    for dihedral, beads in sorted(_uncovered(topology) - _uncovered(policy.topology)):
+        angle = policy.candidates.find(beads)
+        record = angle and policy._record(angle)
+        if record and record["mean"] + 3 * record["sd"] >= NEAR_180:
+            message = (
+                f"the angle {angle.id} came near 180° in the last run, where a dihedral through it is unstable; a 1-3 "
+                f"bond doesn't prevent that: the dihedral needs {angle.id} itself as a term"
+            )
+            found.append(Finding("R22", ["-".join(dihedral), angle.name], message))
+    return found
+
+
 VARIANTS = {
     "one_proper_per_step": one_proper_per_step,
     "one_proper_per_bond": one_proper_per_bond,
+    "no_stand_in_near_180": no_stand_in_near_180,
 }
 # Variants that also judge an action on its own, so that `Policy.allowed` (the RulesDecider's choice of a step's
 # kind and the digest's column) leaves out what they refuse. The others judge only a whole step.
-EACH_ACTION = {"one_proper_per_bond"}
+EACH_ACTION = {"one_proper_per_bond", "no_stand_in_near_180"}
 _RULES = Policy._check
 
 
@@ -112,7 +153,7 @@ def use(names):
             f
             for check, each in checks
             if whole_step or each
-            for f in check(self, actions)
+            for f in check(self, actions, verdict.topology)
         ]
         if found:
             verdict.errors += found

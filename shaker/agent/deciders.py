@@ -171,7 +171,8 @@ def _d3_schema(ids):
 def actions(question, answer):
     """
     The `Action`s of a D1–D3 answer: ``add_bond`` (D1) or ``add_angle`` (D2)
-    for every candidate included, the D3 actions without ``no_change``.
+    for every candidate included, the D3 actions without ``no_change``. An
+    action given twice counts once, with its first reason.
     """
     if question.point in ("D1", "D2"):
         name = "add_bond" if question.point == "D1" else "add_angle"
@@ -180,11 +181,12 @@ def actions(question, answer):
             for d in answer["decisions"]
             if d["include"]
         ]
-    return [
-        Action(a["action"], a["target"], a["reason"])
-        for a in answer["actions"]
-        if a["action"] != "no_change"
-    ]
+    found = {}
+    for a in answer["actions"]:
+        if a["action"] != "no_change":
+            action = Action(a["action"], a["target"], a["reason"])
+            found.setdefault((action.action, action.target), action)
+    return list(found.values())
 
 
 def answer_problems(question, answer):
