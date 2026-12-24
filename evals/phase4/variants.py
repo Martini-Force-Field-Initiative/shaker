@@ -25,10 +25,39 @@ finding.
   at 154° or less were stable (1MNA, 2T).
   The AA doesn't tell them apart, so forbidding the stand-in for every angle that reaches 140° there would also refuse
   the stable ones, the baseline's 1MNA among them.
+
+A prompt variant changes D3's instructions for the models instead, and nothing for the RulesDecider. It is tested on
+all six molecules before it is kept (guard 2), not on the hold-outs.
+
+- **exempt_pair** (comparison 1; user, 2026-12-23): an exempt close pair that the run holds too far apart can be what
+  makes other terms fail, and gets the angle across it, then a 1-3 bond. TPP's PYR3-THA2 is such a pair. In the saved
+  runs only Opus ever gave it the bond, twice: failing terms 19 to 15 and 19 to 9 in that step. In simulations (two
+  TPP runs per model) Opus followed the text and both runs passed; qwen4 didn't, in either.
+- **held_apart** (user, 2026-12-23): the same advice from code, instead of `exempt_pair`. The digest marks such a pair
+  HELD APART in the C3 column and has a section that says why it matters and lists its next step, checked by the policy:
+  the angle across it, with the skip-bead angles to remove for it, or the 1-3 bond. A molecule without such a pair gets
+  the package's prompt, unchanged. qwen4 had weighed the pair's angle against a skip-bead angle that excludes it, and
+  took the one marked FAILING; later it called the pair the key one, but found no action listed for it. In simulations
+  (two TPP runs per model) all four runs gave the pair its angle and its bond at once, and got stuck later.
+- **swap** (user, 2026-12-24): a failing pair or angle can have no allowed action because its skip-bead angle is refused
+  for the chain angles it spans (R30). If 1-3 bonds already hold the geometry of those chain angles, the digest lists the
+  whole swap, checked by the policy. TPP's THA1-P1 needs one, and then a 1-3 bond: only the two runs that passed made
+  both; the others softened angles around it, or removed a dihedral alone, which made more terms fail. A dihedral through
+  a removed angle that reaches 140° in AA goes too: `no_stand_in_near_180` reads the last run, where the angle's own term
+  still held it, and without the term it can open towards 180°. No swap is listed if it costs a dihedral that the last run
+  reproduces (1MNA's would), or while a pair is held apart without its 1-3 bond, since that comes first. In simulations
+  with `held_apart` (two TPP runs per model) all four runs made the swap and then the bond; three passed, one of them
+  qwen4's first, and the fourth missed on one dihedral (results/2026-12-24_comparison1_tpp.md).
 """
 
+import hashlib
+import math
 from collections import defaultdict
 
+from shaker.agent import digests
+from shaker.agent.build import ACTIONS, Action
+from shaker.agent.criteria import judge
+from shaker.agent.deciders import RulesDecider, reproduced, stuck
 from shaker.agent.policy import Finding, Policy
 
 NEAR_180 = 160  # degrees, for the CG mean + 3 sd of an angle that isn't a term
@@ -142,10 +171,288 @@ VARIANTS = {
 EACH_ACTION = {"one_proper_per_bond", "no_stand_in_near_180"}
 _RULES = Policy._check
 
+# Prompt variants: the (text, new text) pairs in D3's instructions. Like the prompts, they hold for every molecule.
+PROMPTS = {
+    "exempt_pair": [
+        (
+            "terms don't count in C3; don't chase them. A multimodal dihedral",
+            "terms don't count in C3; don't chase them for their own sake. A multimodal dihedral",
+        ),
+        (
+            '- "near the limit" passes, with a caveat in the report.\n',
+            """- An exempt pair tagged close_pair can still be what makes FAILING terms fail. Two beads joined through
+  one bead between them can repel each other at their AA distance. If the run holds them clearly further
+  apart than AA does (the CG mean above the AA mean by more than the AA spread), everything beyond them
+  is pushed out of place too. Treat such a pair as a FAILING term, and fix it early: first the angle
+  across it, then, if the next run still holds it too far apart, a 1-3 bond, which can keep it closer.
+  A skip-bead angle that spans the angle across the pair blocks both (R30): don't add one there, and if
+  one is in the topology, trade it for that angle.
+- "near the limit" passes, with a caveat in the report.
+""",
+        ),
+    ],
+}
+# Digest variants, which change what code writes about the molecule.
+DIGESTS = ["held_apart", "swap"]
+NAMES = [*VARIANTS, *PROMPTS, *DIGESTS]
+_PROMPT, _SHA256 = digests.prompt, digests.prompts_sha256
+_DIGEST, _STUCK = digests.digest, digests._stuck
+
+
+def _held_apart(policy):
+    """
+    The exempt close pairs with one bead between them that the last run holds further apart than AA by more than the AA
+    spread, as (pair, its record, the chain angles across it).
+    """
+    found, records = policy.candidates, digests._records(policy)
+    for c in found:
+        record = records.get(c.name)
+        if (
+            "close_pair" not in c.tags
+            or record is None
+            or not math.isfinite(record["oc"])
+            or policy.topology.is_inside_unit(c.beads)
+        ):
+            continue
+        across = [
+            a
+            for a in found
+            if a.kind == "angle"
+            and "skip_bead" not in a.tags
+            and {a.beads[0], a.beads[2]} == set(c.beads)
+        ]
+        exempt = judge(found, c, record, policy.kept[-1].topology)[0] == "exempt"
+        if across and exempt and record["mean"] - c.aa["mean"] > c.aa["sd"]:
+            yield c, record, across
+
+
+def _make_room(policy, angle, open_angles=False):
+    """
+    The step that adds an angle and removes what is in its way: the angles on the same geometry (R30), then the
+    dihedrals that would lose an angle (R22); with `open_angles`, also every dihedral through a removed angle that
+    reaches 140° in AA. As (the angles, the dihedrals, the policy's verdict).
+    """
+    found, topology = policy.candidates, policy.topology
+
+    def check(removed):
+        step = [Action("add_angle", angle.id, "?")]
+        return policy.check(step + [Action("remove_term", c.id, "?") for c in removed])
+
+    def named(verdict, rule, first):
+        """The candidates of the topology that this rule's findings name (only the first of each, or all)."""
+        names = dict.fromkeys(
+            name
+            for f in verdict.errors
+            if f.rule == rule
+            for name in (f.terms[:1] if first else f.terms)
+        )
+        terms = [found.find(name.split("-")) for name in names]
+        return [c for c in terms if c is not None and topology.find(c.beads)]
+
+    verdict, dihedrals = check([]), []
+    angles = sorted(named(verdict, "R30", first=False), key=lambda c: c.id)
+    if angles:
+        verdict = check(angles)
+        dihedrals = named(verdict, "R22", first=True)
+    if open_angles:
+        through = [
+            found.find(term.beads)
+            for a in angles
+            if "reaches_140" in a.tags
+            for term in topology.dihedrals_through(a.beads)
+        ]
+        dihedrals += [c for c in through if c is not None and c not in dihedrals]
+    if dihedrals:
+        verdict = check(angles + dihedrals)
+    return angles, dihedrals, verdict
+
+
+def _pair_step(policy, pair, across):
+    """The next step for a pair held apart, as the digest says it; only steps the policy accepts are proposed."""
+    found, topology, allowed = (
+        policy.candidates,
+        policy.topology,
+        policy.allowed(pair.id),
+    )
+    if topology.find(pair.beads) is not None:
+        return f"it has its 1-3 bond; allowed on it: {', '.join(allowed) or 'nothing'}"
+    if "add_1_3_bond" in allowed:
+        return f"add_1_3_bond {pair.id}. An angle across it was tried, or its k capped, and didn't hold it"
+    if any(topology.find(a.beads) for a in across):
+        return (
+            "the angle across it is in the topology, and a 1-3 bond isn't allowed yet"
+        )
+    angle = min(across, key=lambda a: (a.aa["sd"], a.id))
+    spanning = [
+        x
+        for x in found
+        if "skip_bead" in x.tags and x.kind == "angle" and angle in found.spanned(x)
+    ]
+    present, lost, verdict = _make_room(policy, angle)
+    text = f"add_angle {angle.id} {angle.name}, the angle across it"
+    if not verdict.ok:
+        return f"{text}, is refused: {'; '.join(map(str, verdict.errors))}"
+    if present:
+        text += f", with {', '.join(f'remove_term {x.id}' for x in present)} in the same step: they span it (R30)"
+    if lost:
+        text += f"; and remove_term {', remove_term '.join(c.id for c in lost)}, which would lose an angle"
+    if others := [x.id for x in spanning if "add_angle" in policy.allowed(x.id)]:
+        text += f". Don't add {', '.join(others)}: the same geometry, so they would block it (R30)"
+    return text
+
+
+def _mark_held_apart(text, policy):
+    """The digest with these pairs marked in the C3 column."""
+    for c, _, _ in _held_apart(policy):
+        row = next(
+            line
+            for line in text.splitlines()
+            if line.startswith(f"| {c.id} | pair |") and "exempt: " in line
+        )
+        text = text.replace(row, row.replace("exempt: ", "HELD APART, exempt: ", 1))
+    return text
+
+
+HELD_APART = (
+    "Pairs HELD APART: exempt close pairs of two beads joined through one bead between them. The run holds them further "
+    "apart than AA by more than the AA spread, so everything beyond them is pushed out of place too, and that can be "
+    "what makes FAILING terms fail. They are the exception to not chasing exempt terms: treat each as a FAILING term "
+    "and fix it first, even if its step rules out a skip-bead angle that is FAILING. First comes the angle across the "
+    "pair, then, if the next run still holds it too far apart, a 1-3 bond, which can keep it closer. The next step for "
+    "each, checked by code:"
+)
+
+
+def _list_held_apart(policy):
+    """The section with each pair's step."""
+    lines = [
+        f"- {c.id} {c.name} (AA {digests._pm(c.aa, 2)} Å, CG {digests._pm(r, 2)} Å): {_pair_step(policy, c, across)}."
+        for c, r, across in _held_apart(policy)
+    ]
+    return "\n".join([HELD_APART, *lines]) if lines else ""
+
+
+def _swaps(policy):
+    """
+    The swaps for the failing terms without an allowed action, worst overlap first, as (the skip-bead angle to add, the
+    failing terms the fix order wants it for, the chain angles to remove, the 1-3 bonds that hold their geometry, the
+    dihedrals that go with them). Only steps the policy accepts, and none that costs a dihedral the last run reproduces.
+    """
+    found, topology = policy.candidates, policy.topology
+    if any(topology.find(c.beads) is None for c, _, _ in _held_apart(policy)):
+        return []
+    records, wanted = digests._records(policy), defaultdict(list)
+    for c in stuck(policy):
+        plan = RulesDecider()._first(policy, c, records, lambda _: ACTIONS, "failing")
+        if [a.action for a in plan] == ["add_angle"]:
+            wanted[plan[0].target].append(c)
+    swaps = []
+    for target, terms in wanted.items():
+        angle = found[target]
+        if "skip_bead" not in angle.tags:
+            continue
+        angles, dihedrals, verdict = _make_room(policy, angle, open_angles=True)
+        ends = [(a.beads[0], a.beads[2]) for a in angles]
+        costs = any(reproduced(records[c.name]) for c in dihedrals)
+        if angles and verdict.ok and all(map(topology.find, ends)) and not costs:
+            swaps.append((angle, terms, angles, [*map(found.find, ends)], dihedrals))
+    return swaps
+
+
+SWAPS = (
+    "Swaps: each failing term below needs a skip-bead angle, which is refused on its own because chain angles in the "
+    "topology fix the same geometry (R30). Those chain angles can make way, even if the run reproduces them: 1-3 bonds "
+    "in the topology already hold their geometry. A swap counts as an addition, so it comes before refinements "
+    "(scale_k) and before removing a dihedral alone. Put all the actions of a swap in one step. If a pair still fails in "
+    "the run after its swap, a 1-3 bond on it is allowed then. The swaps, each accepted by the policy as a whole step:"
+)
+
+
+def _list_swaps(policy):
+    """The section with each swap."""
+    lines = []
+    for angle, terms, angles, bonds, dihedrals in _swaps(policy):
+        step = [
+            f"add_angle {angle.id}",
+            *(f"remove_term {c.id}" for c in angles + dihedrals),
+        ]
+        text = (
+            f"- for {', '.join(f'{c.id} {c.name}' for c in terms)}: {', '.join(step)}. "
+        )
+        text += f"{', '.join(b.id for b in bonds)} hold{'s' * (len(bonds) == 1)} the geometry of "
+        text += ", ".join(a.id for a in angles)
+        if dihedrals:
+            text += (
+                f"; {', '.join(d.id for d in dihedrals)} run{'s' * (len(dihedrals) == 1)} through a removed angle that "
+                "can open towards 180°, where a dihedral is unstable"
+            )
+        lines.append(text + ".")
+    return "\n".join([SWAPS, *lines]) if lines else ""
+
+
+def _mark_swaps(text, policy):
+    """The digest with "in a swap" as the allowed action of each angle that a swap adds."""
+    for angle, *_ in _swaps(policy):
+        row = next(
+            line
+            for line in text.splitlines()
+            if line.startswith(f"| {angle.id} | angle |")
+        )
+        if row.endswith("| - |"):
+            text = text.replace(row, row[:-3] + "add_angle, in a swap (see Swaps) |", 1)
+    return text
+
+
+def _use_digests(names):
+    """The digest with these variants' marks, and their sections before the one on failing terms without an action."""
+    marks = {"held_apart": _mark_held_apart, "swap": _mark_swaps}
+    sections = {"held_apart": _list_held_apart, "swap": _list_swaps}
+
+    def digest(question):
+        text = _DIGEST(question)
+        for name in names:
+            text = marks[name](text, question.policy)
+        return text
+
+    def listed(policy, records, failing):
+        parts = [sections[name](policy) for name in names] if records else []
+        return "\n\n".join(
+            part for part in (*parts, _STUCK(policy, records, failing)) if part
+        )
+
+    digests.digest = digest if names else _DIGEST
+    digests._stuck = listed if names else _STUCK
+
+
+def _use_prompts(names):
+    """The prompt with these variants' texts, and a hash that tells it from the package's."""
+    changes = [change for name in names for change in PROMPTS[name]]
+
+    def prompt(question):
+        system, user = _PROMPT(question)
+        for text, new in changes:
+            if user.count(text) != 1:
+                raise ValueError(
+                    f"D3's instructions don't hold this text once: {text!r}"
+                )
+            user = user.replace(text, new)
+        return system, user
+
+    def prompts_sha256():
+        return hashlib.sha256(f"{_SHA256()} {changes}".encode()).hexdigest()
+
+    digests.prompt = prompt if changes else _PROMPT
+    digests.prompts_sha256 = prompts_sha256 if changes else _SHA256
+
 
 def use(names):
-    """Apply these variants to every `Policy` in this process; an empty list restores the rules."""
-    checks = [(VARIANTS[name], name in EACH_ACTION) for name in names]
+    """
+    Apply these variants in this process, to every `Policy` or to every D3 prompt; an empty list restores the rules,
+    the package's prompt and its digest.
+    """
+    _use_prompts([name for name in names if name in PROMPTS])
+    _use_digests([name for name in DIGESTS if name in names])
+    checks = [(VARIANTS[n], n in EACH_ACTION) for n in names if n in VARIANTS]
 
     def _check(self, actions, whole_step):
         verdict = _RULES(self, actions, whole_step)

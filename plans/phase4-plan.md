@@ -520,8 +520,28 @@ string, which can hold credentials.
      it refuses exactly the five steps that crashed. TPP with qwen4 and Opus ran without a crash; the label is the
      same, and the failing terms are within the spread of the earlier rounds. *Kept as a candidate (user, 2026-12-23),*
      logged as RC26, without the run on all six molecules: on the other five the saved questions don't change.
+   - *Comparison 1 on TPP, ahead of step 8 (user, 2026-12-23 and 24,
+     `evals/phase4/results/2026-12-24_comparison1_tpp.md`):* three candidates in `evals/phase4/variants.py`, two runs
+     per model each, all with RC26:
+     - `exempt_pair` (a paragraph in D3's prompt): Opus passed twice, qwen4 didn't follow it.
+     - `held_apart` (the same from code, in the digest): both models followed it, and no run passed.
+     - `swap` (code lists the whole swap when a skip-bead angle is refused only for chain angles whose geometry 1-3
+       bonds hold), with `held_apart`: 3 of 4 passed, one of them qwen4's first pass of TPP. The fourth missed on one
+       dihedral, OC 0.639 for a limit of 0.65.
+     - The other five molecules' saved questions don't change with `held_apart` and `swap`.
+     - *On hold (user, 2026-12-24): `held_apart` and `swap` stay out of the package's digest until more molecules have
+       tested them.* Only TPP has so far. Then, if they hold up:
+       - Look first at whether a new molecule has such a pair or swap at all, and whether the listed step helped: the
+         models took a listed swap every time, so a bad one would be followed too.
+       - Move both from `evals/phase4/variants.py` into `shaker/agent/digests.py`, with their tests, and check that
+         every saved question gets the same text as with the variants. `exempt_pair` is dropped: qwen4 didn't follow it,
+         and `held_apart` says the same.
+       - `no_stand_in_near_180` (RC26) stays a candidate of its own. All the runs above had it on, so the two haven't
+         been run without it.
+       - Known slip: in 2 of 48 replayed answers qwen4 left out a swap's dihedral, and the policy accepts that.
 8. **Comparisons 1–4** (about 10 h for 1 and 2, more for repeats and guard 2).
-9. **The hold-out check** (V), when the user starts it. Candidates so far: `no_stand_in_near_180` (RC26).
+9. **The hold-out check** (V), when the user starts it. Candidates so far: `no_stand_in_near_180` (RC26);
+   `held_apart` and `swap` are on hold (step 7).
 10. **Results** in `evals/phase4/results/`. The deferred questions (comparisons 2 and 3) go to the user. A default
     model is proposed.
 

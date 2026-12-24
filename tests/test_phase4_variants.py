@@ -4,6 +4,7 @@ A-B-C branches at C into D and E, so the torsions A-B-C-D and A-B-C-E share the 
 """
 
 import importlib.util
+import re
 from itertools import combinations
 from pathlib import Path
 
@@ -11,7 +12,7 @@ import pytest
 from agent_test_data import measured, survey_of
 
 from shaker import compare_bonded
-from shaker.agent import Candidates, Policy, Run, Topology
+from shaker.agent import Candidates, Policy, Run, Topology, digests
 from shaker.agent.build import Action, estimate, set_angle_types
 from shaker.agent.deciders import Question, RulesDecider
 
@@ -58,9 +59,9 @@ class Branch:
     def id(self, beads):
         return self.candidates.find(beads).id
 
-    def run(self, *terms, off=(), angles=()):
+    def run(self, *terms, off=(), angles=(), pairs=()):
         """
-        A run with the bonds, these terms, the torsions in `off` not matching AA, and other CG `angles`, as
+        A run with the bonds, these terms, the torsions in `off` not matching AA, and other CG `angles` and `pairs`, as
         ``{"A-B-C": (mean, sd)}``.
         """
         top = Topology("MOL", self.start.beads)
@@ -75,6 +76,7 @@ class Branch:
         cg = {kind: dict(found) for kind, found in AA.items()}
         cg["dihedrals"] |= {name: OFF[name] for name in off}
         cg["angles"] |= {name: [(*values, 1)] for name, values in dict(angles).items()}
+        cg["distances"] |= {n: [(*values, 1)] for n, values in dict(pairs).items()}
         comparison = compare_bonded(measured(**AA), measured(**cg))
         self.runs.append(Run(top, comparison, CLEAN))
         return self
@@ -199,3 +201,171 @@ class TestNoStandInNear180:  # R22 (user, 2026-12-23)
         variants.use(["no_stand_in_near_180"])
         branch = Branch().run().run("AC", "BCD", "ABCD", angles=self.WIDE)
         assert branch.policy.check([Action("add_angle", branch.id("BCE"), "-")]).ok
+
+
+class TestPromptVariants:
+    @pytest.mark.parametrize("name", variants.PROMPTS)
+    def test_the_text_is_changed_and_restored(self, name):
+        question = Question.at("D3", Branch().run().run(off=BOTH_OFF).policy)
+        before, sha = digests.prompt(question), digests.prompts_sha256()
+        variants.use([name])
+        system, user = digests.prompt(question)
+        assert system == before[0]
+        for text, new in variants.PROMPTS[name]:
+            assert text in before[1] and new in user
+        assert user.endswith(digests.digest(question))
+        assert digests.prompts_sha256() != sha
+        variants.use([])
+        assert digests.prompt(question) == before and digests.prompts_sha256() == sha
+
+    @pytest.mark.parametrize("name", variants.PROMPTS)
+    def test_it_is_the_same_for_every_molecule(self, name):
+        for _, new in variants.PROMPTS[name]:
+            assert not re.search(r"\b[PAD][0-9]{2,}\b", new)  # no candidate ID
+            assert not re.search(r"\b[A-Z]{2,}[0-9]+\b(?!\))", new)  # nor a bead name
+            for word in ("divide", "skill", "orchestrator", "survey"):
+                assert word not in new.lower()
+            assert max(len(line) for line in new.splitlines()) <= 105
+
+
+class TestHeldApart:  # comparison 1, as code in the digest
+    """A-C is an exempt close pair around B; the skip-bead angle A-C-D spans A-B-C, the angle across it."""
+
+    FAR, NEAR = {"A-C": (6.5, 0.3)}, {"A-C": (4.4, 0.3)}
+    SECTION = "Pairs HELD APART"
+
+    @pytest.fixture(autouse=True)
+    def close_pair(self, monkeypatch):
+        monkeypatch.setitem(AA["distances"], "A-C", [(4.0, 0.15, 1), (4.9, 0.15, 1)])
+        monkeypatch.setitem(AA["angles"], "A-C-D", [(90, 8, 1)])
+
+    def shown(self, branch):
+        """The user prompt with the variant, and the step its section gives for the pair, or None."""
+        variants.use(["held_apart"])
+        user = digests.prompt(Question.at("D3", branch.policy))[1]
+        section = [p for p in user.split("\n\n") if p.startswith(self.SECTION)]
+        if not section:
+            return user, None
+        [line] = section[0].splitlines()[1:]
+        assert line.startswith(f"- {branch.id('AC')} A-C (AA 4.45 ")
+        return user, line.split("Å): ")[1]
+
+    def passes(self, branch, *step):
+        return branch.policy.check([Action(a, branch.id(b), "-") for a, b in step]).ok
+
+    def test_the_angle_across_it_comes_first(self):
+        branch = Branch().run().run(pairs=self.FAR)
+        user, step = self.shown(branch)
+        abc, acd = branch.id("ABC"), branch.id("ACD")
+        assert step.startswith(f"add_angle {abc} A-B-C, the angle across it")
+        assert f"Don't add {acd}" in step
+        [row] = [x for x in user.splitlines() if x.startswith(f"| {branch.id('AC')} |")]
+        assert "HELD APART, exempt: " in row
+        assert self.passes(branch, ("add_angle", "ABC"))
+
+    def test_a_skip_bead_angle_makes_way_for_it(self):
+        branch = Branch().run().run("ACD", pairs=self.FAR)
+        _, step = self.shown(branch)
+        assert f"with remove_term {branch.id('ACD')} in the same step" in step
+        assert not self.passes(branch, ("add_angle", "ABC"))
+        assert self.passes(branch, ("add_angle", "ABC"), ("remove_term", "ACD"))
+
+    def test_the_bond_once_the_angle_was_tried(self):
+        branch = Branch().run().run("ABC", pairs=self.FAR)
+        _, step = self.shown(branch)
+        assert step.startswith(f"add_1_3_bond {branch.id('AC')}")
+        assert self.passes(branch, ("add_1_3_bond", "AC"))
+
+    def test_without_such_a_pair_the_prompt_is_the_package_s(self):
+        branch = Branch().run().run(off=BOTH_OFF, pairs=self.NEAR)
+        question = Question.at("D3", branch.policy)
+        before = digests.prompt(question)
+        assert self.shown(branch) == (before[1], None)
+        assert digests.prompt(question) == before
+
+    def test_it_is_undone(self):
+        question = Question.at("D3", Branch().run().run(pairs=self.FAR).policy)
+        before = digests.prompt(question)
+        variants.use(["held_apart"])
+        assert self.SECTION in digests.prompt(question)[1]
+        variants.use([])
+        assert digests.prompt(question) == before
+
+    def test_it_says_nothing_of_one_molecule(self):
+        assert not re.search(r"\b[PAD][0-9]{2,}\b", variants.HELD_APART)
+        assert not re.search(r"\b[A-Z]{2,}[0-9]+\b", variants.HELD_APART)
+
+
+ACD_OFF = {"A-C-D": (120, 8)}
+
+
+class TestSwap:  # comparison 1: what blocks a failing term's skip-bead angle makes way for it
+    """The skip-bead angle A-C-D fails; it spans A-B-C, which is a term, and the 1-3 bond A-C holds that one's geometry."""
+
+    @pytest.fixture(autouse=True)
+    def skip_bead_angle(self, monkeypatch):
+        monkeypatch.setitem(AA["distances"], "A-C", [(5.0, 0.2, 1)])
+        monkeypatch.setitem(AA["angles"], "A-C-D", [(90, 8, 1)])
+
+    def shown(self, branch, *also):
+        """The user prompt with the variant, and the lines of its section, without the text above them."""
+        variants.use(["swap", *also])
+        user = digests.prompt(Question.at("D3", branch.policy))[1]
+        section = [p for p in user.split("\n\n") if p.startswith("Swaps: ")]
+        return user, section[0].splitlines()[1:] if section else []
+
+    def test_it_lists_the_whole_step(self):
+        branch = Branch().run().run("ABC", "AC", angles=ACD_OFF)
+        user, [line] = self.shown(branch)
+        abc, acd, ac = map(branch.id, ("ABC", "ACD", "AC"))
+        assert line == (
+            f"- for {acd} A-C-D: add_angle {acd}, remove_term {abc}. {ac} holds the geometry of {abc}."
+        )
+        [row] = [x for x in user.splitlines() if x.startswith(f"| {acd} | angle |")]
+        assert row.endswith("| add_angle, in a swap (see Swaps) |")
+        add, remove = Action("add_angle", acd, "-"), Action("remove_term", abc, "-")
+        assert not branch.policy.check([add]).ok
+        assert branch.policy.check([add, remove]).ok
+
+    def test_not_without_the_1_3_bond(self):
+        branch = Branch().run().run("ABC", angles=ACD_OFF)
+        before = digests.prompt(Question.at("D3", branch.policy))[1]
+        assert self.shown(branch) == (before, [])
+
+    @pytest.mark.parametrize(("off", "swaps"), [(["A-B-C-D"], 1), ([], 0)])
+    def test_a_dihedral_goes_with_an_angle_that_reaches_140(
+        self, monkeypatch, off, swaps
+    ):
+        """It is removed if it fails; if the run reproduces it, the swap would cost it and isn't listed."""
+        monkeypatch.setitem(AA["angles"], "A-B-C", [(125, 12, 1)])
+        terms = ("ABC", "BCD", "AC", "BD", "ABCD")
+        branch = Branch().run().run(*terms, off=off, angles=ACD_OFF)
+        _, lines = self.shown(branch)
+        assert len(lines) == swaps
+        if swaps:
+            assert f"remove_term {branch.id('ABCD')}." in lines[0]
+            assert "can open towards 180°" in lines[0]
+
+    def test_a_pair_held_apart_comes_first(self, monkeypatch):
+        """Here B-D is an exempt close pair around C, held apart; with its 1-3 bond in place the swap is listed."""
+        monkeypatch.setitem(AA["distances"], "B-D", [(4.0, 0.15, 1), (4.9, 0.15, 1)])
+        apart = {"B-D": (6.5, 0.3)}
+        branch = Branch().run().run("ABC", "AC", angles=ACD_OFF, pairs=apart)
+        user, lines = self.shown(branch, "held_apart")
+        assert not lines and "Pairs HELD APART" in user
+        branch.run("ABC", "AC", "BCD", "BD", angles=ACD_OFF, pairs=apart)
+        user, lines = self.shown(branch, "held_apart")
+        assert len(lines) == 1
+        assert user.index("Pairs HELD APART") < user.index("Swaps: ")
+
+    def test_it_is_undone(self):
+        branch = Branch().run().run("ABC", "AC", angles=ACD_OFF)
+        question = Question.at("D3", branch.policy)
+        before = digests.prompt(question)
+        assert self.shown(branch)[1]
+        variants.use([])
+        assert digests.prompt(question) == before
+
+    def test_it_says_nothing_of_one_molecule(self):
+        assert not re.search(r"\b[PAD][0-9]{2,}\b", variants.SWAPS)
+        assert not re.search(r"\b[A-Z]{2,}[0-9]+\b", variants.SWAPS)

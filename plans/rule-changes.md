@@ -785,5 +785,10 @@ less were stable (1MNA, 2T).
 It prevents the crash; the model of TPP isn't better for it (`evals/phase4/results/2026-12-23_no_stand_in_near_180.md`).
 The 160° comes from these 11 cases.
 
+**Weaker than it looked (2026-12-23, `evals/phase4/results/2026-12-24_comparison1_tpp.md`).** Of eight more TPP runs with
+the candidate, one crashed: a 1-3 bond stood in for A05 at mean + 3 sd 155°, under the limit, and the angle drifted to
+166° before the crash. The cause isn't confirmed: the crash frames don't show A05 near 180°, and later iterations were
+stable with it at 168–173°. Four more TPP runs (2026-12-24) had no crash. The hold-out check has to weigh this.
+
 **Hold-out.** Not run yet: it is one of the candidates of the check at the end of Phase 4. If it is kept, R22 in
 `rule-classification.md` changes too, which needs approval.

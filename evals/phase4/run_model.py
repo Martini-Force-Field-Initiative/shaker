@@ -186,7 +186,7 @@ def parse(argv):
             )
             sub.add_argument("--seed", type=int, default=0, help="local models only")
             sub.add_argument(
-                "--variant", action="append", default=[], choices=variants.VARIANTS
+                "--variant", action="append", default=[], choices=variants.NAMES
             )
     return parser.parse_args(argv)
 
