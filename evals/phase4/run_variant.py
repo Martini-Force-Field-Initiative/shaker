@@ -71,9 +71,8 @@ if __name__ == "__main__":
     args = [a for a in args if a != "--resume"]
     if len(args) < 2 or args[0] not in run_exit.CORES or (not resume and len(args) < 3):
         sys.exit(__doc__)
-    unknown = [n for n in args[2:] if n not in variants.VARIANTS]
+    known = [*variants.VARIANTS, *variants.CHANGES]  # the others only reach a model
+    unknown = [n for n in args[2:] if n not in known]
     if unknown:
-        sys.exit(
-            f"unknown variants: {', '.join(unknown)}; known: {', '.join(variants.VARIANTS)}"
-        )
+        sys.exit(f"unknown variants: {', '.join(unknown)}; known: {', '.join(known)}")
     main(args[0], args[1], args[2:], resume)

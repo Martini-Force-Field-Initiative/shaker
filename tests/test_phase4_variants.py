@@ -7,6 +7,7 @@ import importlib.util
 import re
 from itertools import combinations
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from agent_test_data import measured, survey_of
@@ -14,7 +15,9 @@ from agent_test_data import measured, survey_of
 from shaker import compare_bonded
 from shaker.agent import Candidates, Policy, Run, Topology, digests
 from shaker.agent.build import Action, estimate, set_angle_types
+from shaker.agent.criteria import criteria
 from shaker.agent.deciders import Question, RulesDecider
+from shaker.agent.orchestrator import Orchestrator
 
 SPEC = importlib.util.spec_from_file_location(
     "phase4_variants", Path(__file__).parents[1] / "evals" / "phase4" / "variants.py"
@@ -369,3 +372,111 @@ class TestSwap:  # comparison 1: what blocks a failing term's skip-bead angle ma
     def test_it_says_nothing_of_one_molecule(self):
         assert not re.search(r"\b[PAD][0-9]{2,}\b", variants.SWAPS)
         assert not re.search(r"\b[A-Z]{2,}[0-9]+\b", variants.SWAPS)
+
+
+@pytest.fixture
+def capped(monkeypatch):
+    """A-B-C stiff in AA (sd 2°), so its k is at the cap (R17), and too wide in a CG run with `WIDE`."""
+    monkeypatch.setitem(AA["angles"], "A-B-C", [(100, 2, 1)])
+
+
+WIDE = {"A-B-C": (100, 7)}
+
+
+class TestBondAcrossCappedAngle:  # the fix order, R38 (user, 2026-12-24)
+    NAME = "bond_across_capped_angle"
+
+    def test_the_rules_have_nothing_left_without_it(self, capped):
+        branch = Branch().run().run(*ANGLES, angles=WIDE)
+        assert branch.policy.topology.find(tuple("ABC")).capped_from is not None
+        assert branch.step() == []
+
+    def test_a_failing_capped_angle_gets_the_1_3_bond_across_it(self, capped):
+        variants.use([self.NAME])
+        branch = Branch().run().run(*ANGLES, angles=WIDE)
+        assert branch.step() == ["add_1_3_bond A-C"]
+
+    def test_not_if_the_angle_passes_or_its_k_is_below_the_cap(self, capped):
+        variants.use([self.NAME])
+        assert Branch().run().run(*ANGLES).step() == []
+        other = Branch().run().run(*ANGLES, angles={"B-C-D": (105, 30)})
+        assert other.step() == ["scale_k B-C-D"]  # the fix order comes first
+
+    def test_not_twice(self, capped):
+        variants.use([self.NAME])
+        branch = Branch().run().run(*ANGLES, "AC", angles=WIDE)
+        assert "add_1_3_bond A-C" not in branch.step()
+
+    def test_use_nothing_restores_the_fix_order(self, capped):
+        variants.use([self.NAME])
+        variants.use([])
+        assert Branch().run().run(*ANGLES, angles=WIDE).step() == []
+
+
+class TestAngleHeldByDistances:  # C3 (user, 2026-12-24)
+    NAME = "angle_held_by_distances"
+
+    @staticmethod
+    def outcome(branch, changes_left=False):
+        """The orchestrator's outcome after the branch's last run."""
+        there = SimpleNamespace(
+            candidates=branch.candidates,
+            start=branch.start,
+            runs=branch.runs,
+            gates=[],
+            state={"rerun_sets": []},
+            p=SimpleNamespace(info={"profile": "dev"}),
+        )
+        checks = {c.id: c for c in Orchestrator._outcome(there, changes_left).checks}
+        return checks["C3"]
+
+    @staticmethod
+    def settled(branch):
+        return variants.settled_angles(branch.candidates, branch.start, branch.runs)
+
+    def tried(self, **cg):
+        """The 1-3 bond was tried beside the capped angle, and the angle still fails."""
+        branch = Branch().run().run(*ANGLES, angles=WIDE)
+        return branch.run(*ANGLES, "AC", **{"angles": WIDE, **cg})
+
+    def test_it_fails_without_the_candidate(self, capped):
+        check = self.outcome(self.tried())
+        assert (check.status, check.terms) == ("fail", ["A-B-C"])
+
+    def test_a_caveat_when_its_distances_pass_and_nothing_is_left(self, capped):
+        variants.use([self.NAME])
+        check = self.outcome(self.tried())
+        assert check.status == "pass_justified" and check.passed
+        [caveat] = [c for c in check.caveats if c.startswith("A-B-C ")]
+        assert "its three distances pass, and no allowed change is left" in caveat
+
+    def test_not_while_the_1_3_bond_is_allowed(self, capped):
+        variants.use([self.NAME])
+        branch = Branch().run().run(*ANGLES, angles=WIDE)
+        assert "add_1_3_bond" in branch.policy.allowed(branch.id("AC"))
+        assert self.settled(branch) == set()
+        assert self.outcome(branch).status == "fail"
+
+    def test_not_if_one_of_its_distances_fails(self, capped):
+        variants.use([self.NAME])
+        branch = self.tried(pairs={"A-C": (6.0, 0.5)})
+        assert self.settled(branch) == set()
+        assert self.outcome(branch).status == "fail"
+
+    def test_another_failing_term_still_fails(self, capped):
+        variants.use([self.NAME])
+        check = self.outcome(self.tried(angles={**WIDE, "B-C-D": (140, 8)}))
+        assert (check.status, check.terms) == ("fail", ["B-C-D"])
+        assert any(c.startswith("A-B-C ") for c in check.caveats)
+
+    def test_only_the_outcome_changes(self, capped):
+        variants.use([self.NAME])
+        branch = self.tried()
+        self.outcome(branch)
+        c3 = criteria(branch.candidates, branch.runs)[2]
+        assert (c3.status, c3.terms) == ("fail", ["A-B-C"])  # the decider's view
+
+    def test_use_nothing_restores_the_criterion(self, capped):
+        variants.use([self.NAME])
+        variants.use([])
+        assert self.outcome(self.tried()).status == "fail"

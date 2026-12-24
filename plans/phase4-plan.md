@@ -539,9 +539,33 @@ string, which can hold credentials.
        - `no_stand_in_near_180` (RC26) stays a candidate of its own. All the runs above had it on, so the two haven't
          been run without it.
        - Known slip: in 2 of 48 replayed answers qwen4 left out a swap's dihedral, and the policy accepts that.
-8. **Comparisons 1–4** (about 10 h for 1 and 2, more for repeats and guard 2).
-9. **The hold-out check** (V), when the user starts it. Candidates so far: `no_stand_in_near_180` (RC26);
-   `held_apart` and `swap` are on hold (step 7).
+8. **Comparisons 1–4** (about 10 h for 1 and 2, more for repeats and guard 2). *2026-12-24, from saved runs
+   (`evals/phase4/results/2026-12-24_comparisons_2_to_4.md`); comparison 1 is under step 7:*
+   - *Comparison 2, the prompt arm:* in TPP D04 failed in all 34 stable runs that held D02 and D04 with comparison 1's
+     1-3 bonds, and passed in 19 of 20 with D02 alone. The prompt variant `two_propers` (of two propers on one central
+     bond, the one whose dihedral fails goes) was replayed on saved questions: Opus followed it in 37 of 37, qwen4 in 31.
+     It also changed qwen4's steps on other molecules, so it isn't kept as it is. The same advice in the digest, only
+     where it applies, is on hold with `held_apart` and `swap`.
+   - *Comparison 3:* 1MNA's ARO2-CO1-ARO3 failed in all 104 stable runs. The run reproduces the three distances that fix
+     it, so nothing allowed can move it. The user chose to test a justified pass in C3 for such an angle:
+     `angle_held_by_distances` (RC28).
+   - *2T:* its two failing angles, k at the cap, failed in 24 of 24 stable runs without a 1-3 bond across them and passed
+     in 10 of 10 with it. The user chose to test it in the fix order: `bond_across_capped_angle` (RC27).
+   - *Both on 1MNA and 2T with the RulesDecider* (`evals/phase4/results/2026-12-24_two_rule_candidates.md`): both end
+     `accepted_with_caveats` instead of `not_acceptable`. 2T's model is better (mean OC 0.825 to 0.897); 1MNA's is the
+     same, only the verdict changes.
+   - *On hold (user, 2026-12-24): RC27 and RC28 stay candidates until more molecules have tested them, as `held_apart`
+     and `swap` (step 7).* One run each so far, and on the saved runs of the other four molecules neither acts. Then:
+     - Look first at whether a new molecule has such an angle at all: one with k at the cap and a 1-3 bond still allowed
+       (RC27), or one whose three distances pass with nothing left to try (RC28).
+     - RC27: decide whether it waits while the step has another term to add. It gave 2T a third bond that isn't needed, on
+       one side of a symmetric molecule. If it waits, 2T is run again.
+     - RC28: check that each angle it passes has no fix that a model or a person finds. It changes the verdict, not the
+       model, so a wrong pass would hide a term that can be fixed.
+   - *Comparison 4:* no new rule. No model used another quadruplet after going back, and two known causes explain 16 of
+     the 21 crashes.
+9. **The hold-out check** (V), when the user starts it. Candidates so far: `no_stand_in_near_180` (RC26).
+   On hold until more molecules have tested them: `held_apart` and `swap` (step 7), RC27 and RC28 (step 8).
 10. **Results** in `evals/phase4/results/`. The deferred questions (comparisons 2 and 3) go to the user. A default
     model is proposed.
 

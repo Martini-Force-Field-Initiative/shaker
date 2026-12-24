@@ -26,6 +26,17 @@ finding.
   The AA doesn't tell them apart, so forbidding the stand-in for every angle that reaches 140° there would also refuse
   the stable ones, the baseline's 1MNA among them.
 
+Two candidates change what the rules do or how C3 judges, instead of adding a finding:
+
+- **bond_across_capped_angle** (fix order, R38; user, 2026-12-24): a failing angle whose k is at the cap (R17), and for
+  which the fix order has nothing else, gets the 1-3 bond across it, which R19 allows then. 2T's S1-U4-U8 and U4-U8-S5
+  failed in 24 of 24 stable runs without that bond and passed in 10 of 10 with it; the models found it, the rules can't.
+- **angle_held_by_distances** (C3; user, 2026-12-24): a failing angle passes with a caveat if its three distances pass
+  in the run and no allowed change is left but removing a term, for it, the 1-3 pair across it or its alternatives, as C2
+  has it for SASA. 1MNA's ARO2-CO1-ARO3 failed in 104 of 104 stable runs, 1.1° off at best, with its three distances right
+  (results/2026-12-24_comparisons_2_to_4.md). Only the outcome changes: the decider still sees the angle as failing. If
+  nothing else fails, a model isn't asked M50's last question.
+
 A prompt variant changes D3's instructions for the models instead, and nothing for the RulesDecider. It is tested on
 all six molecules before it is kept (guard 2), not on the hold-outs.
 
@@ -33,8 +44,14 @@ all six molecules before it is kept (guard 2), not on the hold-outs.
   makes other terms fail, and gets the angle across it, then a 1-3 bond. TPP's PYR3-THA2 is such a pair. In the saved
   runs only Opus ever gave it the bond, twice: failing terms 19 to 15 and 19 to 9 in that step. In simulations (two
   TPP runs per model) Opus followed the text and both runs passed; qwen4 didn't, in either.
-- **held_apart** (user, 2026-12-23): the same advice from code, instead of `exempt_pair`. The digest marks such a pair
-  HELD APART in the C3 column and has a section that says why it matters and lists its next step, checked by the policy:
+- **two_propers** (comparison 2, R27; 2026-12-24): of two propers on one central bond, the one whose dihedral fails goes.
+  In TPP's stable runs with PYR3-THA2 and PYR2-THA1 bonded, D04 failed in all 34 that held D02 and D04, and passed in
+  19 of the 20 that held D02 alone. The models found that on their own, after two to six runs with both. It isn't a rule:
+  on LTRP two propers on BB0-SC1 pass side by side. In a replay Opus removed the failing one in 37 of 37 questions and
+  qwen4 in 31, but the text also changed qwen4's steps on other molecules, 2T's fix among them, so it isn't kept as it is
+  (results/2026-12-24_comparisons_2_to_4.md).
+- **held_apart** (user, 2026-12-23): `exempt_pair`'s advice, from code instead. The digest marks such a pair HELD
+  APART in the C3 column and has a section that says why it matters and lists its next step, checked by the policy:
   the angle across it, with the skip-bead angles to remove for it, or the 1-3 bond. A molecule without such a pair gets
   the package's prompt, unchanged. qwen4 had weighed the pair's angle against a skip-bead angle that excludes it, and
   took the one marked FAILING; later it called the pair the key one, but found no action listed for it. In simulations
@@ -51,14 +68,23 @@ all six molecules before it is kept (guard 2), not on the hold-outs.
 """
 
 import hashlib
+import importlib
 import math
 from collections import defaultdict
 
 from shaker.agent import digests
 from shaker.agent.build import ACTIONS, Action
-from shaker.agent.criteria import judge
-from shaker.agent.deciders import RulesDecider, reproduced, stuck
-from shaker.agent.policy import Finding, Policy
+from shaker.agent.criteria import Check, judge
+from shaker.agent.deciders import RulesDecider, alternatives, reproduced, stuck
+from shaker.agent.orchestrator import Orchestrator
+from shaker.agent.policy import (
+    BORDERLINE_FROM,
+    MAX_ALTERNATIVES,
+    MAX_ITERATIONS,
+    Finding,
+    Policy,
+)
+from shaker.agent.tags import is_off
 
 NEAR_180 = 160  # degrees, for the CG mean + 3 sd of an angle that isn't a term
 
@@ -171,6 +197,117 @@ VARIANTS = {
 EACH_ACTION = {"one_proper_per_bond", "no_stand_in_near_180"}
 _RULES = Policy._check
 
+# Candidates that change the rules' choice or C3, by patching the function named here.
+CHANGES = ["bond_across_capped_angle", "angle_held_by_distances"]
+CRITERIA = importlib.import_module("shaker.agent.criteria")
+_FIRST, _TERMS, _OUTCOME = (
+    RulesDecider._first,
+    CRITERIA._terms,
+    Orchestrator._outcome,
+)
+
+
+def _first_with_bond(self, policy, c, records, allowed, origin):
+    """The fix order (R38), then the 1-3 bond across a failing angle whose k is at the cap."""
+    plan = _FIRST(self, policy, c, records, allowed, origin)
+    term, record = policy.topology.find(c.beads), records.get(c.name)
+    if plan or c.kind != "angle" or term is None or term.capped_from is None:
+        return plan
+    pair = policy.candidates.find((c.beads[0], c.beads[2]))
+    if pair is None or record is None or "add_1_3_bond" not in allowed(pair.id):
+        return plan
+    if judge(policy.candidates, c, record, policy.kept[-1].topology)[0] != "failing":
+        return plan
+    reason = f"{c.id} OC {record['oc']:.2f}, and its k is at the cap (R17): the 1-3 bond across it (R19)"
+    return [Action("add_1_3_bond", pair.id, reason)]
+
+
+def _distances_pass(candidates, angle, records):
+    """Whether the run reproduces the three distances between an angle's beads: ✓ or ⚠, and not mean-off."""
+    a, b, c = angle.beads
+    pairs = [candidates.find(beads) for beads in ((a, b), (b, c), (a, c))]
+    found = [records.get(p.name) if p else None for p in pairs]
+    return all(r and math.isfinite(r["oc"]) and not is_off(r) for r in found)
+
+
+def settled_angles(candidates, start, runs):
+    """
+    The names of the angles that fail C3 in the last run although their three distances pass, and for which no allowed
+    change is left, at any stage, but removing a term: none on the angle, on the 1-3 pair across it or on its
+    alternatives, all of them measured (S11). The iteration limit isn't such a reason.
+    """
+    if not runs or not runs[-1].stable or runs[-1].undone is not None:
+        return set()
+    policy = Policy(candidates, start, runs, max(len(runs) + 1, BORDERLINE_FROM))
+    policy.iteration = min(policy.iteration, MAX_ITERATIONS)
+    records, found = digests._records(policy), set()
+    for name in _TERMS(candidates, runs[-1]).terms:
+        c = candidates.find(name.split("-"))
+        if c.kind != "angle" or not _distances_pass(candidates, c, records):
+            continue
+        measured = alternatives(candidates, c)
+        if len(measured) < len(candidates.alternatives(c)[:MAX_ALTERNATIVES]):
+            continue
+        targets = [c, candidates.find((c.beads[0], c.beads[2])), *measured]
+        if all(set(policy.allowed(x.id)) <= {"remove_term"} for x in targets):
+            found.add(name)
+    return found
+
+
+_SETTLED = set()  # the settled angles, while the orchestrator judges an iteration
+
+
+def _terms_settled(candidates, run):
+    """C3, with a caveat instead of a fail for a settled angle whose distances pass in this run too."""
+    check = _TERMS(candidates, run)
+    if check.status != "fail" or not _SETTLED:
+        return check
+    records = {r["term"]: r for r in run.comparison}
+    held = [
+        name
+        for name in check.terms
+        if name in _SETTLED
+        and _distances_pass(candidates, candidates.find(name.split("-")), records)
+    ]
+    left = [name for name in check.terms if name not in held]
+    caveats = check.caveats + [
+        f"{name} OC {records[name]['oc']:.2f}{' mean-off' * records[name]['mean_off']}: its three distances pass, "
+        "and no allowed change is left for it"
+        for name in held
+    ]
+    if left:
+        terms = "term" if len(left) == 1 else "terms"
+        message = f"{len(left)} {terms} ✗ or mean-off: {', '.join(left)}"
+        return Check("C3", "fail", message, terms=left, caveats=caveats)
+    missing = [c.name for c in candidates if not _finite(records.get(c.name))]
+    if missing:
+        message = f"no comparison for {', '.join(missing)}"
+        return Check("C3", "unknown", message, terms=missing)
+    message = f"every term judged ✓ or ⚠, except {', '.join(held)}"
+    return Check("C3", "pass_justified", message, caveats=caveats)
+
+
+def _finite(record):
+    return record is not None and math.isfinite(record["oc"])
+
+
+def _outcome_settled(self, changes_left):
+    """The orchestrator's outcome, with the settled angles of the last run known to C3."""
+    _SETTLED.update(settled_angles(self.candidates, self.start, self.runs))
+    try:
+        return _OUTCOME(self, changes_left)
+    finally:
+        _SETTLED.clear()
+
+
+def _use_changes(names):
+    """These candidates in the RulesDecider, C3 and the orchestrator; the others as the package has them."""
+    bond, settled = (name in names for name in CHANGES)
+    RulesDecider._first = _first_with_bond if bond else _FIRST
+    CRITERIA._terms = _terms_settled if settled else _TERMS
+    Orchestrator._outcome = _outcome_settled if settled else _OUTCOME
+
+
 # Prompt variants: the (text, new text) pairs in D3's instructions. Like the prompts, they hold for every molecule.
 PROMPTS = {
     "exempt_pair": [
@@ -191,10 +328,21 @@ PROMPTS = {
 """,
         ),
     ],
+    "two_propers": [
+        (
+            "- No dihedral without both its angles (or a 1-3 bond in place of one);",
+            """- Two propers with the same two middle beads act on the same rotation, and together they can count its
+  preference twice. One of the two dihedrals then stays FAILING, and refining the terms around it
+  doesn't help. When the topology holds two such propers and one of them is FAILING, remove_term that
+  one (if both are, the one with the lower OC), whatever else the step does: the proper that stays can
+  hold both.
+- No dihedral without both its angles (or a 1-3 bond in place of one);""",
+        ),
+    ],
 }
 # Digest variants, which change what code writes about the molecule.
 DIGESTS = ["held_apart", "swap"]
-NAMES = [*VARIANTS, *PROMPTS, *DIGESTS]
+NAMES = [*VARIANTS, *CHANGES, *PROMPTS, *DIGESTS]
 _PROMPT, _SHA256 = digests.prompt, digests.prompts_sha256
 _DIGEST, _STUCK = digests.digest, digests._stuck
 
@@ -452,6 +600,7 @@ def use(names):
     """
     _use_prompts([name for name in names if name in PROMPTS])
     _use_digests([name for name in DIGESTS if name in names])
+    _use_changes(names)
     checks = [(VARIANTS[n], n in EACH_ACTION) for n in names if n in VARIANTS]
 
     def _check(self, actions, whole_step):

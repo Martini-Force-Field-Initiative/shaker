@@ -792,3 +792,58 @@ stable with it at 168–173°. Four more TPP runs (2026-12-24) had no crash. The
 
 **Hold-out.** Not run yet: it is one of the candidates of the check at the end of Phase 4. If it is kept, R22 in
 `rule-classification.md` changes too, which needs approval.
+
+## RC27. Candidate: the 1-3 bond across a failing angle whose k is at the cap (2026-12-24, user)
+
+**On hold until more molecules have tested it (user, 2026-12-24; `phase4-plan.md` step 8), not applied in `shaker/` or
+the skill.** It runs from `evals/phase4/variants.py` as `bond_across_capped_angle`.
+
+**What it would change** (R38; `RulesDecider._first`).
+
+| | now | with the candidate |
+|---|---|---|
+| a failing angle whose k is at the cap (R17), not mean-off | nothing: `scale_k` can't raise k | `add_1_3_bond` on the pair across it, if the policy allows it (R19) |
+
+**Why.** The cap keeps an angle term softer than its reference asks for, so its distribution stays too wide. R19 allows
+a 1-3 bond then, and the two hold the angle together. But the fix order goes by failing term, and the pair itself
+passes, so the rules never get to it. The models did, under M50.
+
+**Test set.** S1-U4-U8 and U4-U8-S5 of 2T failed in 24 of 24 stable runs without the bonds and passed in 10 of 10 with
+them. On the saved runs the candidate changes steps only on 2T.
+
+| 2T, RulesDecider, dev profile | iterations | failing terms | mean OC | label |
+|---|---|---|---|---|
+| without → with (and RC28, which didn't act) | 2 → 2 | 2 → 0 | 0.825 → 0.897 | not_acceptable → accepted_with_caveats |
+
+**Open.** It added a third bond that 2T doesn't need, as it acts in the same step as other new terms that may fix the
+angle. A narrower form would wait for those (`evals/phase4/results/2026-12-24_two_rule_candidates.md`).
+
+**Hold-out.** Not run yet. If it is kept, R38 in `rule-classification.md` and the skill change too, which needs approval.
+
+## RC28. Candidate: C3 passes an angle that its distances hold (2026-12-24, user)
+
+**On hold until more molecules have tested it (user, 2026-12-24; `phase4-plan.md` step 8), not applied in `shaker/` or
+the skill.** It runs from `evals/phase4/variants.py` as `angle_held_by_distances`.
+
+**What it would change** (C3; the orchestrator's outcome only, the decider still sees the angle as failing).
+
+| | now | with the candidate |
+|---|---|---|
+| a failing angle whose three distances pass in the run, with no allowed change left but removing a term, for it, the pair across it or its measured alternatives | C3 fails | C3 passes, with a caveat that names the angle and its OC |
+
+**Why.** Three distances fix an angle. If the run reproduces all three and the angle is still off, moving it would put
+a distance off. Means don't have to agree: the angle of a triangle with the reference's mean distances isn't the
+reference's mean angle, and for a narrow angle with a small sd that difference is enough to fail. C2 has the same form
+for SASA (M41).
+
+**Test set.** 1MNA's ARO2-CO1-ARO3 failed in all 104 stable runs, 1.1° off at best (AA 29.4 ± 0.8°); a triangle of AA's
+mean distances has 30.6°. On the saved runs the candidate covers this angle and AMD1-CO1-ARO1 on 1MNA, two angles in one
+2T run, and none on the other four molecules.
+
+| 1MNA, RulesDecider, dev profile | iterations | failing terms | mean OC | label |
+|---|---|---|---|---|
+| without → with (and RC27, which didn't act) | 10 → 7 | 1 → 2, both with a caveat | 0.844 → 0.843 | not_acceptable → accepted_with_caveats |
+
+It changes the verdict, not the model. A model isn't asked M50's last question when nothing else fails.
+
+**Hold-out.** Not run yet. If it is kept, C3 in `rule-classification.md` and the skill change too, which needs approval.
